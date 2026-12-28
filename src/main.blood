@@ -11,6 +11,7 @@ impl ui.App<Msg> for Model {
             let none_mods = ui.Mods {}
             v.key(.Char(98), none_mods, .OpenOverlay { kind: .BatteryDrawer, owner: root }) // 'b' -> Battery drawer
             v.key(.Char(104), none_mods, .SetHistoryMode { enabled: !s.history_mode }) // 'h' -> History 10m
+            v.key(.Char(116), none_mods, .ToggleTreeTab) // 't' -> Tree view toggle
             v.key(.Char(44), none_mods, .OpenOverlay { kind: .Settings, owner: root }) // ',' -> Settings
         }
     }
@@ -118,7 +119,7 @@ pub fn main() -> u8 {
                         let leased = r.take_slot(slot)
                         if move leased is .Some(lw) {
                             defer r.restore_slot(slot, move lw)
-                            draw_app(s, mut lw.session.scene.draft)
+                            Model.draw(s, mut lw.session.scene.draft)
                         }
                         pump = r.after_draw()
                     }

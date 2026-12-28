@@ -112,6 +112,7 @@ priv fn draw_overlay_stack(s: Model, mut v: ui.View<Msg>) {
         .PriorityModal => draw_priority_modal(s, mut v)
         .ConfirmDialog => draw_confirm_dialog(s, mut v)
         .Settings => draw_settings_modal(s, mut v)
+        .RowMenu => draw_row_action_menu(s, mut v)
         .None => ()
     }
     if s.active_tip is .Some(tip_id) {
@@ -135,9 +136,13 @@ pub fn draw_app(s: Model, mut v: ui.View<Msg>) {
             draw_topbar(s, mut v)
             v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(14.0) }) { mut v =>
                 draw_cpu_card(s, mut v)
-                hero.columns(mut v, "mid_cols", hero.Columns { min_width: 340.0, gap: 12.0, most: 2 }) { mut v =>
+                hero.columns(mut v, "mid_cols_1", hero.Columns { min_width: 340.0, gap: 12.0, most: 2 }) { mut v =>
                     draw_memory_card(s, mut v)
-                    draw_subsystems_card(s, mut v)
+                    draw_gpu_card(s, mut v)
+                }
+                hero.columns(mut v, "mid_cols_2", hero.Columns { min_width: 340.0, gap: 12.0, most: 2 }) { mut v =>
+                    draw_disk_card(s, mut v)
+                    draw_network_card(s, mut v)
                 }
                 draw_sensors_card(s, mut v)
                 draw_processes_card(s, mut v)

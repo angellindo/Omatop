@@ -38,7 +38,7 @@ pub fn parse_meminfo(text: str) -> MemorySnapshot {
 }
 
 pub fn mem_cache_kb(m: MemorySnapshot) -> u64 {
-    m.buffers_kb + m.cached_kb + m.sreclaimable_kb
+    if m.available_kb > m.free_kb { m.available_kb - m.free_kb } else { 0 }
 }
 
 pub fn mem_apps_kb(m: MemorySnapshot) -> u64 {

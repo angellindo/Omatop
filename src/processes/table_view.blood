@@ -1,5 +1,390 @@
-/// Processes card view: Apps (cgroup) / Tree (Parent) / All PIDs tabs, search, unified action menu, and virtual table.
+/// Processes card view: title "Procesos", responsive toolbar, aligned native table with in-header tooltips,
+/// true visual parent->child tree indentation + chevrons, and per-row `⋯` action menu trigger.
 namespace omatop
+
+priv fn proc_matches_query(p: ProcEntry, query: str) -> bool {
+    let q = query.trim().lower()
+    if q.is_empty() { return true }
+    let pid_s = "${p.pid}"
+    p.name.lower().contains(q)
+        || p.cgroup_app.lower().contains(q)
+        || p.user.lower().contains(q)
+        || pid_s.contains(q)
+}
+
+priv fn draw_row_menu_trigger(
+    s: Model,
+    mut v: ui.View<Msg>,
+    pid: u64,
+    t: hero.theme.Theme,
+) {
+    let open = s.overlay == .RowMenu && s.row_menu_pid == pid
+    let owner = v.scope_id().child("act").child("action")
+    hero.button_with_target(
+        mut v,
+        "act",
+        "Acciones",
+        t,
+        hero.Button {
+            variant: if open { .Secondary } else { .Tertiary }
+            size: .Sm
+            icon: .Some(.Ellipsis)
+            icon_only: true
+            expanded: open
+        },
+        .OpenRowMenu { pid, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), owner },
+    ) { mut v =>
+        v.on_input { move e =>
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(.OpenRowMenu { pid, rect: e.rect, owner })
+                _ => .Pass
+            }
+        }
+    }
+}
+
+priv fn draw_table_header_row(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme, wide: bool) {
+    let head_st = ui.Style {
+        bg: .Some(hero.ink(t.surface))
+        border: .Some(hero.ink(t.border))
+        border_w: 1.0
+    }
+    match s.proc_tab {
+        .Apps => {
+            if wide {
+                let tr: [ui.GridTrack; 6] = [
+                    ui.GridTrack.Fr { n: 2.2 },
+                    ui.GridTrack.Fixed { pt: 102.0 },
+                    ui.GridTrack.Fixed { pt: 68.0 },
+                    ui.GridTrack.Fixed { pt: 88.0 },
+                    ui.GridTrack.Fixed { pt: 46.0 },
+                    ui.GridTrack.Fixed { pt: 48.0 }
+                ]
+                v.grid("th", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 8.0, left: 10.0, right: 10.0, bottom: 8.0 }, style: v.style(head_st) }, tr) { mut v =>
+                    tip_text_label(s, mut v, "h_app", "Aplicación (cgroup)", .TabApps, t, true)
+                    tip_text_label(s, mut v, "h_st", "Estado", .ColState, t, true)
+                    tip_text_label(s, mut v, "h_cpu", "CPU %", .ColCpu, t, true)
+                    tip_text_label(s, mut v, "h_ram", "RAM Real", .ColRes, t, true)
+                    tip_text_label(s, mut v, "h_ni", "NI", .ColNice, t, true)
+                    tip_text_label(s, mut v, "h_act", "⋯", .ColActions, t, true)
+                }
+            } else {
+                let tr: [ui.GridTrack; 5] = [
+                    ui.GridTrack.Fr { n: 2.0 },
+                    ui.GridTrack.Fixed { pt: 92.0 },
+                    ui.GridTrack.Fixed { pt: 62.0 },
+                    ui.GridTrack.Fixed { pt: 78.0 },
+                    ui.GridTrack.Fixed { pt: 44.0 }
+                ]
+                v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 8.0, left: 10.0, right: 10.0, bottom: 8.0 }, style: v.style(head_st) }, tr) { mut v =>
+                    tip_text_label(s, mut v, "h_app", "Aplicación", .TabApps, t, true)
+                    tip_text_label(s, mut v, "h_st", "Estado", .ColState, t, true)
+                    tip_text_label(s, mut v, "h_cpu", "CPU %", .ColCpu, t, true)
+                    tip_text_label(s, mut v, "h_ram", "RAM", .ColRes, t, true)
+                    tip_text_label(s, mut v, "h_act", "⋯", .ColActions, t, true)
+                }
+            }
+        }
+        .Tree => {
+            if wide {
+                let tr: [ui.GridTrack; 6] = [
+                    ui.GridTrack.Fr { n: 2.4 },
+                    ui.GridTrack.Fixed { pt: 68.0 },
+                    ui.GridTrack.Fixed { pt: 98.0 },
+                    ui.GridTrack.Fixed { pt: 66.0 },
+                    ui.GridTrack.Fixed { pt: 82.0 },
+                    ui.GridTrack.Fixed { pt: 48.0 }
+                ]
+                v.grid("th", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 8.0, left: 10.0, right: 10.0, bottom: 8.0 }, style: v.style(head_st) }, tr) { mut v =>
+                    tip_text_label(s, mut v, "h_tr", "Árbol de procesos", .TabTree, t, true)
+                    tip_text_label(s, mut v, "h_pid", "PID", .ColPid, t, true)
+                    tip_text_label(s, mut v, "h_st", "Estado", .ColState, t, true)
+                    tip_text_label(s, mut v, "h_cpu", "CPU %", .ColCpu, t, true)
+                    tip_text_label(s, mut v, "h_ram", "RAM Real", .ColRes, t, true)
+                    tip_text_label(s, mut v, "h_act", "⋯", .ColActions, t, true)
+                }
+            } else {
+                let tr: [ui.GridTrack; 5] = [
+                    ui.GridTrack.Fr { n: 2.2 },
+                    ui.GridTrack.Fixed { pt: 62.0 },
+                    ui.GridTrack.Fixed { pt: 62.0 },
+                    ui.GridTrack.Fixed { pt: 76.0 },
+                    ui.GridTrack.Fixed { pt: 44.0 }
+                ]
+                v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 8.0, left: 10.0, right: 10.0, bottom: 8.0 }, style: v.style(head_st) }, tr) { mut v =>
+                    tip_text_label(s, mut v, "h_tr", "Árbol", .TabTree, t, true)
+                    tip_text_label(s, mut v, "h_pid", "PID", .ColPid, t, true)
+                    tip_text_label(s, mut v, "h_cpu", "CPU %", .ColCpu, t, true)
+                    tip_text_label(s, mut v, "h_ram", "RAM", .ColRes, t, true)
+                    tip_text_label(s, mut v, "h_act", "⋯", .ColActions, t, true)
+                }
+            }
+        }
+        .Pids => {
+            if wide {
+                let tr: [ui.GridTrack; 8] = [
+                    ui.GridTrack.Fr { n: 1.9 },
+                    ui.GridTrack.Fixed { pt: 64.0 },
+                    ui.GridTrack.Fixed { pt: 94.0 },
+                    ui.GridTrack.Fixed { pt: 62.0 },
+                    ui.GridTrack.Fixed { pt: 78.0 },
+                    ui.GridTrack.Fixed { pt: 78.0 },
+                    ui.GridTrack.Fixed { pt: 42.0 },
+                    ui.GridTrack.Fixed { pt: 48.0 }
+                ]
+                v.grid("th", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 8.0, left: 10.0, right: 10.0, bottom: 8.0 }, style: v.style(head_st) }, tr) { mut v =>
+                    tip_text_label(s, mut v, "h_nm", "Proceso", .TabPids, t, true)
+                    tip_text_label(s, mut v, "h_pid", "PID", .ColPid, t, true)
+                    tip_text_label(s, mut v, "h_st", "Estado", .ColState, t, true)
+                    tip_text_label(s, mut v, "h_cpu", "CPU %", .ColCpu, t, true)
+                    tip_text_label(s, mut v, "h_res", "RES", .ColRes, t, true)
+                    tip_text_label(s, mut v, "h_vrt", "VIRT", .ColVirt, t, true)
+                    tip_text_label(s, mut v, "h_ni", "NI", .ColNice, t, true)
+                    tip_text_label(s, mut v, "h_act", "⋯", .ColActions, t, true)
+                }
+            } else {
+                let tr: [ui.GridTrack; 5] = [
+                    ui.GridTrack.Fr { n: 2.0 },
+                    ui.GridTrack.Fixed { pt: 62.0 },
+                    ui.GridTrack.Fixed { pt: 62.0 },
+                    ui.GridTrack.Fixed { pt: 76.0 },
+                    ui.GridTrack.Fixed { pt: 44.0 }
+                ]
+                v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 8.0, left: 10.0, right: 10.0, bottom: 8.0 }, style: v.style(head_st) }, tr) { mut v =>
+                    tip_text_label(s, mut v, "h_nm", "Proceso", .TabPids, t, true)
+                    tip_text_label(s, mut v, "h_pid", "PID", .ColPid, t, true)
+                    tip_text_label(s, mut v, "h_cpu", "CPU %", .ColCpu, t, true)
+                    tip_text_label(s, mut v, "h_res", "RES", .ColRes, t, true)
+                    tip_text_label(s, mut v, "h_act", "⋯", .ColActions, t, true)
+                }
+            }
+        }
+    }
+}
+
+priv fn row_surface_style(t: hero.theme.Theme, selected: bool) -> ui.Style {
+    let bg_col = if selected { t.fill_hover } else { t.surface_secondary }
+    ui.Style {
+        bg: .Some(hero.ink(bg_col))
+        hover_bg: .Some(hero.ink(t.fill))
+        border: .Some(hero.ink(t.border))
+        border_w: 0.5
+    }
+}
+
+priv fn draw_apps_rows(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme, wide: bool) {
+    let shown: u64 = 0
+    for i in 0..s.snapshot.apps.len() {
+        if shown >= 50 { break }
+        let p = s.snapshot.apps[i]
+        if !proc_matches_query(p, s.search_query) { continue }
+        shown += 1
+        let selected = s.selected_pid == p.pid
+        let ni_s = if p.nice > 0 { "+${p.nice}" } else { "${p.nice}" }
+        let detail = if p.proc_count > 1 { "${p.proc_count} procesos · PID ${p.pid}" } else { "PID ${p.pid} · ${p.user}" }
+        let st = row_surface_style(t, selected)
+
+        v.col_ix(p.pid, ui.Box { w: .Fill, style: v.style(st) }) { mut v =>
+            if wide {
+                let tr: [ui.GridTrack; 6] = [
+                    ui.GridTrack.Fr { n: 2.2 },
+                    ui.GridTrack.Fixed { pt: 102.0 },
+                    ui.GridTrack.Fixed { pt: 68.0 },
+                    ui.GridTrack.Fixed { pt: 88.0 },
+                    ui.GridTrack.Fixed { pt: 46.0 },
+                    ui.GridTrack.Fixed { pt: 48.0 }
+                ]
+                v.grid("r", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 10.0, bottom: 6.0 } }, tr) { mut v =>
+                    v.col("name_cell", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                        hero.link(mut v, "nm", p.name, .Default, false, t, .InspectPid { pid: p.pid })
+                        hero.text(mut v, "sub", detail, t, hero.Text { size: t.font_xs, muted: true })
+                    }
+                    hero.chip(mut v, "st", state_chip_label(p.state), t, hero.Chip { color: state_tone(p.state), size: .Sm })
+                    hero.text(mut v, "cpu", "${fmt_f1(p.cpu_pct)}%", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                    hero.text(mut v, "ram", fmt_mb(p.res_mb), t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                    hero.text(mut v, "ni", ni_s, t, hero.Text { size: t.font_xs, muted: true })
+                    draw_row_menu_trigger(s, mut v, p.pid, t)
+                }
+            } else {
+                let tr: [ui.GridTrack; 5] = [
+                    ui.GridTrack.Fr { n: 2.0 },
+                    ui.GridTrack.Fixed { pt: 92.0 },
+                    ui.GridTrack.Fixed { pt: 62.0 },
+                    ui.GridTrack.Fixed { pt: 78.0 },
+                    ui.GridTrack.Fixed { pt: 44.0 }
+                ]
+                v.grid("r", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 10.0, bottom: 6.0 } }, tr) { mut v =>
+                    v.col("name_cell", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                        hero.link(mut v, "nm", p.name, .Default, false, t, .InspectPid { pid: p.pid })
+                        hero.text(mut v, "sub", detail, t, hero.Text { size: t.font_xs, muted: true })
+                    }
+                    hero.chip(mut v, "st", state_chip_label(p.state), t, hero.Chip { color: state_tone(p.state), size: .Sm })
+                    hero.text(mut v, "cpu", "${fmt_f1(p.cpu_pct)}%", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                    hero.text(mut v, "ram", fmt_mb(p.res_mb), t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                    draw_row_menu_trigger(s, mut v, p.pid, t)
+                }
+            }
+        }
+    }
+    if shown == 0 {
+        hero.text(mut v, "empty", "No se encontraron aplicaciones para ese filtro.", t, hero.Text { size: t.font_xs, muted: true })
+    }
+}
+
+priv fn draw_tree_name_cell(mut v: ui.View<Msg>, r: TreeRow, p: ProcEntry, t: hero.theme.Theme) {
+    let clamped_depth = if r.depth > 6 { 6u64 } else { r.depth }
+    let guide_st = ui.Style { bg: .Some(hero.ink(t.border)), radius: 1.0 }
+    let dot_st = ui.Style { bg: .Some(hero.ink(t.muted)), radius: 3.0 }
+
+    v.row("tree_cell", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        // Render clean visual tree guide bars for each nesting level (no ASCII art characters)
+        for d in 0..clamped_depth {
+            v.row_ix(d, ui.Box { w: .Fixed(14.0), h: .Fixed(22.0), align: .Center, justify: .Center }) { mut v =>
+                v.rect("ln", ui.Box { w: .Fixed(1.5), h: .Fill, style: v.style(guide_st) })
+            }
+        }
+
+        if r.has_children {
+            hero.button(
+                mut v,
+                "exp",
+                if r.collapsed { "Expandir" } else { "Contraer" },
+                t,
+                hero.Button {
+                    variant: .Tertiary
+                    size: .Sm
+                    icon: .Some(if r.collapsed { .ChevronRight } else { .ChevronDown })
+                    icon_only: true
+                },
+                .ToggleTreeNode { pid: p.pid },
+            )
+        } else {
+            v.row("leaf_box", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center }) { mut v =>
+                v.rect("dot", ui.Box { w: .Fixed(5.0), h: .Fixed(5.0), style: v.style(dot_st) })
+            }
+        }
+
+        hero.link(mut v, "nm", p.name, .Default, false, t, .InspectPid { pid: p.pid })
+        if r.has_children {
+            hero.text(mut v, "kids", "(${r.child_count})", t, hero.Text { size: t.font_xs, muted: true })
+        }
+    }
+}
+
+priv fn draw_tree_rows(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme, wide: bool) {
+    let rows = build_process_tree(s.snapshot.procs.view_of(), s.collapsed_tree)
+    let shown: u64 = 0
+    for i in 0..rows.len() {
+        if shown >= 70 { break }
+        let r = rows[i]
+        let p = s.snapshot.procs[r.proc_index]
+        if !proc_matches_query(p, s.search_query) { continue }
+        shown += 1
+        let selected = s.selected_pid == p.pid
+        let st = row_surface_style(t, selected)
+
+        v.col_ix(p.pid, ui.Box { w: .Fill, style: v.style(st) }) { mut v =>
+            if wide {
+                let tr: [ui.GridTrack; 6] = [
+                    ui.GridTrack.Fr { n: 2.4 },
+                    ui.GridTrack.Fixed { pt: 68.0 },
+                    ui.GridTrack.Fixed { pt: 98.0 },
+                    ui.GridTrack.Fixed { pt: 66.0 },
+                    ui.GridTrack.Fixed { pt: 82.0 },
+                    ui.GridTrack.Fixed { pt: 48.0 }
+                ]
+                v.grid("r", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 4.0, left: 10.0, right: 10.0, bottom: 4.0 } }, tr) { mut v =>
+                    draw_tree_name_cell(mut v, r, p, t)
+                    hero.text(mut v, "pid", "${p.pid}", t, hero.Text { size: t.font_xs, muted: true })
+                    hero.chip(mut v, "st", state_chip_label(p.state), t, hero.Chip { color: state_tone(p.state), size: .Sm })
+                    hero.text(mut v, "cpu", "${fmt_f1(p.cpu_pct)}%", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                    hero.text(mut v, "ram", fmt_mb(p.res_mb), t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                    draw_row_menu_trigger(s, mut v, p.pid, t)
+                }
+            } else {
+                let tr: [ui.GridTrack; 5] = [
+                    ui.GridTrack.Fr { n: 2.2 },
+                    ui.GridTrack.Fixed { pt: 62.0 },
+                    ui.GridTrack.Fixed { pt: 62.0 },
+                    ui.GridTrack.Fixed { pt: 76.0 },
+                    ui.GridTrack.Fixed { pt: 44.0 }
+                ]
+                v.grid("r", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 4.0, left: 10.0, right: 10.0, bottom: 4.0 } }, tr) { mut v =>
+                    draw_tree_name_cell(mut v, r, p, t)
+                    hero.text(mut v, "pid", "${p.pid}", t, hero.Text { size: t.font_xs, muted: true })
+                    hero.text(mut v, "cpu", "${fmt_f1(p.cpu_pct)}%", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                    hero.text(mut v, "ram", fmt_mb(p.res_mb), t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                    draw_row_menu_trigger(s, mut v, p.pid, t)
+                }
+            }
+        }
+    }
+    if shown == 0 {
+        hero.text(mut v, "empty", "No se encontraron procesos en el árbol para ese filtro.", t, hero.Text { size: t.font_xs, muted: true })
+    }
+}
+
+priv fn draw_pids_rows(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme, wide: bool) {
+    let shown: u64 = 0
+    for i in 0..s.snapshot.procs.len() {
+        if shown >= 60 { break }
+        let p = s.snapshot.procs[i]
+        if !proc_matches_query(p, s.search_query) { continue }
+        shown += 1
+        let selected = s.selected_pid == p.pid
+        let ni_s = if p.nice > 0 { "+${p.nice}" } else { "${p.nice}" }
+        let st = row_surface_style(t, selected)
+
+        v.col_ix(p.pid, ui.Box { w: .Fill, style: v.style(st) }) { mut v =>
+            if wide {
+                let tr: [ui.GridTrack; 8] = [
+                    ui.GridTrack.Fr { n: 1.9 },
+                    ui.GridTrack.Fixed { pt: 64.0 },
+                    ui.GridTrack.Fixed { pt: 94.0 },
+                    ui.GridTrack.Fixed { pt: 62.0 },
+                    ui.GridTrack.Fixed { pt: 78.0 },
+                    ui.GridTrack.Fixed { pt: 78.0 },
+                    ui.GridTrack.Fixed { pt: 42.0 },
+                    ui.GridTrack.Fixed { pt: 48.0 }
+                ]
+                v.grid("r", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 10.0, bottom: 6.0 } }, tr) { mut v =>
+                    v.col("name_cell", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                        hero.link(mut v, "nm", p.name, .Default, false, t, .InspectPid { pid: p.pid })
+                        hero.text(mut v, "usr", p.user, t, hero.Text { size: t.font_xs, muted: true })
+                    }
+                    hero.text(mut v, "pid", "${p.pid}", t, hero.Text { size: t.font_xs, muted: true })
+                    hero.chip(mut v, "st", state_chip_label(p.state), t, hero.Chip { color: state_tone(p.state), size: .Sm })
+                    hero.text(mut v, "cpu", "${fmt_f1(p.cpu_pct)}%", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                    hero.text(mut v, "res", fmt_mb(p.res_mb), t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                    hero.text(mut v, "vrt", fmt_mb(p.virt_mb), t, hero.Text { size: t.font_xs, muted: true })
+                    hero.text(mut v, "ni", ni_s, t, hero.Text { size: t.font_xs, muted: true })
+                    draw_row_menu_trigger(s, mut v, p.pid, t)
+                }
+            } else {
+                let tr: [ui.GridTrack; 5] = [
+                    ui.GridTrack.Fr { n: 2.0 },
+                    ui.GridTrack.Fixed { pt: 62.0 },
+                    ui.GridTrack.Fixed { pt: 62.0 },
+                    ui.GridTrack.Fixed { pt: 76.0 },
+                    ui.GridTrack.Fixed { pt: 44.0 }
+                ]
+                v.grid("r", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 10.0, bottom: 6.0 } }, tr) { mut v =>
+                    v.col("name_cell", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                        hero.link(mut v, "nm", p.name, .Default, false, t, .InspectPid { pid: p.pid })
+                        hero.text(mut v, "usr", p.user, t, hero.Text { size: t.font_xs, muted: true })
+                    }
+                    hero.text(mut v, "pid", "${p.pid}", t, hero.Text { size: t.font_xs, muted: true })
+                    hero.text(mut v, "cpu", "${fmt_f1(p.cpu_pct)}%", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                    hero.text(mut v, "res", fmt_mb(p.res_mb), t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                    draw_row_menu_trigger(s, mut v, p.pid, t)
+                }
+            }
+        }
+    }
+    if shown == 0 {
+        hero.text(mut v, "empty", "No se encontraron procesos para ese filtro.", t, hero.Text { size: t.font_xs, muted: true })
+    }
+}
 
 pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
@@ -9,48 +394,57 @@ pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>) {
         hero.Item { key: "tree", label: "Árbol (Parent)" },
         hero.Item { key: "pids", label: "Todos los PIDs" }
     ]
+    let wide = v.width() >= 780.0
 
     hero.card(mut v, "proc_card", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
-        v.row("proc_toolbar", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            tip_text_label(s, mut v, "proc_t", "Aplicaciones y Procesos", .ProcTitle, t, true)
-            hero.tabs(mut v, "proc_tabs", tab_items, tab_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectProcTab { nav } }
-            v.spacer("sp", .Fill, .Hug)
-            hero.search_field(
-                mut v,
-                "proc_search",
-                "Filtrar app o PID...",
-                s.search_query,
-                t,
-                hero.Input { width: .Fixed(210.0), size: .Sm },
-            ) { move q => .SearchProc { query: move q } }
-
-            hero.dropdown(
-                mut v,
-                "proc_actions",
-                "Acciones · ⋯",
-                s.action_menu,
-                t,
-                hero.Picker { width: 132.0, menu_width: 230.0, rows: 5 },
-            ) { move ev => .ActionMenuEvent { event: move ev } }
+        if wide {
+            v.row("proc_toolbar", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+                tip_text_label(s, mut v, "proc_t", "Procesos", .ProcTitle, t, true)
+                hero.tabs(mut v, "proc_tabs", tab_items, tab_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectProcTab { nav } }
+                v.spacer("sp", .Fill, .Hug)
+                hero.search_field(
+                    mut v,
+                    "proc_search",
+                    "Filtrar proceso o PID...",
+                    s.search_query,
+                    t,
+                    hero.Input { width: .Fixed(220.0), size: .Sm },
+                ) { move q => .SearchProc { query: move q } }
+            }
+        } else {
+            v.col("proc_toolbar_sm", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                v.row("top", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    tip_text_label(s, mut v, "proc_t", "Procesos", .ProcTitle, t, true)
+                    v.spacer("sp", .Fill, .Hug)
+                    hero.search_field(
+                        mut v,
+                        "proc_search",
+                        "Filtrar...",
+                        s.search_query,
+                        t,
+                        hero.Input { width: .Fixed(190.0), size: .Sm },
+                    ) { move q => .SearchProc { query: move q } }
+                }
+                hero.tabs(mut v, "proc_tabs", tab_items, tab_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectProcTab { nav } }
+            }
         }
 
-        v.row("col_tips", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-            tip_text_label(s, mut v, "ct_pid", "PID", .ColPid, t, false)
-            tip_text_label(s, mut v, "ct_st", "Estado (R/S/T/D/Z)", .ColState, t, false)
-            tip_text_label(s, mut v, "ct_res", "RAM Real (RES)", .ColRes, t, false)
-            tip_text_label(s, mut v, "ct_virt", "VIRT", .ColVirt, t, false)
-            tip_text_label(s, mut v, "ct_shr", "SHR", .ColShr, t, false)
-            tip_text_label(s, mut v, "ct_ni", "Prioridad (Nice)", .ColNice, t, false)
-            tip_text_label(s, mut v, "ct_act", "Acciones", .ColActions, t, false)
+        let frame_st = ui.Style {
+            bg: .Some(hero.ink(t.surface_secondary))
+            border: .Some(hero.ink(t.border))
+            border_w: 1.0
+            radius: t.radius
+            clip_children: true
         }
-
-        hero.table(
-            mut v,
-            "proc_table",
-            s.proc_collection,
-            s.proc_columns.view_of(),
-            t,
-            hero.ListBox { row_height: 42.0, rows: 8, revision: .Some(s.table_rev) },
-        ) { ev => .TableEvent { event: ev } }
+        v.col("proc_frame", ui.Box { w: .Fill, style: v.style(frame_st) }) { mut v =>
+            draw_table_header_row(s, mut v, t, wide)
+            v.scroll("proc_rows", ui.Box { w: .Fill, h: .Fixed(360.0) }) { mut v =>
+                match s.proc_tab {
+                    .Apps => draw_apps_rows(s, mut v, t, wide)
+                    .Tree => draw_tree_rows(s, mut v, t, wide)
+                    .Pids => draw_pids_rows(s, mut v, t, wide)
+                }
+            }
+        }
     }
 }

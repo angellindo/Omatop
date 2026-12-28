@@ -16,6 +16,7 @@ SwapFree:        7500000 kB
     assert(m.total_kb == 16000000)
     assert(m.available_kb == 11000000)
     assert(mem_apps_kb(m) == 5000000)
-    assert(mem_cache_kb(m) == 6500000)
+    assert(mem_cache_kb(m) == 7000000)
+    assert(mem_apps_kb(m) + mem_cache_kb(m) + m.free_kb == m.total_kb)
     assert(mem_swap_used_kb(m) == 500000)
 }

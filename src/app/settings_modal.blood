@@ -3,12 +3,13 @@ namespace omatop
 
 pub fn draw_settings_modal(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
+    let mw = std.f32.min(440.0, std.f32.max(300.0, v.width() - 32.0))
     hero.modal(
         mut v,
         "settings_modal",
         "Configuración de OmaTop",
         t,
-        hero.Panel { width: 440.0, header_icon: .Some(.Settings) },
+        hero.Panel { width: mw, header_icon: .Some(.Settings) },
         .CloseOverlay,
     ) { mut v =>
         hero.description(mut v, "th_d", "Tema de color (lee automáticamente colors.toml de Omarchy 4.0 / 3.x en modo Auto):", t)

@@ -16,8 +16,10 @@ test "app state transitions: drawers, priority modal, confirmation dialog, tree 
     update_model(mut m, .InspectPid { pid: 1084 }, mut cmds)
     assert(m.selected_pid == 1084)
 
-    update_model(mut m, .ActionMenuEvent { event: .Open { trigger: ui.Id.none(), first: ui.Id.none() } }, mut cmds)
-    update_model(mut m, .ActionMenuEvent { event: .List { event: .Pick { index: 1 } } }, mut cmds)
+    update_model(mut m, .OpenRowMenu { pid: 1084, rect: ui.Rect.new(800.0, 420.0, 28.0, 28.0), owner: ui.Id.none() }, mut cmds)
+    assert(m.overlay == .RowMenu)
+    assert(m.row_menu_pid == 1084)
+    update_model(mut m, .RowMenuAction { action: .Priority }, mut cmds)
     assert(m.overlay == .PriorityModal)
     update_model(mut m, .SetDraftNice { value: 10.0 }, mut cmds)
     update_model(mut m, .ApplyPriority, mut cmds)
@@ -45,11 +47,17 @@ test "app state transitions: drawers, priority modal, confirmation dialog, tree 
     assert(m.active_tip.is_none())
 }
 
-test "native UI harness renders full OmaTop scene and Battery drawer" {
+test "native UI harness renders full OmaTop scene, Tree view, Row menu, and Battery drawer" {
     let h = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), 1080.0, 760.0, false)
     h.redraw()
     assert(h.model.overlay == .None)
     let cmds = ui.Cmds.new<Msg>()
+    update_model(mut h.model, .ToggleTreeTab, mut cmds)
+    h.redraw()
+    assert(h.model.proc_tab == .Tree)
+    update_model(mut h.model, .OpenRowMenu { pid: 4120, rect: ui.Rect.new(980.0, 680.0, 28.0, 28.0), owner: ui.Id.none() }, mut cmds)
+    h.redraw()
+    assert(h.model.overlay == .RowMenu)
     update_model(mut h.model, .OpenOverlay { kind: .BatteryDrawer, owner: ui.Id.none() }, mut cmds)
     h.redraw()
     assert(h.model.overlay == .BatteryDrawer)

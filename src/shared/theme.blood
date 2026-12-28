@@ -62,6 +62,24 @@ priv fn relative_luminance(c: hero.core.RgbaColor) -> f32 {
     0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
 }
 
+priv fn contrast_ratio(a: hero.core.RgbaColor, b: hero.core.RgbaColor) -> f32 {
+    let la = relative_luminance(a)
+    let lb = relative_luminance(b)
+    let hi = if la > lb { la } else { lb }
+    let lo = if la > lb { lb } else { la }
+    (hi + 0.05) / (lo + 0.05)
+}
+
+priv fn blend_rgba(a: hero.core.RgbaColor, b: hero.core.RgbaColor, t: f32) -> hero.core.RgbaColor {
+    let inv = 1.0 - t
+    hero.core.RgbaColor {
+        r: a.r * inv + b.r * t
+        g: a.g * inv + b.g * t
+        b: a.b * inv + b.b * t
+        a: 1.0
+    }
+}
+
 priv fn first_color(doc: toml.Value, keys: [str]) -> Option<hero.core.RgbaColor> {
     for k in keys {
         if doc.get_str(k) is .Some(raw) {
@@ -80,12 +98,34 @@ pub fn parse_omarchy_colors_toml(text: str) -> Option<hero.theme.ThemeDocument> 
     let surface = first_color(val, ["lighter_background", "surface", "color0", "background"])
     let darker = first_color(val, ["darker_background", "dark_background", "background"])
     let fg = first_color(val, ["foreground", "light_foreground", "bright_foreground"])
-    let muted = first_color(val, ["muted", "dark_foreground", "color8"])
+    let raw_muted = first_color(val, ["muted", "dark_foreground", "color8"])
     let accent = first_color(val, ["accent", "blue", "color4"])
     let success = first_color(val, ["green", "color2"])
     let warning = first_color(val, ["yellow", "orange", "color3"])
     let danger = first_color(val, ["red", "color1"])
-    let border = first_color(val, ["selection", "selection_background", "color8"])
+    let raw_border = first_color(val, ["selection", "selection_background", "color8"])
+
+    // Guarantee legible muted text and visible card/row borders on warm or low-contrast Omarchy themes (e.g. ristretto)
+    let muted: Option<hero.core.RgbaColor> = match (raw_muted, surface, fg) {
+        (.Some(m), .Some(surf), .Some(f)) => {
+            if contrast_ratio(m, surf) < 4.5 {
+                .Some(blend_rgba(m, f, 0.48))
+            } else {
+                .Some(m)
+            }
+        }
+        (m, _, _) => m
+    }
+    let border: Option<hero.core.RgbaColor> = match (raw_border, surface, fg) {
+        (.Some(bd), .Some(surf), .Some(f)) => {
+            if contrast_ratio(bd, surf) < 1.55 {
+                .Some(blend_rgba(surf, f, 0.22))
+            } else {
+                .Some(bd)
+            }
+        }
+        (bd, _, _) => bd
+    }
 
     let is_light = if val.get_str("mode") is .Some(m) {
         m.trim() == "light"

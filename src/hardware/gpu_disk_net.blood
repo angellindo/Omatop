@@ -169,9 +169,15 @@ pub fn collect_disks(mut hw: HardwareTracker, dt_sec: f64) -> Vec<DiskInfo> need
     out
 }
 
+priv fn is_virtual_down_iface(iface: str, state: str, rx_mb: f64, tx_mb: f64) -> bool {
+    if state == "up" || rx_mb > 0.05 || tx_mb > 0.05 { return false }
+    iface.starts_with("br-") || iface.starts_with("docker") || iface.starts_with("veth") || iface.starts_with("virbr")
+}
+
 pub fn collect_nets(mut hw: HardwareTracker, dt_sec: f64) -> Vec<NetInfo> needs { std.sys.Fs } {
-    let out: Vec<NetInfo> = []
-    let txt = read_file_trimmed("/proc/net/dev") ?? return out
+    let active: Vec<NetInfo> = []
+    let other: Vec<NetInfo> = []
+    let txt = read_file_trimmed("/proc/net/dev") ?? return active
     for line in txt.lines() {
         let colon = try line.find(":")
         let .Ok(cp) = colon else { continue }
@@ -182,11 +188,14 @@ pub fn collect_nets(mut hw: HardwareTracker, dt_sec: f64) -> Vec<NetInfo> needs 
         let rx = parse_u64_opt(nums[0]) ?? 0
         let tx = parse_u64_opt(nums[8]) ?? 0
         let state = read_file_trimmed("/sys/class/net/$iface/operstate") ?? "unknown"
+        let tot_rx = rx.to_f64() / 1048576.0
+        let tot_tx = tx.to_f64() / 1048576.0
+        if is_virtual_down_iface(iface, state, tot_rx, tot_tx) { continue }
         let info = NetInfo {
             iface: iface.clone()
-            operstate: state
-            total_rx_mb: rx.to_f64() / 1048576.0
-            total_tx_mb: tx.to_f64() / 1048576.0
+            operstate: state.clone()
+            total_rx_mb: tot_rx
+            total_tx_mb: tot_tx
         }
         if hw.prev_nets.lookup(iface) is .Some(prev) {
             if dt_sec > 0.05 {
@@ -197,7 +206,8 @@ pub fn collect_nets(mut hw: HardwareTracker, dt_sec: f64) -> Vec<NetInfo> needs 
             }
         }
         hw.prev_nets.insert(iface.clone(), NetRaw { rx_bytes: rx, tx_bytes: tx })
-        out.push(move info)
+        if state == "up" { active.push(move info) } else { other.push(move info) }
     }
-    out
+    for n in other { active.push(n.clone()) }
+    active
 }

@@ -57,7 +57,7 @@ pub fn collect_hwmon() -> (Vec<FanSensor>, Vec<TempSensor>, Vec<PowerDomain>) ne
             } else if fname.starts_with("temp") && fname.ends_with("_input") {
                 let prefix = fname[0..(fname.len() - 6)].clone()
                 if read_i64_file("$dir/$fname") is .Some(mdeg) {
-                    if mdeg > -40000 && mdeg < 160000 {
+                    if mdeg >= 2000 && mdeg <= 125000 {
                         let label = read_file_trimmed("$dir/${prefix}_label") ?? "$chip $prefix"
                         let crit: Option<f64> = match read_i64_file("$dir/${prefix}_crit") {
                             .Some(c) => .Some(c.to_f64() / 1000.0)
@@ -87,4 +87,78 @@ pub fn collect_hwmon() -> (Vec<FanSensor>, Vec<TempSensor>, Vec<PowerDomain>) ne
     }
 
     (move fans, move temps, move powers)
+}
+
+priv fn classify_temp_group(s: TempSensor) -> (str, str) {
+    let c = s.chip
+    let n = s.name
+    if c == "coretemp" || c == "k10temp" || c == "zenpower" || n.contains("Package") || n.contains("Tctl") || n.contains("Tdie") {
+        return ("CPU", c.clone())
+    }
+    if c == "amdgpu" || c == "nouveau" || c == "nvidia" || c == "radeon" {
+        return ("GPU", c.clone())
+    }
+    if c == "nvme" || c.starts_with("drivetemp") {
+        return ("Disco NVMe", c.clone())
+    }
+    if c.starts_with("BAT") || n.contains("BAT") || n.contains("Bater") {
+        return ("Batería", c.clone())
+    }
+    if c == "iwlwifi_1" || c.starts_with("iwlwifi") || n.contains("Wi-Fi") {
+        return ("Wi-Fi", c.clone())
+    }
+    if c == "applesmc" {
+        if n.starts_with("TC") { return ("CPU (SMC)", "applesmc") }
+        if n.starts_with("TG") { return ("GPU (SMC)", "applesmc") }
+        if n.starts_with("TB") { return ("Batería", "applesmc") }
+        if n.starts_with("TW") { return ("Wi-Fi", "applesmc") }
+        if n.starts_with("TM") || n.starts_with("Tm") { return ("Memoria / Placa", "applesmc") }
+        if n.starts_with("Ts") || n.starts_with("Tp") || n.starts_with("TA") { return ("Chasis / Palma", "applesmc") }
+        return ("VRM / Placa", "applesmc")
+    }
+    if c == "acpitz" {
+        return ("Placa (ACPI)", "acpitz")
+    }
+    (n.clone(), c.clone())
+}
+
+/// Aggregate raw hwmon probes into the most important human-readable thermal zones
+/// (keeping the highest peak temperature per zone and avoiding duplicate SMC/coretemp noise).
+pub fn summarize_temps(temps: [TempSensor]) -> Vec<TempSensor> {
+    let has_native_cpu = for t in temps {
+        if t.chip == "coretemp" || t.chip == "k10temp" || t.chip == "zenpower" { break true }
+    } else { false }
+    let has_native_gpu = for t in temps {
+        if t.chip == "amdgpu" || t.chip == "nouveau" || t.chip == "nvidia" || t.chip == "radeon" { break true }
+    } else { false }
+
+    let out: Vec<TempSensor> = []
+    let by_key: Map<str, u64> = Map.new()
+
+    for t in temps {
+        if t.temp_c < 2.0 || t.temp_c > 125.0 { continue }
+        let (group_name, chip_lbl) = classify_temp_group(t)
+        // Avoid duplicating CPU/GPU from applesmc when coretemp/amdgpu already provide them
+        if group_name == "CPU (SMC)" && has_native_cpu { continue }
+        if group_name == "GPU (SMC)" && has_native_gpu { continue }
+        let display = if group_name == "CPU (SMC)" { "CPU" } else if group_name == "GPU (SMC)" { "GPU" } else { group_name }
+
+        if by_key.lookup(display) is .Some(idx) {
+            if t.temp_c > out[idx].temp_c {
+                out[idx].temp_c = t.temp_c
+                if t.crit_c.is_some() { out[idx].crit_c = t.crit_c }
+            }
+        } else {
+            let idx = out.len()
+            by_key.insert(display.clone(), idx)
+            out.push(TempSensor {
+                name: display
+                chip: chip_lbl
+                temp_c: t.temp_c
+                crit_c: t.crit_c
+            })
+        }
+    }
+
+    out
 }

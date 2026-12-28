@@ -3,13 +3,14 @@ namespace omatop
 
 pub fn draw_battery_drawer(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
+    let dw = std.f32.min(400.0, std.f32.max(280.0, v.width() - 32.0))
     hero.drawer(
         mut v,
         "bat_drawer",
         "Batería y Energía",
         .Right,
         t,
-        hero.Panel { width: 400.0, header_icon: .Some(.Zap), padding: 18.0, gap: 12.0 },
+        hero.Panel { width: dw, header_icon: .Some(.Zap), padding: 18.0, gap: 12.0 },
         .CloseOverlay,
     ) { mut v =>
         v.scroll("bat_scroll", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
@@ -39,14 +40,7 @@ pub fn draw_battery_drawer(s: Model, mut v: ui.View<Msg>) {
                             }
                         }
 
-                        hero.progress_bar(
-                            mut v,
-                            "bar",
-                            "Carga",
-                            .Some(b.capacity_pct.to_f32() / 100.0),
-                            t,
-                            hero.Progress { width: 340.0, height: 8.0, color: .Success, show_value: false },
-                        )
+                        fluid_bar(mut v, "bar", b.capacity_pct.to_f32() / 100.0, 8.0, .Success, t)
 
                         if b.energy_now_wh is .Some(en) {
                             let full_s = match b.energy_full_wh { .Some(ef) => " / ${fmt_f1(ef)} Wh", .None => " Wh" }
@@ -140,15 +134,13 @@ pub fn draw_battery_drawer(s: Model, mut v: ui.View<Msg>) {
                 let d = s.snapshot.power.domains[i]
                 let denom = s.snapshot.power.total_watts ?? 25.0
                 let frac = if denom > 0.1 { std.f32.min(1.0, (d.watts / denom).to_f32()) } else { 0.0 }
-                v.row_ix(300 + i, ui.Box { w: .Fill, align: .Center }) { mut v =>
-                    hero.meter(
-                        mut v,
-                        "dom",
-                        "${d.name} (${d.source}) · ${fmt_f1(d.watts)} W",
-                        frac,
-                        t,
-                        hero.Progress { width: 340.0, height: 6.0, color: .Accent, show_value: false },
-                    )
+                v.col_ix(300 + i, ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    v.row("dh", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                        hero.text(mut v, "dn", "${d.name} (${d.source})", t, hero.Text { size: t.font_xs, muted: true })
+                        v.spacer("sp", .Fill, .Hug)
+                        hero.text(mut v, "dw", "${fmt_f1(d.watts)} W", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                    }
+                    fluid_bar(mut v, "dom", frac, 6.0, .Accent, t)
                 }
             }
 

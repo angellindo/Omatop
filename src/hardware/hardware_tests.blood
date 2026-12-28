@@ -1,0 +1,28 @@
+/// Co-located tests for Hardware thermal sensor summarization and bogus-probe filtering.
+namespace omatop
+
+test "summarize_temps aggregates raw SMC probes and filters disconnected sensors" {
+    let raw: Vec<TempSensor> = [
+        TempSensor { name: "Package id 0", chip: "coretemp", temp_c: 64.0 },
+        TempSensor { name: "Core 0", chip: "coretemp", temp_c: 68.5 },
+        TempSensor { name: "TC2C", chip: "applesmc", temp_c: 62.0 },
+        TempSensor { name: "TCTD", chip: "applesmc", temp_c: 0.3 },
+        TempSensor { name: "edge", chip: "amdgpu", temp_c: 44.0 },
+        TempSensor { name: "TG0P", chip: "applesmc", temp_c: 42.0 },
+        TempSensor { name: "Composite", chip: "nvme", temp_c: 32.0 },
+        TempSensor { name: "TB0T", chip: "applesmc", temp_c: 31.0 },
+        TempSensor { name: "Ts0P", chip: "applesmc", temp_c: 29.0 },
+        TempSensor { name: "Ts0S", chip: "applesmc", temp_c: 35.0 }
+    ]
+    let summary = summarize_temps(raw.view_of())
+    // Expect 5 distinct zones: CPU (68.5), GPU (44.0), Disco NVMe (32.0), Batería (31.0), Chasis / Palma (35.0)
+    assert(summary.len() == 5)
+    let found_cpu = for t in summary {
+        if t.name == "CPU" { assert(t.temp_c == 68.5); break true }
+    } else { false }
+    assert(found_cpu)
+    let found_palm = for t in summary {
+        if t.name == "Chasis / Palma" { assert(t.temp_c == 35.0); break true }
+    } else { false }
+    assert(found_palm)
+}

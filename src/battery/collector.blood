@@ -211,16 +211,22 @@ pub fn collect_power_snapshot(
                     }
                 }
                 if bat.power_now_w is .Some(w) {
-                    if w > 0.2 {
+                    if w >= 1.5 {
                         if bat.status == "Discharging" {
                             if bat.energy_now_wh is .Some(en) {
-                                bat.time_remaining_min = .Some(((en / w) * 60.0).to_u64())
+                                let mins = ((en / w) * 60.0).to_u64()
+                                if mins > 0 && mins <= 2880 {
+                                    bat.time_remaining_min = .Some(mins)
+                                }
                             }
                         } else if bat.status == "Charging" {
                             if bat.energy_now_wh is .Some(en) {
                                 if bat.energy_full_wh is .Some(full) {
                                     if full > en {
-                                        bat.time_remaining_min = .Some((((full - en) / w) * 60.0).to_u64())
+                                        let mins = (((full - en) / w) * 60.0).to_u64()
+                                        if mins > 0 && mins <= 2880 {
+                                            bat.time_remaining_min = .Some(mins)
+                                        }
                                     }
                                 }
                             }
@@ -305,19 +311,19 @@ pub fn collect_power_snapshot(
     }
 
     let bat_sum = 0.0
-    let has_bat_w = false
     for b in snap.batteries {
         if b.power_now_w is .Some(w) {
-            bat_sum += w
-            has_bat_w = true
+            if w >= 0.5 { bat_sum += w }
         }
     }
-    if has_bat_w {
+    if bat_sum >= 0.5 {
         snap.total_watts = .Some(bat_sum)
     } else if !snap.domains.is_empty() {
         let sum = 0.0
         for d in snap.domains { sum += d.watts }
-        snap.total_watts = .Some(sum)
+        if sum >= 0.5 {
+            snap.total_watts = .Some(sum)
+        }
     }
 
     snap

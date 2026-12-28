@@ -1,0 +1,108 @@
+/// Shared responsive UI primitives used across 4+ slices (CPU, Memory, Hardware, Battery, Processes).
+/// Avoids fixed-pixel `hero.Progress` tracks so bars and sub-panels stretch cleanly at any window width.
+namespace omatop
+
+pub fn tone_rgba(t: hero.theme.Theme, c: hero.core.Color) -> hero.core.RgbaColor {
+    match c {
+        .Accent => t.accent
+        .Success => t.success
+        .Warning => t.warning
+        .Danger => t.danger
+        .Default => t.muted
+    }
+}
+
+/// Subtle inset sub-panel (`--bg-darker` equivalent) framing grouped metrics, charts, and hardware rows.
+pub fn inset_style(t: hero.theme.Theme) -> ui.Style {
+    ui.Style {
+        bg: .Some(hero.ink(t.surface_secondary))
+        border: .Some(hero.ink(t.border))
+        border_w: 1.0
+        radius: t.radius
+    }
+}
+
+/// Responsive 100%-width horizontal progress bar built from fractional `v.grid` tracks.
+pub fn fluid_bar<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    frac: f32,
+    height: f32,
+    color: hero.core.Color,
+    t: hero.theme.Theme,
+) {
+    let clamped = std.f32.clamp(frac, 0.0, 1.0)
+    let r = height * 0.5
+    let track_st = ui.Style {
+        bg: .Some(hero.ink(t.fill))
+        radius: r
+        clip_children: true
+    }
+    let fill_st = ui.Style {
+        bg: .Some(hero.ink(tone_rgba(t, color)))
+        radius: r
+    }
+    if clamped <= 0.005 {
+        v.rect(key, ui.Box { w: .Fill, h: .Fixed(height), style: v.style(track_st) })
+    } else if clamped >= 0.995 {
+        v.rect(key, ui.Box { w: .Fill, h: .Fixed(height), style: v.style(fill_st) })
+    } else {
+        let tracks: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: clamped }, ui.GridTrack.Fr { n: 1.0 - clamped }]
+        v.grid(key, ui.Box { w: .Fill, h: .Fixed(height), style: v.style(track_st) }, tracks) { mut v =>
+            v.rect("fill", ui.Box { w: .Fill, h: .Fill, style: v.style(fill_st) })
+            v.spacer("rest", .Fill, .Fill)
+        }
+    }
+}
+
+/// Responsive 100%-width 3-segment stacked bar (e.g., RAM: Apps + Cache + Free).
+pub fn stacked_bar_3<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    f1: f32,
+    c1: hero.core.Color,
+    f2: f32,
+    c2: hero.core.Color,
+    height: f32,
+    t: hero.theme.Theme,
+) {
+    let a = std.f32.clamp(f1, 0.0, 1.0)
+    let b = std.f32.clamp(f2, 0.0, 1.0 - a)
+    let rest = std.f32.max(0.0, 1.0 - a - b)
+    let track_st = ui.Style {
+        bg: .Some(hero.ink(t.fill))
+        radius: height * 0.5
+        clip_children: true
+    }
+    let s1 = ui.Style { bg: .Some(hero.ink(tone_rgba(t, c1))) }
+    let s2 = ui.Style { bg: .Some(hero.ink(tone_rgba(t, c2))) }
+    let a_tr = if a > 0.005 { a } else { 0.001 }
+    let b_tr = if b > 0.005 { b } else { 0.001 }
+    let r_tr = if rest > 0.005 { rest } else { 0.001 }
+    let tracks: [ui.GridTrack; 3] = [
+        ui.GridTrack.Fr { n: a_tr },
+        ui.GridTrack.Fr { n: b_tr },
+        ui.GridTrack.Fr { n: r_tr }
+    ]
+    v.grid(key, ui.Box { w: .Fill, h: .Fixed(height), style: v.style(track_st) }, tracks) { mut v =>
+        if a > 0.005 { v.rect("s1", ui.Box { w: .Fill, h: .Fill, style: v.style(s1) }) } else { v.spacer("s1", .Fill, .Fill) }
+        if b > 0.005 { v.rect("s2", ui.Box { w: .Fill, h: .Fill, style: v.style(s2) }) } else { v.spacer("s2", .Fill, .Fill) }
+        v.spacer("s3", .Fill, .Fill)
+    }
+}
+
+/// Compact grouped metric tile with hover tooltip strictly on the concept label (never the value).
+pub fn metric_tile(
+    s: Model,
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    value: str,
+    tip: TipId,
+    t: hero.theme.Theme,
+) {
+    v.col(key, ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets { top: 6.0, left: 8.0, right: 8.0, bottom: 6.0 }, style: v.style(inset_style(t)) }) { mut v =>
+        tip_text_label(s, mut v, "lbl", label, tip, t, false)
+        hero.text(mut v, "val", value, t, hero.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD })
+    }
+}

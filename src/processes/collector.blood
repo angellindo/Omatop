@@ -20,10 +20,12 @@ pub struct ProcEntry {
     pub proc_count: u64 = 1
 }
 
+@derive(Copy)
 pub struct TreeRow {
     pub proc_index: u64
-    pub branch: str
+    pub depth: u64
     pub has_children: bool
+    pub child_count: u64
     pub collapsed: bool
 }
 
@@ -136,7 +138,27 @@ pub fn group_processes_by_app(procs: [ProcEntry]) -> Vec<ProcEntry> {
     out
 }
 
-/// Build a hierarchical parent -> child process tree with box-drawing connectors.
+/// Sort process entries in-place descending by CPU usage, breaking ties by resident RAM.
+pub fn sort_procs_by_usage(mut list: Vec<ProcEntry>) {
+    let n = list.len()
+    let i: u64 = 1
+    while i < n {
+        let key = list[i].clone()
+        let j = i
+        while j > 0 {
+            let prev = list[j - 1]
+            let better = (key.cpu_pct > prev.cpu_pct + 0.05)
+                || (std.f64.abs(key.cpu_pct - prev.cpu_pct) <= 0.05 && key.res_mb > prev.res_mb)
+            if !better { break }
+            list[j] = list[j - 1].clone()
+            j -= 1
+        }
+        list[j] = move key
+        i += 1
+    }
+}
+
+/// Build a hierarchical parent -> child process tree with numeric depth and child counts.
 pub fn build_process_tree(procs: [ProcEntry], collapsed: Set<u64>) -> Vec<TreeRow> {
     let pid_set: Set<u64> = Set.new()
     for p in procs { let _ = pid_set.insert(p.pid) }
@@ -155,7 +177,7 @@ pub fn build_process_tree(procs: [ProcEntry], collapsed: Set<u64>) -> Vec<TreeRo
     }
 
     let out: Vec<TreeRow> = []
-    tree_walk(procs, children, collapsed, roots.view_of(), "", true, mut out)
+    tree_walk(procs, children, collapsed, roots.view_of(), 0, mut out)
     out
 }
 
@@ -164,35 +186,23 @@ priv fn tree_walk(
     children: Map<u64, Vec<u64>>,
     collapsed: Set<u64>,
     indices: [u64],
-    prefix: str,
-    is_root: bool,
+    depth: u64,
     mut out: Vec<TreeRow>,
 ) {
-    let count = indices.len()
-    for pos in 0..count {
-        let idx = indices[pos]
+    for idx in indices {
         let p = procs[idx]
-        let is_last = pos + 1 == count
         let kids = children.lookup(p.pid) ?? []
         let has_kids = !kids.is_empty()
         let is_collapsed = collapsed.contains(p.pid)
-        let branch = if is_root {
-            ""
-        } else if is_last {
-            "${prefix}└─ "
-        } else {
-            "${prefix}├─ "
-        }
-        out.push(TreeRow { proc_index: idx, branch: move branch, has_children: has_kids, collapsed: is_collapsed })
+        out.push(TreeRow {
+            proc_index: idx
+            depth
+            has_children: has_kids
+            child_count: kids.len()
+            collapsed: is_collapsed
+        })
         if has_kids && !is_collapsed {
-            let next_prefix = if is_root {
-                ""
-            } else if is_last {
-                "${prefix}   "
-            } else {
-                "${prefix}│  "
-            }
-            tree_walk(procs, children, collapsed, kids.view_of(), next_prefix, false, mut out)
+            tree_walk(procs, children, collapsed, kids.view_of(), depth + 1, mut out)
         }
     }
 }

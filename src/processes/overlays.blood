@@ -1,11 +1,83 @@
-/// Process overlays: Detail `hero.drawer`, Priority `hero.modal`, and Confirmation `hero.alert_dialog`.
+/// Process overlays: Per-row Action Popover (viewport-clamped), Detail `hero.drawer`,
+/// Priority `hero.modal`, and Confirmation `hero.alert_dialog`.
 namespace omatop
+
+/// Viewport-clamped floating menu opened from each row's `⋯` button.
+/// Automatically flips above the trigger near the bottom edge and stays inside window bounds.
+pub fn draw_row_action_menu(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let proc_opt = find_proc_by_pid(s.snapshot, s.row_menu_pid)
+    let .Some(p) = proc_opt else { return }
+    let paused = p.state == "T"
+    let menu_w = std.f32.min(236.0, std.f32.max(180.0, v.width() - 24.0))
+
+    hero.popover(
+        mut v,
+        "row_menu",
+        t,
+        hero.Popover {
+            anchor: s.row_menu_rect
+            placement: .BottomEnd
+            width: menu_w
+            height: 264.0
+            offset: 4.0
+            padding: 8.0
+            dismiss_outside: true
+        },
+        .CloseOverlay,
+    ) { mut v =>
+        hero.text(mut v, "hd", "${p.name} · PID ${p.pid}", t, hero.Text { size: t.font_xs, muted: true })
+        hero.separator(mut v, "s0", .Horizontal, t)
+        hero.button(
+            mut v,
+            "m_det",
+            "Ver detalles",
+            t,
+            hero.Button { variant: .Tertiary, size: .Sm, icon: .Some(.Info), full_width: true },
+            .RowMenuAction { action: .Details },
+        )
+        hero.button(
+            mut v,
+            "m_pri",
+            "Cambiar prioridad (Nice)",
+            t,
+            hero.Button { variant: .Tertiary, size: .Sm, icon: .Some(.SlidersHorizontal), full_width: true },
+            .RowMenuAction { action: .Priority },
+        )
+        hero.button(
+            mut v,
+            "m_pau",
+            if paused { "Reanudar (SIGCONT)" } else { "Pausar (SIGSTOP)" },
+            t,
+            hero.Button { variant: .Tertiary, size: .Sm, icon: .Some(if paused { .Play } else { .Pause }), full_width: true },
+            .RowMenuAction { action: .TogglePause },
+        )
+        hero.button(
+            mut v,
+            "m_cls",
+            "Cerrar (SIGTERM)",
+            t,
+            hero.Button { variant: .Tertiary, size: .Sm, icon: .Some(.X), full_width: true },
+            .RowMenuAction { action: .Close },
+        )
+        hero.separator(mut v, "s1", .Horizontal, t)
+        hero.button(
+            mut v,
+            "m_frc",
+            "Forzar cierre (SIGKILL)",
+            t,
+            hero.Button { variant: .Danger, color: .Danger, size: .Sm, icon: .Some(.CircleAlert), full_width: true },
+            .RowMenuAction { action: .Force },
+        )
+    }
+}
 
 pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let proc_opt = find_proc_by_pid(s.snapshot, s.selected_pid)
     let .Some(p) = proc_opt else { return }
     let parent_opt = find_proc_by_pid(s.snapshot, p.ppid)
+    let dw = std.f32.min(390.0, std.f32.max(280.0, v.width() - 32.0))
 
     hero.drawer(
         mut v,
@@ -13,7 +85,7 @@ pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
         p.name,
         .Right,
         t,
-        hero.Panel { width: 390.0, header_icon: .Some(.Cpu), padding: 18.0, gap: 12.0 },
+        hero.Panel { width: dw, header_icon: .Some(.Cpu), padding: 18.0, gap: 12.0 },
         .CloseOverlay,
     ) { mut v =>
         v.row("badges", ui.Box { gap: 8.0, align: .Center }) { mut v =>
@@ -78,21 +150,24 @@ pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
 pub fn draw_priority_modal(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let ni = clamp_nice(s.prio_draft.to_i32())
+    let mw = std.f32.min(440.0, std.f32.max(300.0, v.width() - 32.0))
+    let sw = std.f32.max(200.0, mw - 56.0)
+
     hero.modal(
         mut v,
         "prio_modal",
         "Prioridad de ${s.prio_name}",
         t,
-        hero.Panel { width: 440.0, header_icon: .Some(.SlidersHorizontal) },
+        hero.Panel { width: mw, header_icon: .Some(.SlidersHorizontal) },
         .CloseOverlay,
     ) { mut v =>
         hero.description(mut v, "d", "PID ${s.prio_pid} · Menor número (Nice) otorga más prioridad de CPU; mayor número lo envía a segundo plano.", t)
-        v.row("presets", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-            hero.toggle_button(mut v, "p1", "Muy alta (-15)", ni == -15, t, hero.Button { size: .Sm }, .SetDraftNice { value: -15.0 })
-            hero.toggle_button(mut v, "p2", "Alta (-5)", ni == -5, t, hero.Button { size: .Sm }, .SetDraftNice { value: -5.0 })
-            hero.toggle_button(mut v, "p3", "Normal (0)", ni == 0, t, hero.Button { size: .Sm }, .SetDraftNice { value: 0.0 })
-            hero.toggle_button(mut v, "p4", "Baja (+10)", ni == 10, t, hero.Button { size: .Sm }, .SetDraftNice { value: 10.0 })
-            hero.toggle_button(mut v, "p5", "2do plano (+19)", ni == 19, t, hero.Button { size: .Sm }, .SetDraftNice { value: 19.0 })
+        hero.columns(mut v, "presets", hero.Columns { min_width: 112.0, gap: 6.0, most: 3 }) { mut v =>
+            hero.toggle_button(mut v, "p1", "Muy alta (-15)", ni == -15, t, hero.Button { size: .Sm, full_width: true }, .SetDraftNice { value: -15.0 })
+            hero.toggle_button(mut v, "p2", "Alta (-5)", ni == -5, t, hero.Button { size: .Sm, full_width: true }, .SetDraftNice { value: -5.0 })
+            hero.toggle_button(mut v, "p3", "Normal (0)", ni == 0, t, hero.Button { size: .Sm, full_width: true }, .SetDraftNice { value: 0.0 })
+            hero.toggle_button(mut v, "p4", "Baja (+10)", ni == 10, t, hero.Button { size: .Sm, full_width: true }, .SetDraftNice { value: 10.0 })
+            hero.toggle_button(mut v, "p5", "2do plano (+19)", ni == 19, t, hero.Button { size: .Sm, full_width: true }, .SetDraftNice { value: 19.0 })
         }
         hero.slider(
             mut v,
@@ -100,7 +175,7 @@ pub fn draw_priority_modal(s: Model, mut v: ui.View<Msg>) {
             "Nivel exacto: ${nice_description(ni)}",
             s.prio_draft,
             t,
-            hero.Slider { min: -20.0, max: 19.0, step: 1.0, width: 380.0 },
+            hero.Slider { min: -20.0, max: 19.0, step: 1.0, width: sw },
         ) { val => .SetDraftNice { value: val } }
 
         if ni < 0 {

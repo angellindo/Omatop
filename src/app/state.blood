@@ -429,7 +429,13 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .SetRewindMin { minutes } => s.rewind_min = minutes
-        .OpenOverlay { kind, owner } => open_overlay(mut s, kind, owner, mut cmds)
+        .OpenOverlay { kind, owner } => {
+            if kind == .PriorityModal {
+                begin_priority_modal(mut s, s.selected_pid, owner, mut cmds)
+            } else {
+                open_overlay(mut s, kind, owner, mut cmds)
+            }
+        }
         .CloseOverlay => close_overlay(mut s, mut cmds)
         .SelectTheme { choice } => {
             s.theme_choice = choice

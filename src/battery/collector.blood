@@ -1,0 +1,324 @@
+/// Battery, Power Domains, and Peripherals telemetry slice.
+/// Dynamically discovers ALL available measurements from /sys/class/power_supply/*,
+/// /sys/class/powercap/intel-rapl*, /sys/firmware/acpi/platform_profile, hwmon, and optional `upower -d`.
+namespace omatop
+
+pub struct BatteryInfo {
+    pub name: str
+    pub status: str = "Unknown"
+    pub capacity_pct: u64 = 0
+    pub energy_now_wh: Option<f64> = .None
+    pub energy_full_wh: Option<f64> = .None
+    pub energy_design_wh: Option<f64> = .None
+    pub charge_now_ah: Option<f64> = .None
+    pub charge_full_ah: Option<f64> = .None
+    pub power_now_w: Option<f64> = .None
+    pub voltage_now_v: Option<f64> = .None
+    pub voltage_min_v: Option<f64> = .None
+    pub voltage_max_v: Option<f64> = .None
+    pub current_now_a: Option<f64> = .None
+    pub temp_c: Option<f64> = .None
+    pub cycle_count: Option<u64> = .None
+    pub start_threshold: Option<u64> = .None
+    pub end_threshold: Option<u64> = .None
+    pub charge_type: Option<str> = .None
+    pub technology: Option<str> = .None
+    pub manufacturer: Option<str> = .None
+    pub model_name: Option<str> = .None
+    pub health_pct: Option<f64> = .None
+    pub time_remaining_min: Option<u64> = .None
+}
+
+pub struct PowerSourceInfo {
+    pub name: str
+    pub kind: str
+    pub online: bool = false
+    pub detail: str = ""
+    pub temp_c: Option<f64> = .None
+    pub capacity_pct: Option<u64> = .None
+    pub source_tag: str = "sysfs"
+}
+
+pub struct PowerSnapshot {
+    pub batteries: Vec<BatteryInfo> = []
+    pub domains: Vec<PowerDomain> = []
+    pub sources: Vec<PowerSourceInfo> = []
+    pub platform_profile: Option<str> = .None
+    pub total_watts: Option<f64> = .None
+}
+
+pub struct PowerTracker {
+    pub prev_rapl_uj: Map<str, u64> = Map.new()
+}
+
+priv fn push_upower_device(
+    mut dst: Vec<PowerSourceInfo>,
+    name: str,
+    model: str,
+    state: str,
+    pct: Option<u64>,
+    disp: bool,
+) {
+    if !disp && !name.is_empty() && pct.is_some() {
+        let label = if !model.is_empty() { model.clone() } else { name.clone() }
+        let detail = if state.is_empty() { "UPower" } else { state.clone() }
+        dst.push(PowerSourceInfo {
+            name: label
+            kind: "Peripheral"
+            online: state == "charging" || state == "fully-charged"
+            detail
+            temp_c: .None
+            capacity_pct: pct
+            source_tag: "UPower"
+        })
+    }
+}
+
+/// Parse `upower -d` output to merge extra Bluetooth/wireless/UPS devices without duplicating sysfs batteries.
+pub fn parse_upower_devices(text: str) -> Vec<PowerSourceInfo> {
+    let out: Vec<PowerSourceInfo> = []
+    let cur_name = ""
+    let cur_model = ""
+    let cur_state = ""
+    let cur_pct: Option<u64> = .None
+    let is_display = false
+
+    for line in text.lines() {
+        let tr = line.trim()
+        if tr.starts_with("Device:") {
+            push_upower_device(mut out, cur_name, cur_model, cur_state, cur_pct, is_display)
+            cur_name = tr.replace("Device:", "").trim()
+            cur_model = ""
+            cur_state = ""
+            cur_pct = .None
+            is_display = cur_name.contains("DisplayDevice") || cur_name.contains("battery_BAT") || cur_name.contains("line_power")
+        } else if tr.starts_with("model:") {
+            cur_model = tr.replace("model:", "").trim()
+        } else if tr.starts_with("state:") {
+            cur_state = tr.replace("state:", "").trim()
+        } else if tr.starts_with("percentage:") {
+            let raw = tr.replace("percentage:", "").replace("%", "").trim()
+            if parse_f64_opt(raw) is .Some(v) {
+                cur_pct = .Some((v + 0.5).to_u64())
+            }
+        }
+    }
+    push_upower_device(mut out, cur_name, cur_model, cur_state, cur_pct, is_display)
+    out
+}
+
+pub fn collect_power_snapshot(
+    mut tr: PowerTracker,
+    dt_sec: f64,
+    hwmon_powers: [PowerDomain],
+) -> PowerSnapshot needs { std.sys.Fs, std.sys.Process } {
+    let snap = PowerSnapshot {}
+    snap.platform_profile = read_file_trimmed("/sys/firmware/acpi/platform_profile")
+
+    let ps_res = try std.sys.Fs.list("/sys/class/power_supply")
+    if ps_res is .Ok(entries) {
+        for entry in entries {
+            let dir = "/sys/class/power_supply/${entry.name}"
+            let kind = read_file_trimmed("$dir/type") ?? "Unknown"
+            let scope = read_file_trimmed("$dir/scope") ?? "System"
+            if kind == "Battery" && scope != "Device" {
+                let bat = BatteryInfo { name: entry.name.clone() }
+                bat.status = read_file_trimmed("$dir/status") ?? "Unknown"
+                bat.capacity_pct = read_u64_file("$dir/capacity") ?? 0
+                bat.voltage_now_v = match read_u64_file("$dir/voltage_now") {
+                    .Some(uv) => .Some(uv.to_f64() / 1000000.0)
+                    .None => .None
+                }
+                bat.voltage_min_v = match read_u64_file("$dir/voltage_min_design") {
+                    .Some(uv) => .Some(uv.to_f64() / 1000000.0)
+                    .None => .None
+                }
+                bat.voltage_max_v = match read_u64_file("$dir/voltage_max_design") {
+                    .Some(uv) => .Some(uv.to_f64() / 1000000.0)
+                    .None => .None
+                }
+                bat.current_now_a = match read_i64_file("$dir/current_now") {
+                    .Some(ua) => {
+                        let a = ua.to_f64() / 1000000.0
+                        .Some(if bat.status == "Discharging" && a > 0.0 { -a } else { a })
+                    }
+                    .None => .None
+                }
+                bat.energy_now_wh = match read_u64_file("$dir/energy_now") {
+                    .Some(uwh) => .Some(uwh.to_f64() / 1000000.0)
+                    .None => .None
+                }
+                bat.energy_full_wh = match read_u64_file("$dir/energy_full") {
+                    .Some(uwh) => .Some(uwh.to_f64() / 1000000.0)
+                    .None => .None
+                }
+                bat.energy_design_wh = match read_u64_file("$dir/energy_full_design") {
+                    .Some(uwh) => .Some(uwh.to_f64() / 1000000.0)
+                    .None => .None
+                }
+                bat.charge_now_ah = match read_u64_file("$dir/charge_now") {
+                    .Some(uah) => .Some(uah.to_f64() / 1000000.0)
+                    .None => .None
+                }
+                bat.charge_full_ah = match read_u64_file("$dir/charge_full") {
+                    .Some(uah) => .Some(uah.to_f64() / 1000000.0)
+                    .None => .None
+                }
+                if bat.energy_now_wh.is_none() {
+                    if bat.charge_now_ah is .Some(ah) {
+                        if bat.voltage_now_v is .Some(v) { bat.energy_now_wh = .Some(ah * v) }
+                    }
+                }
+                if bat.energy_full_wh.is_none() {
+                    if bat.charge_full_ah is .Some(ah) {
+                        if bat.voltage_min_v is .Some(v) { bat.energy_full_wh = .Some(ah * v) }
+                        else if bat.voltage_now_v is .Some(v) { bat.energy_full_wh = .Some(ah * v) }
+                    }
+                }
+                if bat.energy_design_wh.is_none() {
+                    if read_u64_file("$dir/charge_full_design") is .Some(uah) {
+                        let ah = uah.to_f64() / 1000000.0
+                        if bat.voltage_min_v is .Some(v) { bat.energy_design_wh = .Some(ah * v) }
+                        else if bat.voltage_now_v is .Some(v) { bat.energy_design_wh = .Some(ah * v) }
+                    }
+                }
+                bat.power_now_w = match read_u64_file("$dir/power_now") {
+                    .Some(uw) => .Some(uw.to_f64() / 1000000.0)
+                    .None => {
+                        if bat.voltage_now_v is .Some(v) {
+                            if bat.current_now_a is .Some(a) {
+                                let abs_a = if a < 0.0 { -a } else { a }
+                                .Some(v * abs_a)
+                            } else { .None }
+                        } else { .None }
+                    }
+                }
+                bat.temp_c = match read_i64_file("$dir/temp") {
+                    .Some(t) => .Some(t.to_f64() / 10.0)
+                    .None => .None
+                }
+                bat.cycle_count = read_u64_file("$dir/cycle_count")
+                bat.start_threshold = read_u64_file("$dir/charge_control_start_threshold")
+                bat.end_threshold = read_u64_file("$dir/charge_control_end_threshold")
+                bat.charge_type = read_file_trimmed("$dir/charge_type")
+                bat.technology = read_file_trimmed("$dir/technology")
+                bat.manufacturer = read_file_trimmed("$dir/manufacturer")
+                bat.model_name = read_file_trimmed("$dir/model_name")
+
+                if bat.energy_full_wh is .Some(full) {
+                    if bat.energy_design_wh is .Some(des) {
+                        if des > 0.1 { bat.health_pct = .Some((full / des) * 100.0) }
+                    }
+                }
+                if bat.power_now_w is .Some(w) {
+                    if w > 0.2 {
+                        if bat.status == "Discharging" {
+                            if bat.energy_now_wh is .Some(en) {
+                                bat.time_remaining_min = .Some(((en / w) * 60.0).to_u64())
+                            }
+                        } else if bat.status == "Charging" {
+                            if bat.energy_now_wh is .Some(en) {
+                                if bat.energy_full_wh is .Some(full) {
+                                    if full > en {
+                                        bat.time_remaining_min = .Some((((full - en) / w) * 60.0).to_u64())
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                snap.batteries.push(move bat)
+            } else {
+                let online = (read_u64_file("$dir/online") ?? 0) == 1
+                let cap = read_u64_file("$dir/capacity")
+                let temp: Option<f64> = match read_i64_file("$dir/temp") {
+                    .Some(t) => .Some(t.to_f64() / 10.0)
+                    .None => .None
+                }
+                let vmax = read_u64_file("$dir/voltage_max")
+                let imax = read_u64_file("$dir/current_max")
+                let detail = if kind == "Mains" || kind == "USB" {
+                    let st = if online { "Conectado" } else { "Desconectado" }
+                    if vmax is .Some(v) {
+                        let vf = fmt_f1(v.to_f64() / 1000000.0)
+                        if imax is .Some(i) {
+                            let w = fmt_f1((v.to_f64() / 1000000.0) * (i.to_f64() / 1000000.0))
+                            "$st · ${w} W / ${vf} V"
+                        } else {
+                            "$st · ${vf} V"
+                        }
+                    } else {
+                        st
+                    }
+                } else {
+                    read_file_trimmed("$dir/status") ?? kind.clone()
+                }
+                snap.sources.push(PowerSourceInfo {
+                    name: read_file_trimmed("$dir/model_name") ?? entry.name.clone()
+                    kind
+                    online
+                    detail
+                    temp_c: temp
+                    capacity_pct: cap
+                    source_tag: "sysfs"
+                })
+            }
+        }
+    }
+
+    let pc_res = try std.sys.Fs.list("/sys/class/powercap")
+    if pc_res is .Ok(entries) {
+        for entry in entries {
+            if !entry.name.starts_with("intel-rapl:") { continue }
+            let dir = "/sys/class/powercap/${entry.name}"
+            if read_u64_file("$dir/energy_uj") is .Some(uj) {
+                let dname = read_file_trimmed("$dir/name") ?? entry.name.clone()
+                if tr.prev_rapl_uj.lookup(entry.name) is .Some(prev_uj) {
+                    if dt_sec > 0.05 && uj >= prev_uj {
+                        let w = (uj - prev_uj).to_f64() / (1000000.0 * dt_sec)
+                        snap.domains.push(PowerDomain { name: dname, source: "RAPL", watts: w })
+                    }
+                }
+                tr.prev_rapl_uj.insert(entry.name.clone(), uj)
+            }
+        }
+    }
+
+    for hp in hwmon_powers {
+        snap.domains.push(hp.clone())
+    }
+
+    let cmd = std.sys.command("upower")
+    cmd.args = ["-d"]
+    cmd.timeout_ns = 1500000000
+    let up_res: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    if up_res is .Some(out) {
+        let up_devs = parse_upower_devices(out.stdout)
+        for d in up_devs {
+            let exists = for s in snap.sources {
+                if s.name == d.name { break true }
+            } else { false }
+            if !exists {
+                snap.sources.push(d.clone())
+            }
+        }
+    }
+
+    let bat_sum = 0.0
+    let has_bat_w = false
+    for b in snap.batteries {
+        if b.power_now_w is .Some(w) {
+            bat_sum += w
+            has_bat_w = true
+        }
+    }
+    if has_bat_w {
+        snap.total_watts = .Some(bat_sum)
+    } else if !snap.domains.is_empty() {
+        let sum = 0.0
+        for d in snap.domains { sum += d.watts }
+        snap.total_watts = .Some(sum)
+    }
+
+    snap
+}

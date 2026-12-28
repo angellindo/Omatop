@@ -1,0 +1,179 @@
+/// Battery & Energy `hero.drawer` displaying ALL available sysfs, hwmon, powercap, and UPower metrics.
+namespace omatop
+
+pub fn draw_battery_drawer(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    hero.drawer(
+        mut v,
+        "bat_drawer",
+        "Batería y Energía",
+        .Right,
+        t,
+        hero.Panel { width: 400.0, header_icon: .Some(.Zap), padding: 18.0, gap: 12.0 },
+        .CloseOverlay,
+    ) { mut v =>
+        v.scroll("bat_scroll", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+            if s.snapshot.power.batteries.is_empty() {
+                hero.text(mut v, "no_bat", "No se detectó batería interna (equipo de escritorio o VM).", t, hero.Text { size: t.font_xs, muted: true })
+            } else {
+                for i in 0..s.snapshot.power.batteries.len() {
+                    let b = s.snapshot.power.batteries[i]
+                    v.col_ix(i, ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                        let id_line = match b.manufacturer {
+                            .Some(mfg) => match b.model_name {
+                                .Some(mdl) => "${b.name} · $mfg $mdl"
+                                .None => "${b.name} · $mfg"
+                            }
+                            .None => b.name.clone()
+                        }
+                        let tech_s = match b.technology { .Some(tc) => " ($tc)", .None => "" }
+                        hero.text(mut v, "id", "$id_line$tech_s", t, hero.Text { size: t.font_xs, muted: true })
+
+                        v.row("hero_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                            hero.heading(mut v, "pct", "${b.capacity_pct}%", t, .H2)
+                            let st_tone: hero.core.Color = if b.status == "Charging" { .Success } else if b.status == "Discharging" { .Warning } else { .Default }
+                            hero.chip(mut v, "st", b.status, t, hero.Chip { color: st_tone, size: .Sm })
+                            v.spacer("sp", .Fill, .Hug)
+                            if b.time_remaining_min is .Some(mins) {
+                                hero.text(mut v, "rem", "~${fmt_minutes(mins)}", t, hero.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD })
+                            }
+                        }
+
+                        hero.progress_bar(
+                            mut v,
+                            "bar",
+                            "Carga",
+                            .Some(b.capacity_pct.to_f32() / 100.0),
+                            t,
+                            hero.Progress { width: 340.0, height: 8.0, color: .Success, show_value: false },
+                        )
+
+                        if b.energy_now_wh is .Some(en) {
+                            let full_s = match b.energy_full_wh { .Some(ef) => " / ${fmt_f1(ef)} Wh", .None => " Wh" }
+                            let ah_s = match b.charge_now_ah {
+                                .Some(ca) => match b.charge_full_ah {
+                                    .Some(cf) => " (${fmt_f2(ca)} / ${fmt_f2(cf)} Ah)"
+                                    .None => " (${fmt_f2(ca)} Ah)"
+                                }
+                                .None => ""
+                            }
+                            hero.text(mut v, "en_txt", "${fmt_f1(en)}$full_s$ah_s", t, hero.Text { size: t.font_xs, muted: true })
+                        }
+
+                        if b.end_threshold is .Some(end_t) {
+                            let start_s = match b.start_threshold { .Some(st) => "$st–", .None => "" }
+                            v.row("thresh", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                tip_text_label(s, mut v, "tl", "Umbrales de carga", .BatThreshold, t, false)
+                                v.spacer("sp", .Fill, .Hug)
+                                hero.text(mut v, "tv", "${start_s}${end_t}%", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            }
+                        }
+
+                        hero.separator(mut v, "s1", .Horizontal, t)
+                        if b.health_pct is .Some(h) {
+                            let des_s = match b.energy_design_wh { .Some(d) => " (diseño ${fmt_f1(d)} Wh)", .None => "" }
+                            v.row("hlth", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                tip_text_label(s, mut v, "l", "Salud de celdas", .BatHealth, t, false)
+                                v.spacer("sp", .Fill, .Hug)
+                                hero.text(mut v, "v", "${fmt_f1(h)}%$des_s", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            }
+                        }
+                        if b.cycle_count is .Some(cc) {
+                            v.row("cyc", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                tip_text_label(s, mut v, "l", "Ciclos de carga", .BatCycles, t, false)
+                                v.spacer("sp", .Fill, .Hug)
+                                hero.text(mut v, "v", "$cc ciclos", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            }
+                        }
+                        if b.charge_type is .Some(ct) {
+                            v.row("ct", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                tip_text_label(s, mut v, "l", "Modo de carga", .BatChargeType, t, false)
+                                v.spacer("sp", .Fill, .Hug)
+                                hero.text(mut v, "v", ct, t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            }
+                        }
+
+                        hero.separator(mut v, "s2", .Horizontal, t)
+                        if b.voltage_now_v is .Some(vn) {
+                            let min_s = match b.voltage_min_v { .Some(vm) => " (mín ${fmt_f2(vm)} V)", .None => "" }
+                            v.row("volt", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                tip_text_label(s, mut v, "l", "Voltaje (voltage_now)", .BatVoltage, t, false)
+                                v.spacer("sp", .Fill, .Hug)
+                                hero.text(mut v, "v", "${fmt_f2(vn)} V$min_s", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            }
+                        }
+                        if b.current_now_a is .Some(ca) {
+                            v.row("curr", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                tip_text_label(s, mut v, "l", "Corriente (current_now)", .BatCurrent, t, false)
+                                v.spacer("sp", .Fill, .Hug)
+                                hero.text(mut v, "v", "${fmt_f2(ca)} A", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            }
+                        }
+                        if b.temp_c is .Some(tc) {
+                            v.row("tbat", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                tip_text_label(s, mut v, "l", "Temp. Paquete (T_BAT)", .BatTempPack, t, false)
+                                v.spacer("sp", .Fill, .Hug)
+                                hero.text(mut v, "v", "${fmt_f1(tc)} °C", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            }
+                        }
+                    }
+                }
+            }
+
+            if s.snapshot.power.platform_profile is .Some(prof) {
+                v.row("prof_row", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    tip_text_label(s, mut v, "l", "Perfil energético", .BatProfile, t, false)
+                    v.spacer("sp", .Fill, .Hug)
+                    hero.chip(mut v, "v", prof, t, hero.Chip { color: .Accent, size: .Sm })
+                }
+            }
+
+            hero.separator(mut v, "sep_pwr", .Horizontal, t)
+            v.row("pwr_head", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                tip_text_label(s, mut v, "l", "Consumo en vivo (Watts)", .WattageHeader, t, true)
+                v.spacer("sp", .Fill, .Hug)
+                let tw = match s.snapshot.power.total_watts { .Some(w) => "${fmt_f1(w)} W", .None => "-" }
+                hero.text(mut v, "v", tw, t, hero.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD })
+            }
+            hero.sparkline(mut v, "watt_spark", "Consumo", s.watt_spark_data, t, hero.Sparkline { stretch: true, height: 48.0, color: .Some(.Warning) })
+            for i in 0..s.snapshot.power.domains.len() {
+                let d = s.snapshot.power.domains[i]
+                let denom = s.snapshot.power.total_watts ?? 25.0
+                let frac = if denom > 0.1 { std.f32.min(1.0, (d.watts / denom).to_f32()) } else { 0.0 }
+                v.row_ix(300 + i, ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    hero.meter(
+                        mut v,
+                        "dom",
+                        "${d.name} (${d.source}) · ${fmt_f1(d.watts)} W",
+                        frac,
+                        t,
+                        hero.Progress { width: 340.0, height: 6.0, color: .Accent, show_value: false },
+                    )
+                }
+            }
+
+            if !s.snapshot.power.sources.is_empty() {
+                hero.separator(mut v, "sep_src", .Horizontal, t)
+                tip_text_label(s, mut v, "src_t", "Cargadores y periféricos (sysfs + UPower)", .BatPeripherals, t, true)
+                for i in 0..s.snapshot.power.sources.len() {
+                    let src = s.snapshot.power.sources[i]
+                    v.col_ix(400 + i, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        v.row("sr", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                            hero.text(mut v, "sn", "${src.name} (${src.source_tag})", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            v.spacer("sp", .Fill, .Hug)
+                            let cap_s = match src.capacity_pct { .Some(c) => "$c% · ", .None => "" }
+                            hero.text(mut v, "sd", "$cap_s${src.detail}", t, hero.Text { size: t.font_xs, muted: true })
+                        }
+                        if src.temp_c is .Some(tc) {
+                            v.row("st", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                tip_text_label(s, mut v, "l", "Temp. IC Carga (T_JUNC)", .BatTempIc, t, false)
+                                v.spacer("sp", .Fill, .Hug)
+                                hero.text(mut v, "v", "${fmt_f1(tc)} °C", t, hero.Text { size: t.font_xs })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

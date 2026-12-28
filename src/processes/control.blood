@@ -1,5 +1,4 @@
-/// Safe Linux process signaling and priority (nice) adjustment.
-/// Uses `std.sys.Process` with bounded timeouts so no C FFI is required.
+/// Safe Linux process signaling (SIGTERM/SIGSTOP/SIGCONT/SIGKILL) and priority (nice) adjustment.
 namespace omatop
 
 @derive(Copy, Eq, Hash, Show)
@@ -42,7 +41,6 @@ pub fn is_system_critical(pid: u64, user: str, name: str) -> bool {
     low == "Hyprland" || low == "systemd" || low == "omarchy-shell" || low == "quickshell" || low == "dbus-daemon"
 }
 
-/// Send a POSIX signal to `pid` via `/usr/bin/kill` (or `kill` in PATH).
 pub fn send_process_signal(pid: u64, name: str, sig: ProcessSignal) -> ControlResult needs { std.sys.Process } {
     let cmd = std.sys.command("kill")
     cmd.args = ["-s", signal_flag(sig), "$pid"]
@@ -56,11 +54,7 @@ pub fn send_process_signal(pid: u64, name: str, sig: ProcessSignal) -> ControlRe
                 .Continue => "Proceso reanudado"
                 .Kill => "Cierre forzado"
             }
-            ControlResult {
-                ok: true
-                title: "$verb: $name"
-                detail: "PID $pid (${signal_label(sig)})"
-            }
+            ControlResult { ok: true, title: "$verb: $name", detail: "PID $pid (${signal_label(sig)})" }
         }
         .None => ControlResult {
             ok: false
@@ -70,7 +64,6 @@ pub fn send_process_signal(pid: u64, name: str, sig: ProcessSignal) -> ControlRe
     }
 }
 
-/// Clamp a requested Linux nice value to the kernel range [-20, +19].
 pub fn clamp_nice(val: i32) -> i32 {
     if val < -20 { return -20 }
     if val > 19 { return 19 }
@@ -86,7 +79,6 @@ pub fn nice_description(ni: i32) -> str {
     "$signed · 2do plano"
 }
 
-/// Adjust process scheduling priority (`nice` in -20..=19) via `renice`.
 pub fn set_process_priority(pid: u64, name: str, nice: i32) -> ControlResult needs { std.sys.Process } {
     let clamped = clamp_nice(nice)
     let cmd = std.sys.command("renice")
@@ -105,11 +97,7 @@ pub fn set_process_priority(pid: u64, name: str, nice: i32) -> ControlResult nee
             } else {
                 "El proceso ya terminó o pertenece a otro usuario."
             }
-            ControlResult {
-                ok: false
-                title: "No se pudo cambiar prioridad de $name"
-                detail: hint
-            }
+            ControlResult { ok: false, title: "No se pudo cambiar prioridad de $name", detail: hint }
         }
     }
 }

@@ -118,7 +118,6 @@ pub fn parse_omarchy_colors_toml(text: str) -> Option<hero.theme.ThemeDocument> 
     .Some(move out)
 }
 
-/// Built-in palette TOML strings matching Omarchy's bundled themes & BloodHeroUI BloodRed.
 priv fn builtin_toml(choice: ThemeChoice) -> str {
     match choice {
         .TokyoNight | .OmarchySync => """

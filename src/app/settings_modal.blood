@@ -1,0 +1,42 @@
+/// Settings modal (`hero.modal`): Omarchy theme sync, built-in palettes, and refresh cadence.
+namespace omatop
+
+pub fn draw_settings_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    hero.modal(
+        mut v,
+        "settings_modal",
+        "Configuración de OmaTop",
+        t,
+        hero.Panel { width: 440.0, header_icon: .Some(.Settings) },
+        .CloseOverlay,
+    ) { mut v =>
+        hero.description(mut v, "th_d", "Tema de color (lee automáticamente colors.toml de Omarchy 4.0 / 3.x en modo Auto):", t)
+        let choices: [ThemeChoice; 6] = [.OmarchySync, .TokyoNight, .Catppuccin, .Gruvbox, .BloodRed, .FlexokiLight]
+        v.col("th_grid", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            for i in 0..6 {
+                let c = choices[i]
+                hero.toggle_button(
+                    mut v,
+                    "th_$i",
+                    theme_choice_label(c),
+                    s.theme_choice == c,
+                    t,
+                    hero.Button { size: .Sm, full_width: true },
+                    .SelectTheme { choice: c },
+                )
+            }
+        }
+        hero.separator(mut v, "sep", .Horizontal, t)
+        hero.description(mut v, "rf_d", "Intervalo de actualización de sensores y procesos:", t)
+        v.row("rf_row", ui.Box { gap: 8.0 }) { mut v =>
+            hero.toggle_button(mut v, "r1", "1.0 s", s.refresh_ms == 1000, t, hero.Button { size: .Sm }, .SetRefreshMs { ms: 1000 })
+            hero.toggle_button(mut v, "r2", "2.0 s", s.refresh_ms == 2000, t, hero.Button { size: .Sm }, .SetRefreshMs { ms: 2000 })
+            hero.toggle_button(mut v, "r5", "5.0 s", s.refresh_ms == 5000, t, hero.Button { size: .Sm }, .SetRefreshMs { ms: 5000 })
+        }
+        hero.card_footer(mut v) { mut v =>
+            v.spacer("sp", .Fill, .Hug)
+            hero.button(mut v, "done", "Listo", t, hero.Button {}, .CloseOverlay)
+        }
+    }
+}

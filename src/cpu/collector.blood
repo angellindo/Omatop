@@ -1,0 +1,150 @@
+/// CPU telemetry slice: /proc/stat, /proc/loadavg, /proc/cpuinfo, and cpufreq.
+namespace omatop
+
+@derive(Copy, Eq, Show)
+pub struct CpuRawTicks {
+    pub user: u64 = 0
+    pub nice: u64 = 0
+    pub system: u64 = 0
+    pub idle: u64 = 0
+    pub iowait: u64 = 0
+    pub irq: u64 = 0
+    pub softirq: u64 = 0
+    pub steal: u64 = 0
+}
+
+@derive(Copy, Show)
+pub struct CpuSample {
+    pub total_pct: f64 = 0.0
+    pub user_pct: f64 = 0.0
+    pub sys_pct: f64 = 0.0
+    pub iowait_pct: f64 = 0.0
+    pub nice_pct: f64 = 0.0
+}
+
+pub struct CpuSnapshot {
+    pub model_name: str = "CPU Linux"
+    pub core_count: u64 = 1
+    pub usage: CpuSample = CpuSample {}
+    pub core_pcts: Vec<f64> = []
+    pub load_1m: f64 = 0.0
+    pub load_5m: f64 = 0.0
+    pub load_15m: f64 = 0.0
+    pub freq_ghz: f64 = 0.0
+    pub temp_c: Option<f64> = .None
+    pub watts: Option<f64> = .None
+}
+
+pub struct CpuTracker {
+    pub prev_total: Option<CpuRawTicks> = .None
+    pub prev_cores: Vec<CpuRawTicks> = []
+    pub model_cache: str = ""
+}
+
+pub fn cpu_raw_total(t: CpuRawTicks) -> u64 {
+    t.user + t.nice + t.system + t.idle + t.iowait + t.irq + t.softirq + t.steal
+}
+
+pub fn parse_proc_stat_line(line: str) -> Option<CpuRawTicks> {
+    let parts = split_ws(line)
+    if parts.len() < 5 { return .None }
+    if !parts[0].starts_with("cpu") { return .None }
+    .Some(CpuRawTicks {
+        user: parse_u64_opt(parts[1]) ?? 0
+        nice: parse_u64_opt(parts[2]) ?? 0
+        system: parse_u64_opt(parts[3]) ?? 0
+        idle: parse_u64_opt(parts[4]) ?? 0
+        iowait: if parts.len() > 5 { parse_u64_opt(parts[5]) ?? 0 } else { 0 }
+        irq: if parts.len() > 6 { parse_u64_opt(parts[6]) ?? 0 } else { 0 }
+        softirq: if parts.len() > 7 { parse_u64_opt(parts[7]) ?? 0 } else { 0 }
+        steal: if parts.len() > 8 { parse_u64_opt(parts[8]) ?? 0 } else { 0 }
+    })
+}
+
+pub fn compute_cpu_delta(prev: CpuRawTicks, curr: CpuRawTicks) -> CpuSample {
+    let pt = cpu_raw_total(prev)
+    let ct = cpu_raw_total(curr)
+    if ct <= pt { return CpuSample {} }
+    let dt = (ct - pt).to_f64()
+    let du = if curr.user >= prev.user { (curr.user - prev.user).to_f64() } else { 0.0 }
+    let dn = if curr.nice >= prev.nice { (curr.nice - prev.nice).to_f64() } else { 0.0 }
+    let ds_sys = if curr.system >= prev.system { (curr.system - prev.system).to_f64() } else { 0.0 }
+    let ds_irq = if curr.irq >= prev.irq { (curr.irq - prev.irq).to_f64() } else { 0.0 }
+    let ds_sirq = if curr.softirq >= prev.softirq { (curr.softirq - prev.softirq).to_f64() } else { 0.0 }
+    let ds_steal = if curr.steal >= prev.steal { (curr.steal - prev.steal).to_f64() } else { 0.0 }
+    let dio = if curr.iowait >= prev.iowait { (curr.iowait - prev.iowait).to_f64() } else { 0.0 }
+    let didle = if curr.idle >= prev.idle { (curr.idle - prev.idle).to_f64() } else { 0.0 }
+    let active = dt - didle - dio
+    CpuSample {
+        total_pct: clamp_pct((active / dt) * 100.0)
+        user_pct: clamp_pct((du / dt) * 100.0)
+        sys_pct: clamp_pct(((ds_sys + ds_irq + ds_sirq + ds_steal) / dt) * 100.0)
+        iowait_pct: clamp_pct((dio / dt) * 100.0)
+        nice_pct: clamp_pct((dn / dt) * 100.0)
+    }
+}
+
+pub fn collect_cpu_snapshot(mut tr: CpuTracker) -> (CpuSnapshot, u64) needs { std.sys.Fs } {
+    let snap = CpuSnapshot {}
+    let total_jiffies: u64 = 0
+
+    if tr.model_cache.is_empty() {
+        if read_file_trimmed("/proc/cpuinfo") is .Some(ci) {
+            for line in ci.lines() {
+                if line.starts_with("model name") {
+                    let colon_res = try line.find(":")
+                    if colon_res is .Ok(pos) {
+                        tr.model_cache = line[(pos + 1)..line.len()].trim()
+                        break
+                    }
+                }
+            }
+        }
+        if tr.model_cache.is_empty() { tr.model_cache = "CPU Linux" }
+    }
+    snap.model_name = tr.model_cache.clone()
+
+    if read_file_trimmed("/proc/stat") is .Some(st) {
+        let curr_cores: Vec<CpuRawTicks> = []
+        for line in st.lines() {
+            if line.starts_with("cpu ") {
+                if parse_proc_stat_line(line) is .Some(raw) {
+                    total_jiffies = cpu_raw_total(raw)
+                    if tr.prev_total is .Some(prev) {
+                        snap.usage = compute_cpu_delta(prev, raw)
+                    }
+                    tr.prev_total = .Some(raw)
+                }
+            } else if line.starts_with("cpu") {
+                if parse_proc_stat_line(line) is .Some(raw) {
+                    curr_cores.push(raw)
+                }
+            }
+        }
+        snap.core_count = if curr_cores.len() > 0 { curr_cores.len() } else { 1 }
+        for i in 0..curr_cores.len() {
+            let pct = if i < tr.prev_cores.len() {
+                compute_cpu_delta(tr.prev_cores[i], curr_cores[i]).total_pct
+            } else {
+                0.0
+            }
+            snap.core_pcts.push(pct)
+        }
+        tr.prev_cores = move curr_cores
+    }
+
+    if read_file_trimmed("/proc/loadavg") is .Some(la) {
+        let p = split_ws(la)
+        if p.len() >= 3 {
+            snap.load_1m = parse_f64_opt(p[0]) ?? 0.0
+            snap.load_5m = parse_f64_opt(p[1]) ?? 0.0
+            snap.load_15m = parse_f64_opt(p[2]) ?? 0.0
+        }
+    }
+
+    if read_u64_file("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq") is .Some(khz) {
+        snap.freq_ghz = khz.to_f64() / 1000000.0
+    }
+
+    (move snap, total_jiffies)
+}

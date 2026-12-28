@@ -1,0 +1,89 @@
+/// Pure string/number parsing and human-readable formatting helpers shared across slices.
+namespace omatop
+
+pub fn split_ws(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = line.len()
+    let i: u64 = 0
+    while i < n {
+        while i < n && (line.byte(i) == 32 || line.byte(i) == 9 || line.byte(i) == 13 || line.byte(i) == 10) {
+            i += 1
+        }
+        let start = i
+        while i < n && line.byte(i) != 32 && line.byte(i) != 9 && line.byte(i) != 13 && line.byte(i) != 10 {
+            i += 1
+        }
+        if i > start {
+            out.push(line[start..i].clone())
+        }
+    }
+    out
+}
+
+pub fn parse_u64_opt(s: str) -> Option<u64> {
+    let out: Option<u64> = try std.num.parse_u64(s.trim())
+    out
+}
+
+pub fn parse_i64_opt(s: str) -> Option<i64> {
+    let out: Option<i64> = try std.num.parse_i64(s.trim())
+    out
+}
+
+pub fn parse_f64_opt(s: str) -> Option<f64> {
+    let out: Option<f64> = try std.num.parse_f64(s.trim())
+    out
+}
+
+pub fn clamp_pct(x: f64) -> f64 {
+    if x < 0.0 { 0.0 } else if x > 100.0 { 100.0 } else { x }
+}
+
+/// Format a float with 1 decimal place cleanly (e.g. 14.8).
+pub fn fmt_f1(v: f64) -> str {
+    let neg = v < 0.0
+    let abs_v = if neg { -v } else { v }
+    let scaled = (abs_v * 10.0 + 0.5).to_u64()
+    let whole = scaled / 10
+    let frac = scaled % 10
+    if neg { "-$whole.$frac" } else { "$whole.$frac" }
+}
+
+/// Format a float with 2 decimal places cleanly (e.g. 15.84).
+pub fn fmt_f2(v: f64) -> str {
+    let neg = v < 0.0
+    let abs_v = if neg { -v } else { v }
+    let scaled = (abs_v * 100.0 + 0.5).to_u64()
+    let whole = scaled / 100
+    let frac = scaled % 100
+    let frac_s = if frac < 10 { "0$frac" } else { "$frac" }
+    if neg { "-$whole.$frac_s" } else { "$whole.$frac_s" }
+}
+
+pub fn fmt_mb(mb: f64) -> str {
+    if mb >= 1024.0 {
+        return "${fmt_f2(mb / 1024.0)} GB"
+    }
+    "${(mb + 0.5).to_u64()} MB"
+}
+
+pub fn fmt_kb_gb(kb: u64) -> str {
+    let gb = kb.to_f64() / 1048576.0
+    "${fmt_f1(gb)} GB"
+}
+
+pub fn fmt_uptime(secs: u64) -> str {
+    let days = secs / 86400
+    let hours = (secs % 86400) / 3600
+    let mins = (secs % 3600) / 60
+    if days > 0 { return "${days}d ${hours}h" }
+    if hours > 0 { return "${hours}h ${mins}m" }
+    "${mins}m"
+}
+
+pub fn fmt_minutes(mins: u64) -> str {
+    let h = mins / 60
+    let m = mins % 60
+    if h > 0 { return "${h}h ${m}m" }
+    "${m}m"
+}

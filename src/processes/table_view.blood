@@ -1,0 +1,56 @@
+/// Processes card view: Apps (cgroup) / Tree (Parent) / All PIDs tabs, search, unified action menu, and virtual table.
+namespace omatop
+
+pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let tab_idx: u64 = match s.proc_tab { .Apps => 0, .Tree => 1, .Pids => 2 }
+    let tab_items: [hero.Item; 3] = [
+        hero.Item { key: "apps", label: "Apps (cgroup)" },
+        hero.Item { key: "tree", label: "Árbol (Parent)" },
+        hero.Item { key: "pids", label: "Todos los PIDs" }
+    ]
+
+    hero.card(mut v, "proc_card", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+        v.row("proc_toolbar", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            tip_text_label(s, mut v, "proc_t", "Aplicaciones y Procesos", .ProcTitle, t, true)
+            hero.tabs(mut v, "proc_tabs", tab_items, tab_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectProcTab { nav } }
+            v.spacer("sp", .Fill, .Hug)
+            hero.search_field(
+                mut v,
+                "proc_search",
+                "Filtrar app o PID...",
+                s.search_query,
+                t,
+                hero.Input { width: .Fixed(210.0), size: .Sm },
+            ) { move q => .SearchProc { query: move q } }
+
+            hero.dropdown(
+                mut v,
+                "proc_actions",
+                "Acciones · ⋯",
+                s.action_menu,
+                t,
+                hero.Picker { width: 132.0, menu_width: 230.0, rows: 5 },
+            ) { move ev => .ActionMenuEvent { event: move ev } }
+        }
+
+        v.row("col_tips", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            tip_text_label(s, mut v, "ct_pid", "PID", .ColPid, t, false)
+            tip_text_label(s, mut v, "ct_st", "Estado (R/S/T/D/Z)", .ColState, t, false)
+            tip_text_label(s, mut v, "ct_res", "RAM Real (RES)", .ColRes, t, false)
+            tip_text_label(s, mut v, "ct_virt", "VIRT", .ColVirt, t, false)
+            tip_text_label(s, mut v, "ct_shr", "SHR", .ColShr, t, false)
+            tip_text_label(s, mut v, "ct_ni", "Prioridad (Nice)", .ColNice, t, false)
+            tip_text_label(s, mut v, "ct_act", "Acciones", .ColActions, t, false)
+        }
+
+        hero.table(
+            mut v,
+            "proc_table",
+            s.proc_collection,
+            s.proc_columns.view_of(),
+            t,
+            hero.ListBox { row_height: 42.0, rows: 8, revision: .Some(s.table_rev) },
+        ) { ev => .TableEvent { event: ev } }
+    }
+}

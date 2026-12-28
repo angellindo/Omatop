@@ -1,0 +1,21 @@
+/// Co-located tests for the Memory & Swap slice.
+namespace omatop
+
+test "meminfo parser separates apps, cache, free, available, and swap" {
+    let raw = """
+MemTotal:       16000000 kB
+MemFree:         4000000 kB
+MemAvailable:   11000000 kB
+Buffers:         1000000 kB
+Cached:          5000000 kB
+SReclaimable:     500000 kB
+SwapTotal:       8000000 kB
+SwapFree:        7500000 kB
+"""
+    let m = parse_meminfo(raw)
+    assert(m.total_kb == 16000000)
+    assert(m.available_kb == 11000000)
+    assert(mem_apps_kb(m) == 5000000)
+    assert(mem_cache_kb(m) == 6500000)
+    assert(mem_swap_used_kb(m) == 500000)
+}

@@ -19,9 +19,10 @@
 
 ---
 
-## Estructura del proyecto
+## Estructura del proyecto (Vertical Slices + tests co-localizados)
 
 ```text
+├── AGENTS.md                  # Guía concisa para agentes de IA (comandos, reglas, invariantes)
 ├── package.blood              # Manifiesto Blood 0.0.25 + BloodHeroUI v0.2.0 + toml
 ├── package.lock               # Grafo de dependencias verificado
 ├── docs/
@@ -32,14 +33,13 @@
 │   └── hyprland.conf          # Regla de ventana flotante (Omarchy 3.x)
 └── src/
     ├── main.blood             # Loop de ventana nativa GPU + efectos de host Linux
-    ├── model.blood            # Modelo Elm puro, vistas/tabs, gráficas y estado de overlays
-    ├── views.blood            # Cabecera, CPU, Memoria, GPU/Disco/Red, Sensores y tabla de Procesos
-    ├── overlays.blood         # Drawers (Batería, Proceso), Modales (Prioridad, Config), AlertDialog, Tooltips
-    ├── sys_linux.blood        # Colector dinámico /proc, /sys, hwmon, drm, power_supply, powercap y UPower
-    ├── proc_control.blood     # Señales POSIX (SIGTERM/SIGSTOP/SIGCONT/SIGKILL) y ajuste de Nice (renice)
-    ├── theme.blood            # Parser de Omarchy colors.toml -> hero.theme.ThemeDocument
-    ├── tooltips.blood         # Catálogo educativo en español para títulos y etiquetas técnicas
-    └── omatop_tests.blood     # Tests unitarios y pruebas headless de UI con hero.scene.Harness
+    ├── app/                   # Orquestación global: collector, state, demo_fixture, shell, settings_modal, app_tests
+    ├── cpu/                   # Slice CPU: collector (/proc/stat, cpufreq), view (hero.area_chart), cpu_tests
+    ├── memory/                # Slice Memoria: collector (/proc/meminfo), view, memory_tests
+    ├── hardware/              # Slice Hardware: gpu_disk_net (DRM suspend-safe), hwmon (todos los fans/temps), view
+    ├── battery/               # Slice Batería/Energía: collector (power_supply/RAPL/UPower), drawer, battery_tests
+    ├── processes/             # Slice Procesos: collector (cgroups/árbol), control (kill/renice), table_view, overlays, processes_tests
+    └── shared/                # Utilidades compartidas: format, fs_helpers, theme (+ theme_tests), tooltips
 ```
 
 ---

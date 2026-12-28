@@ -1,0 +1,52 @@
+/// Memory & Swap card view emphasizing Available RAM vs Cache/Buffers.
+namespace omatop
+
+pub fn draw_memory_card(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let m = s.snapshot.mem
+    let avail_pct: f32 = if m.total_kb > 0 { m.available_kb.to_f32() / m.total_kb.to_f32() } else { 0.0 }
+    let apps_kb = mem_apps_kb(m)
+    let cache_kb = mem_cache_kb(m)
+    let apps_pct: f32 = if m.total_kb > 0 { apps_kb.to_f32() / m.total_kb.to_f32() } else { 0.0 }
+    let cache_pct: f32 = if m.total_kb > 0 { cache_kb.to_f32() / m.total_kb.to_f32() } else { 0.0 }
+    let swap_used = mem_swap_used_kb(m)
+    let swap_pct: f32 = if m.swap_total_kb > 0 { swap_used.to_f32() / m.swap_total_kb.to_f32() } else { 0.0 }
+    let tone: hero.core.Color = if avail_pct < 0.15 { .Danger } else if avail_pct < 0.30 { .Warning } else { .Success }
+
+    hero.card(mut v, "mem_card", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+        v.row("mem_head", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            tip_text_label(s, mut v, "ram_t", "Memoria (RAM y Swap)", .RamTitle, t, true)
+            v.spacer("sp", .Fill, .Hug)
+            hero.chip(mut v, "avail_chip", "${(avail_pct * 100.0 + 0.5).to_u64()}% libre", t, hero.Chip { color: tone, size: .Sm })
+        }
+
+        v.row("mem_hero", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            hero.heading(mut v, "avail_big", fmt_kb_gb(m.available_kb), t, .H2)
+            tip_text_label(s, mut v, "avail_lbl", "disponibles de ${fmt_kb_gb(m.total_kb)}", .RamAvailable, t, false)
+        }
+
+        hero.meter(mut v, "apps_bar", "Apps · ${fmt_kb_gb(apps_kb)}", apps_pct, t, hero.Progress { width: 320.0, height: 8.0, color: .Accent })
+        hero.meter(mut v, "cache_bar", "Caché y Buffers · ${fmt_kb_gb(cache_kb)}", cache_pct, t, hero.Progress { width: 320.0, height: 8.0, color: .Success })
+
+        v.row("mem_tiles", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+            tip_text_label(s, mut v, "t_apps", "Apps: ${fmt_kb_gb(apps_kb)}", .RamApps, t, false)
+            tip_text_label(s, mut v, "t_cache", "Caché: ${fmt_kb_gb(cache_kb)}", .RamCache, t, false)
+            tip_text_label(s, mut v, "t_free", "Libre: ${fmt_kb_gb(m.free_kb)}", .RamFree, t, false)
+        }
+
+        hero.separator(mut v, "sep", .Horizontal, t)
+        v.row("swap_row", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            tip_text_label(s, mut v, "swap_lbl", "Swap (zram)", .SwapInfo, t, false)
+            v.spacer("sp", .Fill, .Hug)
+            hero.text(mut v, "swap_val", "${fmt_kb_gb(swap_used)} / ${fmt_kb_gb(m.swap_total_kb)}", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+        }
+        hero.progress_bar(
+            mut v,
+            "swap_bar",
+            "Uso Swap",
+            .Some(swap_pct),
+            t,
+            hero.Progress { width: 320.0, height: 6.0, color: if swap_pct > 0.6 { .Danger } else { .Accent }, show_value: false },
+        )
+    }
+}

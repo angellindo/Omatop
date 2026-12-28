@@ -1,0 +1,88 @@
+/// Top-level telemetry coordinator composing all domain collectors into one `SystemSnapshot`.
+namespace omatop
+
+pub struct SystemSnapshot {
+    pub hostname: str = "omarchy"
+    pub uptime_secs: u64 = 0
+    pub cpu: CpuSnapshot = CpuSnapshot {}
+    pub mem: MemorySnapshot = MemorySnapshot {}
+    pub gpus: Vec<GpuInfo> = []
+    pub disks: Vec<DiskInfo> = []
+    pub nets: Vec<NetInfo> = []
+    pub fans: Vec<FanSensor> = []
+    pub temps: Vec<TempSensor> = []
+    pub power: PowerSnapshot = PowerSnapshot {}
+    pub procs: Vec<ProcEntry> = []
+    pub apps: Vec<ProcEntry> = []
+}
+
+pub struct TelemetryCollector {
+    priv cpu: CpuTracker = CpuTracker {}
+    priv hw: HardwareTracker = HardwareTracker {}
+    priv power: PowerTracker = PowerTracker {}
+    priv procs: ProcTracker = ProcTracker {}
+    priv hostname_cache: str = ""
+    priv last_poll_ns: u64 = 0
+}
+
+pub fn TelemetryCollector.new() -> TelemetryCollector {
+    TelemetryCollector {}
+}
+
+/// Collect a complete live Linux snapshot across every hardware and process slice.
+pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot needs { std.sys.Fs, std.sys.Process } {
+    let now_ns = std.perf.now_ns()
+    let dt_sec = if tc.last_poll_ns > 0 && now_ns > tc.last_poll_ns {
+        (now_ns - tc.last_poll_ns).to_f64() / 1000000000.0
+    } else {
+        1.0
+    }
+    tc.last_poll_ns = now_ns
+
+    if tc.hostname_cache.is_empty() {
+        tc.hostname_cache = read_file_trimmed("/etc/hostname") ?? "omarchy"
+    }
+
+    let uptime_secs: u64 = if read_file_trimmed("/proc/uptime") is .Some(up) {
+        let p = split_ws(up)
+        if p.len() > 0 { (parse_f64_opt(p[0]) ?? 0.0).to_u64() } else { 0 }
+    } else { 0 }
+
+    let (cpu, total_jiffies) = collect_cpu_snapshot(mut tc.cpu)
+    let mem = collect_memory_snapshot()
+    let (fans, temps, hwmon_powers) = collect_hwmon()
+    let gpus = collect_gpus()
+    let disks = collect_disks(mut tc.hw, dt_sec)
+    let nets = collect_nets(mut tc.hw, dt_sec)
+    let power = collect_power_snapshot(mut tc.power, dt_sec, hwmon_powers.view_of())
+
+    for t in temps {
+        let low = t.name
+        if cpu.temp_c.is_none() && (low.contains("Tctl") || low.contains("Package") || low.contains("CPU") || low.contains("coretemp") || low.contains("k10temp")) {
+            cpu.temp_c = .Some(t.temp_c)
+        }
+    }
+    for d in power.domains {
+        if cpu.watts.is_none() && (d.name.contains("package") || d.name.contains("CPU") || d.name.contains("PPT")) {
+            cpu.watts = .Some(d.watts)
+        }
+    }
+
+    let procs = collect_procs_snapshot(mut tc.procs, total_jiffies, cpu.core_count, dt_sec)
+    let apps = group_processes_by_app(procs.view_of())
+
+    SystemSnapshot {
+        hostname: tc.hostname_cache.clone()
+        uptime_secs
+        cpu
+        mem
+        gpus
+        disks
+        nets
+        fans
+        temps
+        power
+        procs
+        apps
+    }
+}

@@ -1,0 +1,55 @@
+/// End-to-end app state & native `hero.scene.Harness` UI tests.
+namespace omatop
+
+test "app state transitions: drawers, priority modal, confirmation dialog, tree view, tooltips" {
+    let m = Model.new_demo()
+    let cmds = ui.Cmds.new<Msg>()
+    assert(m.overlay == .None)
+
+    update_model(mut m, .OpenOverlay { kind: .BatteryDrawer, owner: ui.Id.none() }, mut cmds)
+    assert(m.overlay == .BatteryDrawer)
+
+    update_model(mut m, .InspectPid { pid: 4120 }, mut cmds)
+    assert(m.overlay == .ProcDrawer)
+    assert(m.selected_pid == 4120)
+
+    update_model(mut m, .InspectPid { pid: 1084 }, mut cmds)
+    assert(m.selected_pid == 1084)
+
+    update_model(mut m, .ActionMenuEvent { event: .List { event: .Pick { index: 1 } } }, mut cmds)
+    assert(m.overlay == .PriorityModal)
+    update_model(mut m, .SetDraftNice { value: 10.0 }, mut cmds)
+    update_model(mut m, .ApplyPriority, mut cmds)
+    assert(m.overlay == .None)
+    if find_proc_by_pid(m.snapshot, 1084) is .Some(p) {
+        assert(p.nice == 10)
+    }
+
+    update_model(mut m, .RequestAction { kind: .Force, pid: 1084 }, mut cmds)
+    assert(m.overlay == .ConfirmDialog)
+    assert(m.confirm_critical)
+
+    update_model(mut m, .RequestAction { kind: .Pause, pid: 6102 }, mut cmds)
+    assert(!m.confirm_critical)
+    update_model(mut m, .ConfirmAction, mut cmds)
+    if find_proc_by_pid(m.snapshot, 6102) is .Some(p) {
+        assert(p.state == "T")
+    }
+
+    update_model(mut m, .SelectProcTab { nav: hero.Navigation { index: 1, target: ui.Id.none(), from_key: false } }, mut cmds)
+    assert(m.proc_tab == .Tree)
+    update_model(mut m, .HoverTip { tip: .LoadAvg, event: .Enter { rect: ui.Rect.new(10.0, 20.0, 80.0, 18.0) } }, mut cmds)
+    assert(m.active_tip == .Some(.LoadAvg))
+    update_model(mut m, .HoverTip { tip: .LoadAvg, event: .Leave }, mut cmds)
+    assert(m.active_tip.is_none())
+}
+
+test "native UI harness renders full OmaTop scene and Battery drawer" {
+    let h = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), 1080.0, 760.0, false)
+    h.redraw()
+    assert(h.model.overlay == .None)
+    let cmds = ui.Cmds.new<Msg>()
+    update_model(mut h.model, .OpenOverlay { kind: .BatteryDrawer, owner: ui.Id.none() }, mut cmds)
+    h.redraw()
+    assert(h.model.overlay == .BatteryDrawer)
+}

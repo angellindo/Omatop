@@ -1,0 +1,149 @@
+/// Application shell composing the topbar, scrollable slice cards, footer, and root overlay stack.
+namespace omatop
+
+priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let owner_base = v.scope_id()
+    hero.surface(
+        mut v,
+        "topbar",
+        t,
+        .Secondary,
+        ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets { top: 10.0, left: 16.0, right: 16.0, bottom: 10.0 } },
+    ) { mut v =>
+        v.row("bar_row", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+            hero.hero_icon(mut v, "logo", .Activity, 20.0, t.accent, "OmaTop")
+            hero.heading(mut v, "brand", "OmaTop", t, .H4)
+            hero.text(
+                mut v,
+                "host",
+                "${s.snapshot.hostname} · ${fmt_uptime(s.snapshot.uptime_secs)}",
+                t,
+                hero.Text { size: t.font_xs, muted: true },
+            )
+            v.spacer("gap", .Fill, .Hug)
+
+            if !s.snapshot.power.batteries.is_empty() {
+                let bat = s.snapshot.power.batteries[0]
+                let rem = match bat.time_remaining_min {
+                    .Some(m) => " · ${fmt_minutes(m)}"
+                    .None => ""
+                }
+                hero.button(
+                    mut v,
+                    "bat_btn",
+                    "Batería ${bat.capacity_pct}%$rem",
+                    t,
+                    hero.Button {
+                        variant: if s.overlay == .BatteryDrawer { .Secondary } else { .Outline }
+                        size: .Sm
+                        icon: .Some(.Battery)
+                        expanded: s.overlay == .BatteryDrawer
+                    },
+                    .OpenOverlay { kind: .BatteryDrawer, owner: owner_base.child("bat_btn").child("action") },
+                )
+                hero.hover_target(mut v, s.active_tip == .Some(.BatteryHeader)) { e => .HoverTip { tip: .BatteryHeader, event: e } }
+            }
+
+            if s.snapshot.power.total_watts is .Some(w) {
+                hero.button(
+                    mut v,
+                    "watt_btn",
+                    "${fmt_f1(w)} W",
+                    t,
+                    hero.Button {
+                        variant: if s.overlay == .BatteryDrawer { .Secondary } else { .Outline }
+                        size: .Sm
+                        icon: .Some(.Zap)
+                        expanded: s.overlay == .BatteryDrawer
+                    },
+                    .OpenOverlay { kind: .BatteryDrawer, owner: owner_base.child("watt_btn").child("action") },
+                )
+                hero.hover_target(mut v, s.active_tip == .Some(.WattageHeader)) { e => .HoverTip { tip: .WattageHeader, event: e } }
+            }
+
+            hero.button(
+                mut v,
+                "settings_btn",
+                "Configuración",
+                t,
+                hero.Button {
+                    variant: .Outline
+                    size: .Sm
+                    icon: .Some(.Settings)
+                    icon_only: true
+                    expanded: s.overlay == .Settings
+                },
+                .OpenOverlay { kind: .Settings, owner: owner_base.child("settings_btn").child("action") },
+            )
+        }
+    }
+}
+
+priv fn draw_footer(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    hero.surface(
+        mut v,
+        "footer",
+        t,
+        .Secondary,
+        ui.Box { w: .Fill, pad: ui.Insets { top: 6.0, left: 16.0, right: 16.0, bottom: 6.0 } },
+    ) { mut v =>
+        v.row("foot_row", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+            hero.kbd(mut v, "k_ent", "Enter", t)
+            hero.text(mut v, "l_ent", "Detalles", t, hero.Text { size: t.font_xs, muted: true })
+            hero.kbd(mut v, "k_t", "T", t)
+            hero.text(mut v, "l_t", "Árbol", t, hero.Text { size: t.font_xs, muted: true })
+            hero.kbd(mut v, "k_b", "B", t)
+            hero.text(mut v, "l_b", "Batería", t, hero.Text { size: t.font_xs, muted: true })
+            hero.kbd(mut v, "k_h", "H", t)
+            hero.text(mut v, "l_h", "Historial", t, hero.Text { size: t.font_xs, muted: true })
+            v.spacer("sp", .Fill, .Hug)
+            hero.text(mut v, "th_lbl", s.theme_label, t, hero.Text { size: t.font_xs, muted: true })
+        }
+    }
+}
+
+priv fn draw_overlay_stack(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    match s.overlay {
+        .BatteryDrawer => draw_battery_drawer(s, mut v)
+        .ProcDrawer => draw_proc_drawer(s, mut v)
+        .PriorityModal => draw_priority_modal(s, mut v)
+        .ConfirmDialog => draw_confirm_dialog(s, mut v)
+        .Settings => draw_settings_modal(s, mut v)
+        .None => ()
+    }
+    if s.active_tip is .Some(tip_id) {
+        hero.tooltip(
+            mut v,
+            "edu_tip",
+            tip_text(tip_id),
+            t,
+            hero.Popover { anchor: s.tip_rect, placement: .BottomStart },
+            .DismissTip,
+        )
+    }
+    hero.toast_region(mut v, "toasts", s.notices.view_of(), t) { k => .DismissToast { key: k.clone() } }
+}
+
+/// Top-level draw routine for OmaTop.
+pub fn draw_app(s: Model, mut v: ui.View<Msg>) {
+    let bg = ui.Style { bg: .Some(hero.ink(s.theme.background)) }
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(bg) }) { mut v =>
+        v.col("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            draw_topbar(s, mut v)
+            v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                draw_cpu_card(s, mut v)
+                hero.columns(mut v, "mid_cols", hero.Columns { min_width: 340.0, gap: 12.0, most: 2 }) { mut v =>
+                    draw_memory_card(s, mut v)
+                    draw_subsystems_card(s, mut v)
+                }
+                draw_sensors_card(s, mut v)
+                draw_processes_card(s, mut v)
+            }
+            draw_footer(s, mut v)
+        }
+        draw_overlay_stack(s, mut v)
+    }
+}

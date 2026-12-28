@@ -1,0 +1,20 @@
+/// Shared sysfs/procfs safe file-reading helpers.
+namespace omatop
+
+pub fn read_file_trimmed(path: str) -> Option<str> needs { std.sys.Fs } {
+    let raw: Option<str> = try std.sys.Fs.read_text(path)
+    match raw {
+        .Some(s) => .Some(s.trim())
+        .None => .None
+    }
+}
+
+pub fn read_u64_file(path: str) -> Option<u64> needs { std.sys.Fs } {
+    let txt = read_file_trimmed(path) ?? return .None
+    parse_u64_opt(txt)
+}
+
+pub fn read_i64_file(path: str) -> Option<i64> needs { std.sys.Fs } {
+    let txt = read_file_trimmed(path) ?? return .None
+    parse_i64_opt(txt)
+}

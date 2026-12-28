@@ -1,0 +1,48 @@
+/// Co-located tests for the Processes slice (stat parser, cgroups, tree builder, signals & nice).
+namespace omatop
+
+test "proc pid stat handles spaces and parentheses in comm" {
+    let line = "4188 (Web Content (2)) R 4120 4120 4120 0 -1 4194304 10 0 0 0 150 45 0 0 20 5 18 0 1000"
+    let parsed = parse_proc_pid_stat(line)
+    assert(parsed.is_some())
+    if parsed is .Some((comm, state, ppid, ticks, nice, threads)) {
+        assert(comm == "Web Content (2)")
+        assert(state == "R")
+        assert(ppid == 4120)
+        assert(ticks == 195)
+        assert(nice == 5)
+        assert(threads == 18)
+    }
+}
+
+test "cgroup app grouping and hierarchical process tree" {
+    let app = parse_cgroup_app("0::/user.slice/user-1000.slice/app-zen-browser@123.scope", "zen-bin")
+    assert(app == "zen-browser")
+
+    let snap = sample_demo_snapshot()
+    let found_zen = for a in snap.apps {
+        if a.name == "Zen Browser" {
+            assert(a.proc_count == 2)
+            assert(a.cpu_pct > 18.0)
+            break true
+        }
+    } else { false }
+    assert(found_zen)
+
+    let collapsed: Set<u64> = Set.new()
+    let full_tree = build_process_tree(snap.procs.view_of(), collapsed)
+    assert(full_tree.len() == snap.procs.len())
+
+    let _ = collapsed.insert(4120)
+    let folded_tree = build_process_tree(snap.procs.view_of(), collapsed)
+    assert(folded_tree.len() == snap.procs.len() - 1)
+}
+
+test "process priority clamping and system-critical safety detection" {
+    assert(clamp_nice(-99) == -20)
+    assert(clamp_nice(99) == 19)
+    assert(clamp_nice(0) == 0)
+    assert(is_system_critical(1, "root", "systemd"))
+    assert(is_system_critical(1084, "angel", "Hyprland"))
+    assert(!is_system_critical(4120, "angel", "zen-bin"))
+}

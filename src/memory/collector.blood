@@ -1,0 +1,57 @@
+/// Memory & Swap telemetry slice: /proc/meminfo.
+namespace omatop
+
+@derive(Copy, Show)
+pub struct MemorySnapshot {
+    pub total_kb: u64 = 0
+    pub available_kb: u64 = 0
+    pub free_kb: u64 = 0
+    pub buffers_kb: u64 = 0
+    pub cached_kb: u64 = 0
+    pub sreclaimable_kb: u64 = 0
+    pub swap_total_kb: u64 = 0
+    pub swap_free_kb: u64 = 0
+}
+
+pub fn parse_meminfo(text: str) -> MemorySnapshot {
+    let out = MemorySnapshot {}
+    for line in text.lines() {
+        let parts = split_ws(line)
+        if parts.len() < 2 { continue }
+        let val = parse_u64_opt(parts[1]) ?? 0
+        match parts[0] {
+            "MemTotal:" => out.total_kb = val
+            "MemAvailable:" => out.available_kb = val
+            "MemFree:" => out.free_kb = val
+            "Buffers:" => out.buffers_kb = val
+            "Cached:" => out.cached_kb = val
+            "SReclaimable:" => out.sreclaimable_kb = val
+            "SwapTotal:" => out.swap_total_kb = val
+            "SwapFree:" => out.swap_free_kb = val
+            _ => ()
+        }
+    }
+    if out.available_kb == 0 && out.total_kb > 0 {
+        out.available_kb = out.free_kb + out.buffers_kb + out.cached_kb
+    }
+    out
+}
+
+pub fn mem_cache_kb(m: MemorySnapshot) -> u64 {
+    m.buffers_kb + m.cached_kb + m.sreclaimable_kb
+}
+
+pub fn mem_apps_kb(m: MemorySnapshot) -> u64 {
+    if m.total_kb > m.available_kb { m.total_kb - m.available_kb } else { 0 }
+}
+
+pub fn mem_swap_used_kb(m: MemorySnapshot) -> u64 {
+    if m.swap_total_kb > m.swap_free_kb { m.swap_total_kb - m.swap_free_kb } else { 0 }
+}
+
+pub fn collect_memory_snapshot() -> MemorySnapshot needs { std.sys.Fs } {
+    match read_file_trimmed("/proc/meminfo") {
+        .Some(m) => parse_meminfo(m)
+        .None => MemorySnapshot {}
+    }
+}

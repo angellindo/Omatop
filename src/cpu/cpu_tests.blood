@@ -1,0 +1,17 @@
+/// Co-located tests for the CPU slice.
+namespace omatop
+
+test "cpu proc/stat parser and delta calculation" {
+    let l1 = parse_proc_stat_line("cpu  1000 100 300 8000 600 0 0 0 0 0")
+    let l2 = parse_proc_stat_line("cpu  1200 120 350 8230 700 0 0 0 0 0")
+    assert(l1.is_some())
+    assert(l2.is_some())
+    if l1 is .Some(a) {
+        if l2 is .Some(b) {
+            let d = compute_cpu_delta(a, b)
+            assert(d.user_pct > 32.0 && d.user_pct < 35.0)
+            assert(d.iowait_pct > 15.5 && d.iowait_pct < 17.5)
+            assert(d.total_pct > 44.0 && d.total_pct < 46.0)
+        }
+    }
+}

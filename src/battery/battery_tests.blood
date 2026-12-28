@@ -1,0 +1,24 @@
+/// Co-located tests for the Battery & Power slice.
+namespace omatop
+
+test "upower parser extracts Bluetooth peripherals and skips DisplayDevice" {
+    let out = """
+Device: /org/freedesktop/UPower/devices/DisplayDevice
+  percentage:          82%
+
+Device: /org/freedesktop/UPower/devices/battery_BAT0
+  model:               L22M4PG2
+  state:               discharging
+  percentage:          82%
+
+Device: /org/freedesktop/UPower/devices/mouse_hidpp_battery_0
+  model:               MX Master 3S
+  state:               discharging
+  percentage:          64%
+"""
+    let devs = parse_upower_devices(out)
+    assert(devs.len() == 1)
+    assert(devs[0].name == "MX Master 3S")
+    assert(devs[0].capacity_pct == .Some(64))
+    assert(devs[0].source_tag == "UPower")
+}

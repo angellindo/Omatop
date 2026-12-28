@@ -1,0 +1,313 @@
+/// Processes collector slice: /proc/<pid>/*, cgroup app grouping, and parent -> child tree.
+namespace omatop
+
+pub struct ProcEntry {
+    pub pid: u64
+    pub ppid: u64
+    pub name: str
+    pub cmdline: str
+    pub user: str
+    pub cgroup_app: str
+    pub state: str
+    pub cpu_pct: f64
+    pub res_mb: f64
+    pub virt_mb: f64
+    pub shr_mb: f64
+    pub nice: i32
+    pub threads: u64
+    pub io_mbs: f64
+    pub cpu_ticks: u64
+    pub proc_count: u64 = 1
+}
+
+pub struct TreeRow {
+    pub proc_index: u64
+    pub branch: str
+    pub has_children: bool
+    pub collapsed: bool
+}
+
+pub struct ProcTracker {
+    pub prev_ticks: Map<u64, u64> = Map.new()
+    pub prev_io: Map<u64, u64> = Map.new()
+    pub prev_total_jiffies: u64 = 0
+    pub uid_cache: Map<u64, str> = Map.new()
+    pub uid_loaded: bool = false
+}
+
+/// Extract human-readable application name from `/proc/<pid>/cgroup`.
+pub fn parse_cgroup_app(cgroup_text: str, fallback_name: str) -> str {
+    for line in cgroup_text.lines() {
+        let trimmed = line.trim()
+        let segs = trimmed.split("/")
+        for seg in segs {
+            if seg.ends_with(".scope") || seg.ends_with(".service") {
+                let clean = if seg.starts_with("app-") {
+                    seg[4..seg.len()].clone()
+                } else {
+                    seg.clone()
+                }
+                let no_ext = clean.replace(".scope", "").replace(".service", "")
+                let base = match try no_ext.find("@") {
+                    .Ok(pos) => no_ext[0..pos].clone()
+                    .Err(_) => no_ext
+                }
+                if !base.is_empty() && !base.starts_with("init") && !base.starts_with("session-") {
+                    return base
+                }
+            }
+        }
+    }
+    fallback_name.clone()
+}
+
+/// Parse `/proc/<pid>/stat` safely even when `comm` contains spaces or parentheses.
+pub fn parse_proc_pid_stat(stat_text: str) -> Option<(str, str, u64, u64, i32, u64)> {
+    let open = try stat_text.find("(")
+    let .Ok(lp) = open else { return .None }
+    let rp_opt: Option<u64> = .None
+    let idx = stat_text.len()
+    while idx > lp {
+        idx -= 1
+        if stat_text.byte(idx) == 41 {
+            rp_opt = .Some(idx)
+            break
+        }
+    }
+    let .Some(rp) = rp_opt else { return .None }
+    let comm = stat_text[(lp + 1)..rp].clone()
+    if rp + 2 >= stat_text.len() { return .None }
+    let rest = split_ws(stat_text[(rp + 2)..stat_text.len()].clone())
+    if rest.len() < 18 { return .None }
+    let state = rest[0].clone()
+    let ppid = parse_u64_opt(rest[1]) ?? 0
+    let utime = parse_u64_opt(rest[11]) ?? 0
+    let stime = parse_u64_opt(rest[12]) ?? 0
+    let nice_raw = parse_i64_opt(rest[16]) ?? 0
+    let threads = parse_u64_opt(rest[17]) ?? 1
+    .Some((comm, state, ppid, utime + stime, nice_raw.to_i32(), threads))
+}
+
+/// Group flat processes by their systemd cgroup application name.
+pub fn group_processes_by_app(procs: [ProcEntry]) -> Vec<ProcEntry> {
+    let by_app: Map<str, u64> = Map.new()
+    let out: Vec<ProcEntry> = []
+    for p in procs {
+        let key = if p.cgroup_app.is_empty() { p.name.clone() } else { p.cgroup_app.clone() }
+        if by_app.lookup(key) is .Some(idx) {
+            let cur = out[idx].clone()
+            cur.cpu_pct += p.cpu_pct
+            cur.res_mb += p.res_mb
+            cur.virt_mb += p.virt_mb
+            cur.shr_mb += p.shr_mb
+            cur.threads += p.threads
+            cur.io_mbs += p.io_mbs
+            cur.proc_count += 1
+            if p.state == "R" || (p.state == "D" && cur.state != "R") {
+                cur.state = p.state.clone()
+            }
+            if p.cpu_pct > 0.0 && p.pid < cur.pid {
+                cur.pid = p.pid
+            }
+            out[idx] = move cur
+        } else {
+            let idx = out.len()
+            by_app.insert(key.clone(), idx)
+            out.push(ProcEntry {
+                pid: p.pid
+                ppid: p.ppid
+                name: key.clone()
+                cmdline: p.cmdline.clone()
+                user: p.user.clone()
+                cgroup_app: key
+                state: p.state.clone()
+                cpu_pct: p.cpu_pct
+                res_mb: p.res_mb
+                virt_mb: p.virt_mb
+                shr_mb: p.shr_mb
+                nice: p.nice
+                threads: p.threads
+                io_mbs: p.io_mbs
+                cpu_ticks: p.cpu_ticks
+                proc_count: 1
+            })
+        }
+    }
+    out
+}
+
+/// Build a hierarchical parent -> child process tree with box-drawing connectors.
+pub fn build_process_tree(procs: [ProcEntry], collapsed: Set<u64>) -> Vec<TreeRow> {
+    let pid_set: Set<u64> = Set.new()
+    for p in procs { let _ = pid_set.insert(p.pid) }
+
+    let children: Map<u64, Vec<u64>> = Map.new()
+    let roots: Vec<u64> = []
+    for i in 0..procs.len() {
+        let p = procs[i]
+        if p.ppid == 0 || p.ppid == p.pid || !pid_set.contains(p.ppid) {
+            roots.push(i)
+        } else {
+            let kids = children.lookup(p.ppid) ?? []
+            kids.push(i)
+            children.insert(p.ppid, move kids)
+        }
+    }
+
+    let out: Vec<TreeRow> = []
+    tree_walk(procs, children, collapsed, roots.view_of(), "", true, mut out)
+    out
+}
+
+priv fn tree_walk(
+    procs: [ProcEntry],
+    children: Map<u64, Vec<u64>>,
+    collapsed: Set<u64>,
+    indices: [u64],
+    prefix: str,
+    is_root: bool,
+    mut out: Vec<TreeRow>,
+) {
+    let count = indices.len()
+    for pos in 0..count {
+        let idx = indices[pos]
+        let p = procs[idx]
+        let is_last = pos + 1 == count
+        let kids = children.lookup(p.pid) ?? []
+        let has_kids = !kids.is_empty()
+        let is_collapsed = collapsed.contains(p.pid)
+        let branch = if is_root {
+            ""
+        } else if is_last {
+            "${prefix}└─ "
+        } else {
+            "${prefix}├─ "
+        }
+        out.push(TreeRow { proc_index: idx, branch: move branch, has_children: has_kids, collapsed: is_collapsed })
+        if has_kids && !is_collapsed {
+            let next_prefix = if is_root {
+                ""
+            } else if is_last {
+                "${prefix}   "
+            } else {
+                "${prefix}│  "
+            }
+            tree_walk(procs, children, collapsed, kids.view_of(), next_prefix, false, mut out)
+        }
+    }
+}
+
+priv fn load_uid_map(mut tr: ProcTracker) needs { std.sys.Fs } {
+    if tr.uid_loaded { return }
+    tr.uid_loaded = true
+    let txt = read_file_trimmed("/etc/passwd") ?? return
+    for line in txt.lines() {
+        let cols = line.split(":")
+        if cols.len() >= 3 {
+            if parse_u64_opt(cols[2]) is .Some(uid) {
+                tr.uid_cache.insert(uid, cols[0].clone())
+            }
+        }
+    }
+}
+
+pub fn collect_procs_snapshot(
+    mut tr: ProcTracker,
+    total_jiffies: u64,
+    core_count: u64,
+    dt_sec: f64,
+) -> Vec<ProcEntry> needs { std.sys.Fs } {
+    load_uid_map(mut tr)
+    let out: Vec<ProcEntry> = []
+    let entries = match try std.sys.Fs.list("/proc") {
+        .Ok(e) => e
+        .Err(_) => return out
+    }
+    let djiffies = if total_jiffies > tr.prev_total_jiffies { total_jiffies - tr.prev_total_jiffies } else { 0 }
+
+    for entry in entries {
+        let pid_opt = parse_u64_opt(entry.name)
+        let .Some(pid) = pid_opt else { continue }
+        let pdir = "/proc/$pid"
+        let stat_txt = read_file_trimmed("$pdir/stat") ?? continue
+        let parsed = parse_proc_pid_stat(stat_txt)
+        let .Some((comm, state, ppid, ticks, nice, threads)) = parsed else { continue }
+
+        let cpu_pct = if djiffies > 0 {
+            if tr.prev_ticks.lookup(pid) is .Some(pt) {
+                if ticks >= pt {
+                    ((ticks - pt).to_f64() / djiffies.to_f64()) * 100.0 * core_count.to_f64()
+                } else { 0.0 }
+            } else { 0.0 }
+        } else { 0.0 }
+        tr.prev_ticks.insert(pid, ticks)
+
+        let res_mb = 0.0
+        let virt_mb = 0.0
+        let shr_mb = 0.0
+        let user = "user"
+        if read_file_trimmed("$pdir/status") is .Some(st) {
+            for line in st.lines() {
+                let parts = split_ws(line)
+                if parts.len() < 2 { continue }
+                match parts[0] {
+                    "VmRSS:" => res_mb = (parse_u64_opt(parts[1]) ?? 0).to_f64() / 1024.0
+                    "VmSize:" => virt_mb = (parse_u64_opt(parts[1]) ?? 0).to_f64() / 1024.0
+                    "RssFile:" => shr_mb = (parse_u64_opt(parts[1]) ?? 0).to_f64() / 1024.0
+                    "Uid:" => {
+                        if parse_u64_opt(parts[1]) is .Some(uid) {
+                            user = tr.uid_cache.lookup(uid) ?? "$uid"
+                        }
+                    }
+                    _ => ()
+                }
+            }
+        }
+
+        let cmdline = match try std.sys.Fs.read("$pdir/cmdline") {
+            .Ok(bytes) => {
+                let clean: Vec<u8> = []
+                for b in bytes { clean.push(if b == 0 { 32 } else { b }) }
+                match try std.text.from_utf8(clean) {
+                    .Ok(s) => {
+                        let t = s.trim()
+                        if t.is_empty() { "[$comm]" } else { t }
+                    }
+                    .Err(_) => "[$comm]"
+                }
+            }
+            .Err(_) => "[$comm]"
+        }
+
+        let cgroup_app = match read_file_trimmed("$pdir/cgroup") {
+            .Some(cg) => parse_cgroup_app(cg, comm)
+            .None => comm.clone()
+        }
+
+        let io_mbs = 0.0
+        if read_file_trimmed("$pdir/io") is .Some(iot) {
+            let io_bytes: u64 = 0
+            for line in iot.lines() {
+                let parts = split_ws(line)
+                if parts.len() >= 2 && (parts[0] == "read_bytes:" || parts[0] == "write_bytes:") {
+                    io_bytes += parse_u64_opt(parts[1]) ?? 0
+                }
+            }
+            if tr.prev_io.lookup(pid) is .Some(prev_io) {
+                if dt_sec > 0.05 && io_bytes >= prev_io {
+                    io_mbs = (io_bytes - prev_io).to_f64() / (1048576.0 * dt_sec)
+                }
+            }
+            tr.prev_io.insert(pid, io_bytes)
+        }
+
+        out.push(ProcEntry {
+            pid, ppid, name: comm, cmdline, user, cgroup_app, state,
+            cpu_pct, res_mb, virt_mb, shr_mb, nice, threads, io_mbs,
+            cpu_ticks: ticks, proc_count: 1
+        })
+    }
+
+    tr.prev_total_jiffies = total_jiffies
+    out
+}

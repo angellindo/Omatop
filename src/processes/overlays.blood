@@ -1,0 +1,169 @@
+/// Process overlays: Detail `hero.drawer`, Priority `hero.modal`, and Confirmation `hero.alert_dialog`.
+namespace omatop
+
+pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let proc_opt = find_proc_by_pid(s.snapshot, s.selected_pid)
+    let .Some(p) = proc_opt else { return }
+    let parent_opt = find_proc_by_pid(s.snapshot, p.ppid)
+
+    hero.drawer(
+        mut v,
+        "proc_drawer",
+        p.name,
+        .Right,
+        t,
+        hero.Panel { width: 390.0, header_icon: .Some(.Cpu), padding: 18.0, gap: 12.0 },
+        .CloseOverlay,
+    ) { mut v =>
+        v.row("badges", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            hero.chip(mut v, "st", state_chip_label(p.state), t, hero.Chip { color: state_tone(p.state), size: .Sm })
+            hero.chip(mut v, "usr", "usuario: ${p.user}", t, hero.Chip { color: if is_system_critical(p.pid, p.user, p.name) { .Warning } else { .Accent }, size: .Sm })
+            hero.text(mut v, "pid", "PID ${p.pid}", t, hero.Text { size: t.font_xs, muted: true })
+        }
+
+        hero.sparkline(mut v, "p_spark", "CPU ${fmt_f1(p.cpu_pct)}%", s.proc_spark_data, t, hero.Sparkline { stretch: true, height: 48.0, color: .Some(.Accent) })
+
+        v.col("meta", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            v.row("r1", ui.Box { w: .Fill }) { mut v =>
+                hero.text(mut v, "l", "RAM Real (RES) / VIRT / SHR", t, hero.Text { size: t.font_xs, muted: true })
+                v.spacer("sp", .Fill, .Hug)
+                hero.text(mut v, "v", "${fmt_mb(p.res_mb)} · ${fmt_mb(p.virt_mb)} · ${fmt_mb(p.shr_mb)}", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+            }
+            v.row("r2", ui.Box { w: .Fill }) { mut v =>
+                hero.text(mut v, "l", "Prioridad (Nice)", t, hero.Text { size: t.font_xs, muted: true })
+                v.spacer("sp", .Fill, .Hug)
+                hero.text(mut v, "v", nice_description(p.nice), t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+            }
+            v.row("r3", ui.Box { w: .Fill }) { mut v =>
+                hero.text(mut v, "l", "Hilos / Disco E/S", t, hero.Text { size: t.font_xs, muted: true })
+                v.spacer("sp", .Fill, .Hug)
+                hero.text(mut v, "v", "${p.threads} hilos · ${fmt_f1(p.io_mbs)} MB/s", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+            }
+            v.row("r4", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                hero.text(mut v, "l", "Proceso padre (PPID)", t, hero.Text { size: t.font_xs, muted: true })
+                v.spacer("sp", .Fill, .Hug)
+                match parent_opt {
+                    .Some(par) => hero.link(mut v, "par_lnk", "${par.name} (${par.pid})", .Accent, false, t, .InspectPid { pid: par.pid })
+                    .None => hero.text(mut v, "par_root", "Raíz (${p.ppid})", t, hero.Text { size: t.font_xs, muted: true })
+                }
+            }
+        }
+
+        hero.separator(mut v, "s1", .Horizontal, t)
+        hero.text(mut v, "cmd_lbl", "Comando completo", t, hero.Text { size: t.font_xs, muted: true })
+        hero.code(mut v, "cmd_val", p.cmdline, t)
+
+        hero.separator(mut v, "s2", .Horizontal, t)
+        let owner = s.overlay_state.trigger
+        v.row("acts1", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            hero.button(mut v, "b_prio", "Cambiar prioridad", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.SlidersHorizontal), full_width: true }, .OpenOverlay { kind: .PriorityModal, owner })
+            let paused = p.state == "T"
+            hero.button(
+                mut v,
+                "b_pause",
+                if paused { "Reanudar" } else { "Pausar" },
+                t,
+                hero.Button { variant: .Outline, size: .Sm, icon: .Some(if paused { .Play } else { .Pause }), full_width: true },
+                .RequestAction { kind: if paused { .Resume } else { .Pause }, pid: p.pid },
+            )
+        }
+        v.row("acts2", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            hero.button(mut v, "b_close", "Cerrar", t, hero.Button { variant: .Outline, size: .Sm, full_width: true }, .RequestAction { kind: .Close, pid: p.pid })
+            hero.button(mut v, "b_force", "Forzar cierre", t, hero.Button { variant: .Danger, color: .Danger, size: .Sm, full_width: true }, .RequestAction { kind: .Force, pid: p.pid })
+        }
+    }
+}
+
+pub fn draw_priority_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let ni = clamp_nice(s.prio_draft.to_i32())
+    hero.modal(
+        mut v,
+        "prio_modal",
+        "Prioridad de ${s.prio_name}",
+        t,
+        hero.Panel { width: 440.0, header_icon: .Some(.SlidersHorizontal) },
+        .CloseOverlay,
+    ) { mut v =>
+        hero.description(mut v, "d", "PID ${s.prio_pid} · Menor número (Nice) otorga más prioridad de CPU; mayor número lo envía a segundo plano.", t)
+        v.row("presets", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            hero.toggle_button(mut v, "p1", "Muy alta (-15)", ni == -15, t, hero.Button { size: .Sm }, .SetDraftNice { value: -15.0 })
+            hero.toggle_button(mut v, "p2", "Alta (-5)", ni == -5, t, hero.Button { size: .Sm }, .SetDraftNice { value: -5.0 })
+            hero.toggle_button(mut v, "p3", "Normal (0)", ni == 0, t, hero.Button { size: .Sm }, .SetDraftNice { value: 0.0 })
+            hero.toggle_button(mut v, "p4", "Baja (+10)", ni == 10, t, hero.Button { size: .Sm }, .SetDraftNice { value: 10.0 })
+            hero.toggle_button(mut v, "p5", "2do plano (+19)", ni == 19, t, hero.Button { size: .Sm }, .SetDraftNice { value: 19.0 })
+        }
+        hero.slider(
+            mut v,
+            "nice_slider",
+            "Nivel exacto: ${nice_description(ni)}",
+            s.prio_draft,
+            t,
+            hero.Slider { min: -20.0, max: 19.0, step: 1.0, width: 380.0 },
+        ) { val => .SetDraftNice { value: val } }
+
+        if ni < 0 {
+            hero.alert(
+                mut v,
+                "root_hint",
+                t,
+                hero.Alert {
+                    title: "Permisos elevados"
+                    description: "En Linux, valores Nice negativos (< 0) requieren permisos de administrador (Polkit / root)."
+                    color: .Warning
+                },
+                .None,
+            )
+        }
+
+        hero.card_footer(mut v) { mut v =>
+            v.spacer("sp", .Fill, .Hug)
+            hero.button(mut v, "cancel", "Cancelar", t, hero.Button { variant: .Tertiary }, .CloseOverlay)
+            hero.button(mut v, "apply", "Aplicar prioridad", t, hero.Button {}, .ApplyPriority)
+        }
+    }
+}
+
+pub fn draw_confirm_dialog(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let warn_prefix = if s.confirm_critical {
+        "AVISO — Proceso crítico del sistema (root/compositor): esta acción puede cerrar tu sesión gráfica. "
+    } else {
+        ""
+    }
+    let (title, detail, confirm_lbl, destructive) = match s.confirm_kind {
+        .Close => (
+            "¿Cerrar ${s.confirm_name}?",
+            "${warn_prefix}Se enviará SIGTERM (15) al PID ${s.confirm_pid} para que guarde su estado y cierre limpiamente.",
+            "Confirmar cierre",
+            false
+        )
+        .Pause => (
+            "¿Pausar ${s.confirm_name}?",
+            "${warn_prefix}Se enviará SIGSTOP (19) al PID ${s.confirm_pid} para congelarlo temporalmente y liberar CPU.",
+            "Confirmar pausa",
+            false
+        )
+        .Resume => (
+            "¿Reanudar ${s.confirm_name}?",
+            "Se enviará SIGCONT (18) al PID ${s.confirm_pid} para continuar su ejecución.",
+            "Confirmar reanudar",
+            false
+        )
+        .Force => (
+            "¿Forzar cierre de ${s.confirm_name}?",
+            "${warn_prefix}Se enviará SIGKILL (9) al PID ${s.confirm_pid}. El programa se detendrá de golpe y se perderán cambios sin guardar.",
+            "Forzar cierre",
+            true
+        )
+    }
+    hero.alert_dialog(
+        mut v,
+        "confirm_dlg",
+        t,
+        hero.AlertDialog { title, detail, confirm: confirm_lbl, cancel: "Cancelar", destructive },
+        .CloseOverlay,
+        .ConfirmAction,
+    )
+}

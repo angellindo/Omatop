@@ -1,0 +1,90 @@
+/// HWMON sensor discovery slice: ALL machine fans (RPM), thermal sensors (°C), and power meters (W).
+namespace omatop
+
+pub struct FanSensor {
+    pub name: str
+    pub chip: str
+    pub rpm: u64
+    pub max_rpm: u64
+}
+
+pub struct TempSensor {
+    pub name: str
+    pub chip: str
+    pub temp_c: f64
+    pub crit_c: Option<f64> = .None
+}
+
+pub struct PowerDomain {
+    pub name: str
+    pub source: str
+    pub watts: f64
+}
+
+/// Discover ALL fans, ALL thermal sensors, and ALL hwmon power readings dynamically.
+pub fn collect_hwmon() -> (Vec<FanSensor>, Vec<TempSensor>, Vec<PowerDomain>) needs { std.sys.Fs } {
+    let fans: Vec<FanSensor> = []
+    let temps: Vec<TempSensor> = []
+    let powers: Vec<PowerDomain> = []
+
+    let entries = match try std.sys.Fs.list("/sys/class/hwmon") {
+        .Ok(e) => e
+        .Err(_) => return (fans, temps, powers)
+    }
+
+    for entry in entries {
+        let dir = "/sys/class/hwmon/${entry.name}"
+        let chip = read_file_trimmed("$dir/name") ?? entry.name.clone()
+        let files = match try std.sys.Fs.list(dir) {
+            .Ok(f) => f
+            .Err(_) => continue
+        }
+
+        for f in files {
+            let fname = f.name
+            if fname.starts_with("fan") && fname.ends_with("_input") {
+                let prefix = fname[0..(fname.len() - 6)].clone()
+                if read_u64_file("$dir/$fname") is .Some(rpm) {
+                    let label = read_file_trimmed("$dir/${prefix}_label") ?? "$chip $prefix"
+                    let max_rpm = read_u64_file("$dir/${prefix}_max") ?? 4500
+                    fans.push(FanSensor {
+                        name: label
+                        chip: chip.clone()
+                        rpm
+                        max_rpm: if max_rpm > 0 { max_rpm } else { 4500 }
+                    })
+                }
+            } else if fname.starts_with("temp") && fname.ends_with("_input") {
+                let prefix = fname[0..(fname.len() - 6)].clone()
+                if read_i64_file("$dir/$fname") is .Some(mdeg) {
+                    if mdeg > -40000 && mdeg < 160000 {
+                        let label = read_file_trimmed("$dir/${prefix}_label") ?? "$chip $prefix"
+                        let crit: Option<f64> = match read_i64_file("$dir/${prefix}_crit") {
+                            .Some(c) => .Some(c.to_f64() / 1000.0)
+                            .None => .None
+                        }
+                        temps.push(TempSensor {
+                            name: label
+                            chip: chip.clone()
+                            temp_c: mdeg.to_f64() / 1000.0
+                            crit_c: crit
+                        })
+                    }
+                }
+            } else if fname.starts_with("power") && (fname.ends_with("_average") || fname.ends_with("_input")) {
+                let suf_len: u64 = if fname.ends_with("_average") { 8 } else { 6 }
+                let prefix = fname[0..(fname.len() - suf_len)].clone()
+                if read_u64_file("$dir/$fname") is .Some(uw) {
+                    let label = read_file_trimmed("$dir/${prefix}_label") ?? "$chip $prefix"
+                    powers.push(PowerDomain {
+                        name: label
+                        source: chip.clone()
+                        watts: uw.to_f64() / 1000000.0
+                    })
+                }
+            }
+        }
+    }
+
+    (move fans, move temps, move powers)
+}

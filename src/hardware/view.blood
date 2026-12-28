@@ -1,0 +1,124 @@
+/// Hardware views: GPU/Disk/Network card and dynamic ALL Fans & Thermal Sensors card.
+namespace omatop
+
+pub fn draw_subsystems_card(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    hero.card(mut v, "subsys_card", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+        tip_text_label(s, mut v, "sub_t", "GPU, Disco y Red", .SubsysTitle, t, true)
+
+        for i in 0..s.snapshot.gpus.len() {
+            let g = s.snapshot.gpus[i]
+            v.col_ix(i, ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.row("gpu_top", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    tip_text_label(s, mut v, "g_lbl", "GPU · ${g.name}", .GpuTitle, t, true)
+                    v.spacer("sp", .Fill, .Hug)
+                    let busy_s = match g.busy_pct { .Some(b) => "${fmt_f1(b)}%", .None => if g.suspended { "Suspendida" } else { "-" } }
+                    let temp_s = match g.temp_c { .Some(tc) => " · ${fmt_f1(tc)}°C", .None => "" }
+                    let w_s = match g.watts { .Some(w) => " · ${fmt_f1(w)} W", .None => "" }
+                    hero.text(mut v, "g_val", "$busy_s$temp_s$w_s", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                }
+                v.row("gpu_mem", ui.Box { gap: 12.0 }) { mut v =>
+                    if g.vram_used_mb is .Some(vu) {
+                        let vt = match g.vram_total_mb { .Some(tot) => " / ${fmt_mb(tot.to_f64())}", .None => "" }
+                        tip_text_label(s, mut v, "vram", "VRAM: ${fmt_mb(vu.to_f64())}$vt", .GpuVram, t, false)
+                    }
+                    if g.gtt_used_mb is .Some(gu) {
+                        tip_text_label(s, mut v, "gtt", "GTT: ${fmt_mb(gu.to_f64())}", .GpuGtt, t, false)
+                    }
+                }
+            }
+        }
+
+        hero.separator(mut v, "sep_d", .Horizontal, t)
+
+        for i in 0..s.snapshot.disks.len() {
+            let d = s.snapshot.disks[i]
+            v.col_ix(100 + i, ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                v.row("d_top", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    tip_text_label(s, mut v, "d_lbl", "Disco · ${d.device}", .DiskTitle, t, true)
+                    v.spacer("sp", .Fill, .Hug)
+                    tip_text_label(s, mut v, "d_act", "Activo ${fmt_f1(d.active_pct)}%", .DiskActive, t, false)
+                }
+                v.row("d_rw", ui.Box { gap: 12.0 }) { mut v =>
+                    tip_text_label(s, mut v, "dr", "Lectura: ${fmt_f1(d.read_mbs)} MB/s", .DiskRead, t, false)
+                    tip_text_label(s, mut v, "dw", "Escritura: ${fmt_f1(d.write_mbs)} MB/s", .DiskWrite, t, false)
+                    tip_text_label(s, mut v, "di", "IOPS: ${d.iops}", .DiskIops, t, false)
+                }
+            }
+        }
+
+        hero.separator(mut v, "sep_n", .Horizontal, t)
+
+        for i in 0..s.snapshot.nets.len() {
+            let n = s.snapshot.nets[i]
+            v.col_ix(200 + i, ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                v.row("n_top", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    tip_text_label(s, mut v, "n_lbl", "Red · ${n.iface} (${n.operstate})", .NetTitle, t, true)
+                    v.spacer("sp", .Fill, .Hug)
+                    hero.text(mut v, "n_tot", "Sesión: ↓${fmt_mb(n.total_rx_mb)} ↑${fmt_mb(n.total_tx_mb)}", t, hero.Text { size: t.font_xs, muted: true })
+                }
+                v.row("n_spd", ui.Box { gap: 14.0 }) { mut v =>
+                    tip_text_label(s, mut v, "rx", "Descarga (RX): ${fmt_f1(n.rx_mbs)} MB/s", .NetRx, t, false)
+                    tip_text_label(s, mut v, "tx", "Subida (TX): ${fmt_f1(n.tx_mbs)} MB/s", .NetTx, t, false)
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_sensors_card(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    hero.card(mut v, "sensors_card", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+        v.row("sens_head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            tip_text_label(s, mut v, "sens_t", "Ventiladores y Sensores Térmicos", .SensorsTitle, t, true)
+            hero.text(
+                mut v,
+                "sens_cnt",
+                "${s.snapshot.fans.len()} ventiladores · ${s.snapshot.temps.len()} sensores",
+                t,
+                hero.Text { size: t.font_xs, muted: true },
+            )
+        }
+
+        hero.columns(mut v, "sens_cols", hero.Columns { min_width: 300.0, gap: 16.0, most: 2 }) { mut v =>
+            v.col("fans_col", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                tip_text_label(s, mut v, "fans_t", "Ventiladores (RPM)", .FansTitle, t, false)
+                if s.snapshot.fans.is_empty() {
+                    hero.text(mut v, "no_fans", "Sin ventiladores hwmon detectados en este host.", t, hero.Text { size: t.font_xs, muted: true })
+                } else {
+                    for i in 0..s.snapshot.fans.len() {
+                        let f = s.snapshot.fans[i]
+                        let frac = if f.max_rpm > 0 { std.f32.min(1.0, f.rpm.to_f32() / f.max_rpm.to_f32()) } else { 0.3 }
+                        v.row_ix(i, ui.Box { w: .Fill, align: .Center }) { mut v =>
+                            hero.meter(
+                                mut v,
+                                "fan",
+                                "${f.name} · ${f.rpm} RPM",
+                                frac,
+                                t,
+                                hero.Progress { width: 280.0, height: 6.0, color: if frac > 0.75 { .Warning } else { .Accent }, show_value: false },
+                            )
+                        }
+                    }
+                }
+            }
+
+            v.col("temps_col", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                tip_text_label(s, mut v, "temps_t", "Temperaturas de todos los sensores", .TempsTitle, t, false)
+                if s.snapshot.temps.is_empty() {
+                    hero.text(mut v, "no_temps", "Sin sondas térmicas hwmon detectadas.", t, hero.Text { size: t.font_xs, muted: true })
+                } else {
+                    for i in 0..s.snapshot.temps.len() {
+                        let ts = s.snapshot.temps[i]
+                        let tone: hero.core.Color = if ts.temp_c >= 85.0 { .Danger } else if ts.temp_c >= 70.0 { .Warning } else { .Success }
+                        v.row_ix(i, ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                            hero.text(mut v, "tn", "${ts.name} (${ts.chip})", t, hero.Text { size: t.font_xs, muted: true })
+                            v.spacer("sp", .Fill, .Hug)
+                            hero.chip(mut v, "tv", "${fmt_f1(ts.temp_c)}°C", t, hero.Chip { color: tone, size: .Sm })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

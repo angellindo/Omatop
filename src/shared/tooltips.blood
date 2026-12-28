@@ -135,3 +135,25 @@ pub fn tip_text(id: TipId) -> str {
         .PwrOther => "Pantalla y resto: diferencia entre el consumo total y los componentes medidos (brillo, SSD, Wi-Fi, fans)."
     }
 }
+
+/// Render a hoverable title or concept label that triggers a concise Spanish `hero.tooltip`.
+pub fn tip_text_label(
+    s: Model,
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    tip: TipId,
+    t: hero.theme.Theme,
+    bold: bool,
+) {
+    let open = s.active_tip == .Some(tip)
+    let spec = hero.Text {
+        size: if bold { t.font_sm } else { t.font_xs }
+        face: if bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+        muted: !bold
+    }
+    v.row(key, ui.Box { align: .Center }) { mut v =>
+        hero.text(mut v, "lbl", label, t, spec)
+    }
+    hero.hover_target(mut v, open) { e => .HoverTip { tip, event: e } }
+}

@@ -1,0 +1,41 @@
+/// Co-located tests for Omarchy theme parsing and tooltips.
+namespace omatop
+
+test "omarchy colors.toml parser supports 4.0 Quattro dark and light themes" {
+    let q4 = """
+mode = "dark"
+darker_background = "#16161e"
+background = "#1a1b26"
+lighter_background = "#1f2335"
+foreground = "#c0caf5"
+accent = "#7aa2f7"
+green = "#9ece6a"
+yellow = "#e0af68"
+red = "#f7768e"
+"""
+    let doc4 = parse_omarchy_colors_toml(q4)
+    assert(doc4.is_some())
+    if doc4 is .Some(d) {
+        assert(d.resolve().is_dark())
+    }
+
+    let light = """
+mode = "light"
+background = "#fffcf0"
+foreground = "#282726"
+accent = "#205ea6"
+"""
+    let doc_l = parse_omarchy_colors_toml(light)
+    assert(doc_l.is_some())
+    if doc_l is .Some(d) {
+        assert(!d.resolve().is_dark())
+    }
+}
+
+test "tooltips catalog provides concise Spanish definitions" {
+    assert(!tip_text(.CpuTitle).is_empty())
+    assert(!tip_text(.LoadAvg).is_empty())
+    assert(!tip_text(.RamCache).is_empty())
+    assert(!tip_text(.BatHealth).is_empty())
+    assert(!tip_text(.ColNice).is_empty())
+}

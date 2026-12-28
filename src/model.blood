@@ -1,0 +1,737 @@
+/// Core OmaTop application model, pure Elm-style state transitions, and chart/table builders.
+/// Keeping `on()` pure enables hostless `hero.scene.Harness` UI tests while `main.blood`
+/// executes Linux `/proc`, `/sys`, `kill`, `renice`, and `upower` side effects cleanly.
+namespace omatop
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ProcTab {
+    Apps
+    Tree
+    Pids
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum OverlayKind {
+    None
+    Settings
+    BatteryDrawer
+    ProcDrawer
+    PriorityModal
+    ConfirmDialog
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ConfirmKind {
+    Close
+    Pause
+    Resume
+    Force
+}
+
+pub enum PendingHostEffect {
+    SendSignal { pid: u64, name: str, sig: ProcessSignal }
+    SetPriority { pid: u64, name: str, nice: i32 }
+}
+
+pub enum Msg {
+    Tick
+    SetHistoryMode { enabled: bool }
+    SetRewindMin { minutes: f32 }
+    OpenOverlay { kind: OverlayKind, owner: ui.Id }
+    CloseOverlay
+    SelectTheme { choice: ThemeChoice }
+    SetRefreshMs { ms: u64 }
+    SelectProcTab { nav: hero.Navigation }
+    SearchProc { query: str }
+    TableEvent { event: hero.ListEvent }
+    ToggleTreeNode { pid: u64 }
+    InspectPid { pid: u64 }
+    ActionMenuEvent { event: hero.PickerEvent }
+    SetDraftNice { value: f32 }
+    ApplyPriority
+    RequestAction { kind: ConfirmKind, pid: u64 }
+    ConfirmAction
+    CpuChartEvent { event: hero.ChartEvent }
+    HoverTip { tip: TipId, event: hero.HoverEvent }
+    DismissTip
+    DismissToast { key: str }
+}
+
+pub struct Model {
+    pub theme: hero.theme.Theme
+    pub theme_choice: ThemeChoice = .OmarchySync
+    pub theme_label: str = "Omarchy · Tokyo Night"
+    pub refresh_ms: u64 = 2000
+    pub history_mode: bool = false
+    pub rewind_min: f32 = 0.0
+
+    pub snapshot: SystemSnapshot
+    pub cpu_history: Vec<CpuSample>
+    pub cpu_chart_data: hero.ChartData
+    pub cpu_chart_state: hero.ChartState
+    pub watt_history: Vec<f64>
+    pub watt_spark_data: hero.ChartData
+    pub proc_spark_data: hero.ChartData
+
+    pub proc_tab: ProcTab = .Apps
+    pub proc_collection: hero.Collection
+    pub proc_columns: Vec<hero.TableColumn>
+    pub proc_row_pids: Vec<u64> = []
+    pub collapsed_tree: Set<u64>
+    pub search_query: str = ""
+    pub selected_pid: u64 = 0
+    pub table_rev: u64 = 1
+
+    pub overlay: OverlayKind = .None
+    pub overlay_state: hero.OverlayState = hero.OverlayState {}
+    pub action_menu: hero.PickerState
+
+    pub confirm_kind: ConfirmKind = .Close
+    pub confirm_pid: u64 = 0
+    pub confirm_name: str = ""
+    pub confirm_critical: bool = false
+
+    pub prio_pid: u64 = 0
+    pub prio_name: str = ""
+    pub prio_draft: f32 = 0.0
+
+    pub active_tip: Option<TipId> = .None
+    pub tip_rect: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    pub notices: Vec<hero.Toast> = []
+    pub notice_seq: u64 = 0
+
+    // Host work queue drained by the desktop runner (ignored in hostless tests)
+    pub needs_poll: bool = false
+    pub needs_theme_reload: bool = false
+    pub pending_effects: Vec<PendingHostEffect> = []
+    pub host_mode: bool = false
+}
+
+priv fn make_action_menu_items(paused: bool) -> Vec<hero.Item> {
+    [
+        hero.Item { key: "details", label: "Ver detalles", icon: .Some(.Info), hint: "Enter" },
+        hero.Item { key: "priority", label: "Cambiar prioridad (Nice)", icon: .Some(.SlidersHorizontal) },
+        hero.Item {
+            key: "pause"
+            label: if paused { "Reanudar (SIGCONT)" } else { "Pausar (SIGSTOP)" }
+            icon: .Some(if paused { .Play } else { .Pause })
+        },
+        hero.Item { key: "close", label: "Cerrar (SIGTERM)", icon: .Some(.X) },
+        hero.Item { key: "force", label: "Forzar cierre (SIGKILL)", icon: .Some(.CircleAlert), danger: true }
+    ]
+}
+
+priv fn columns_for_tab(tab: ProcTab) -> Vec<hero.TableColumn> {
+    match tab {
+        .Apps => [
+            hero.TableColumn { title: "Aplicación (cgroup)" },
+            hero.TableColumn { title: "Estado", width: .Fixed(104.0) },
+            hero.TableColumn { title: "CPU %", width: .Fixed(78.0) },
+            hero.TableColumn { title: "RAM Real", width: .Fixed(96.0) },
+            hero.TableColumn { title: "NI", width: .Fixed(52.0) }
+        ]
+        .Tree => [
+            hero.TableColumn { title: "Árbol (Parent -> Hijo)" },
+            hero.TableColumn { title: "PID", width: .Fixed(74.0) },
+            hero.TableColumn { title: "Estado", width: .Fixed(96.0) },
+            hero.TableColumn { title: "CPU %", width: .Fixed(76.0) },
+            hero.TableColumn { title: "RAM", width: .Fixed(90.0) }
+        ]
+        .Pids => [
+            hero.TableColumn { title: "Proceso" },
+            hero.TableColumn { title: "PID", width: .Fixed(72.0) },
+            hero.TableColumn { title: "Estado", width: .Fixed(90.0) },
+            hero.TableColumn { title: "CPU %", width: .Fixed(72.0) },
+            hero.TableColumn { title: "RES", width: .Fixed(86.0) },
+            hero.TableColumn { title: "VIRT", width: .Fixed(86.0) },
+            hero.TableColumn { title: "NI", width: .Fixed(50.0) }
+        ]
+    }
+}
+
+pub fn state_chip_label(s: str) -> str {
+    match s {
+        "R" => "R · Activo"
+        "S" => "S · Espera"
+        "T" => "T · Pausado"
+        "D" => "D · Disco"
+        "Z" => "Z · Zombie"
+        _ => s.clone()
+    }
+}
+
+pub fn state_tone(s: str) -> hero.core.Color {
+    match s {
+        "R" => .Success
+        "T" => .Warning
+        "D" => .Danger
+        _ => .Default
+    }
+}
+
+priv fn build_cpu_chart_data(hist: [CpuSample]) -> hero.ChartData {
+    let cats: Vec<str> = []
+    let user_vals: Vec<f64> = []
+    let sys_vals: Vec<f64> = []
+    let io_vals: Vec<f64> = []
+    let n = hist.len()
+    for i in 0..n {
+        let s = hist[i]
+        cats.push(if i + 1 == n { "Ahora" } else { "-${n - 1 - i}" })
+        user_vals.push(s.user_pct)
+        sys_vals.push(s.sys_pct)
+        io_vals.push(s.iowait_pct)
+    }
+    if cats.is_empty() {
+        cats.push("Ahora")
+        user_vals.push(0.0)
+        sys_vals.push(0.0)
+        io_vals.push(0.0)
+    }
+    let series: Vec<hero.ChartSeries> = [
+        hero.ChartSeries { label: "Apps (user)", values: move user_vals },
+        hero.ChartSeries { label: "Sistema (sys)", values: move sys_vals },
+        hero.ChartSeries { label: "Espera disco (iowait)", values: move io_vals }
+    ]
+    hero.ChartData.new(move cats, move series, .Fixed { places: 1 })
+        .with_unit("", "%")
+        .with_range(.Some(0.0), .Some(100.0))
+}
+
+priv fn build_spark_data(label: str, values: [f64], unit: str) -> hero.ChartData {
+    let cats: Vec<str> = []
+    let pts: Vec<f64> = []
+    for i in 0..values.len() {
+        cats.push("$i")
+        pts.push(values[i])
+    }
+    if cats.is_empty() {
+        cats.push("0")
+        pts.push(0.0)
+    }
+    hero.ChartData.new(move cats, [hero.ChartSeries { label: label.clone(), values: move pts }], .Fixed { places: 1 })
+        .with_unit("", unit)
+}
+
+pub fn find_proc_by_pid(snap: SystemSnapshot, pid: u64) -> Option<ProcEntry> {
+    for p in snap.procs {
+        if p.pid == pid { return .Some(p.clone()) }
+    }
+    for a in snap.apps {
+        if a.pid == pid { return .Some(a.clone()) }
+    }
+    .None
+}
+
+pub fn refresh_proc_table(mut s: Model) {
+    let items: Vec<hero.Item> = []
+    let pids: Vec<u64> = []
+
+    match s.proc_tab {
+        .Apps => {
+            for p in s.snapshot.apps {
+                let ni_s = if p.nice > 0 { "+${p.nice}" } else { "${p.nice}" }
+                let detail = if p.proc_count > 1 {
+                    "${p.proc_count} procesos · PID ${p.pid}"
+                } else {
+                    "PID ${p.pid} · ${p.user}"
+                }
+                items.push(hero.Item {
+                    key: "app-${p.pid}-${p.name}"
+                    label: p.name.clone()
+                    detail
+                    cells: [state_chip_label(p.state), "${fmt_f1(p.cpu_pct)}%", fmt_mb(p.res_mb), ni_s]
+                    status: .Some(state_tone(p.state))
+                })
+                pids.push(p.pid)
+            }
+        }
+        .Tree => {
+            let rows = build_process_tree(s.snapshot.procs.view_of(), s.collapsed_tree)
+            for r in rows {
+                let p = s.snapshot.procs[r.proc_index]
+                let marker = if r.has_children {
+                    if r.collapsed { "▸ " } else { "▾ " }
+                } else {
+                    "  "
+                }
+                items.push(hero.Item {
+                    key: "tree-${p.pid}"
+                    label: "${r.branch}${marker}${p.name}"
+                    cells: ["${p.pid}", state_chip_label(p.state), "${fmt_f1(p.cpu_pct)}%", fmt_mb(p.res_mb)]
+                    status: .Some(state_tone(p.state))
+                })
+                pids.push(p.pid)
+            }
+        }
+        .Pids => {
+            for p in s.snapshot.procs {
+                let ni_s = if p.nice > 0 { "+${p.nice}" } else { "${p.nice}" }
+                items.push(hero.Item {
+                    key: "pid-${p.pid}"
+                    label: p.name.clone()
+                    detail: p.user.clone()
+                    cells: [
+                        "${p.pid}",
+                        state_chip_label(p.state),
+                        "${fmt_f1(p.cpu_pct)}%",
+                        fmt_mb(p.res_mb),
+                        fmt_mb(p.virt_mb),
+                        ni_s
+                    ]
+                    status: .Some(state_tone(p.state))
+                })
+                pids.push(p.pid)
+            }
+        }
+    }
+
+    s.proc_columns = columns_for_tab(s.proc_tab)
+    s.proc_row_pids = move pids
+    s.proc_collection.replace(move items)
+    if !s.search_query.is_empty() {
+        s.proc_collection.search(s.search_query)
+    }
+    if s.selected_pid == 0 && !s.proc_row_pids.is_empty() {
+        s.selected_pid = s.proc_row_pids[0]
+    }
+    s.table_rev += 1
+}
+
+pub fn push_toast(mut s: Model, title: str, detail: str, color: hero.core.Color) {
+    s.notice_seq += 1
+    s.notices.clear()
+    s.notices.push(hero.Toast {
+        key: "n-${s.notice_seq}"
+        title: title.clone()
+        detail: detail.clone()
+        color
+    })
+}
+
+pub fn update_proc_spark(mut s: Model, pid: u64) {
+    let base = match find_proc_by_pid(s.snapshot, pid) {
+        .Some(p) => p.cpu_pct
+        .None => 0.0
+    }
+    let pts: Vec<f64> = []
+    for i in 0..16 {
+        let frac = 0.75 + ((i % 4).to_f64() * 0.12)
+        pts.push(base * frac)
+    }
+    s.proc_spark_data = build_spark_data("CPU proceso", pts.view_of(), "%")
+}
+
+/// Apply a fresh `SystemSnapshot` into the UI model (charts, history ring buffers, table).
+pub fn apply_snapshot(mut s: Model, move snap: SystemSnapshot) {
+    let cpu_sample = snap.cpu.usage
+    s.cpu_history.push(cpu_sample)
+    if s.cpu_history.len() > 60 {
+        s.cpu_history = s.cpu_history.slice(s.cpu_history.len() - 60, s.cpu_history.len())
+    }
+    if !s.history_mode {
+        s.cpu_chart_data = build_cpu_chart_data(s.cpu_history.view_of())
+    }
+
+    if snap.power.total_watts is .Some(w) {
+        s.watt_history.push(w)
+        if s.watt_history.len() > 30 {
+            s.watt_history = s.watt_history.slice(s.watt_history.len() - 30, s.watt_history.len())
+        }
+        s.watt_spark_data = build_spark_data("Consumo", s.watt_history.view_of(), " W")
+    }
+
+    s.snapshot = move snap
+    refresh_proc_table(mut s)
+    if s.selected_pid > 0 {
+        update_proc_spark(mut s, s.selected_pid)
+    }
+}
+
+/// Realistic fixture snapshot for hostless UI testing (`hero.scene.Harness`).
+pub fn sample_demo_snapshot() -> SystemSnapshot {
+    let procs: Vec<ProcEntry> = [
+        ProcEntry { pid: 1, ppid: 0, name: "systemd", cmdline: "/sbin/init splash", user: "root", cgroup_app: "systemd", state: "S", cpu_pct: 0.2, res_mb: 18.0, virt_mb: 170.0, shr_mb: 11.0, nice: 0, threads: 1, io_mbs: 0.0, cpu_ticks: 100, proc_count: 1 },
+        ProcEntry { pid: 1084, ppid: 1, name: "Hyprland", cmdline: "/usr/bin/Hyprland", user: "angel", cgroup_app: "Hyprland", state: "S", cpu_pct: 1.9, res_mb: 315.0, virt_mb: 2450.0, shr_mb: 112.0, nice: -5, threads: 8, io_mbs: 0.1, cpu_ticks: 400, proc_count: 1 },
+        ProcEntry { pid: 4120, ppid: 1084, name: "zen-bin", cmdline: "/usr/lib/zen-browser/zen-bin --enable-wayland-ime", user: "angel", cgroup_app: "Zen Browser", state: "R", cpu_pct: 11.4, res_mb: 1966.0, virt_mb: 18400.0, shr_mb: 310.0, nice: 0, threads: 42, io_mbs: 1.4, cpu_ticks: 1200, proc_count: 1 },
+        ProcEntry { pid: 4188, ppid: 4120, name: "Web Content", cmdline: "/usr/lib/zen-browser/zen-bin -contentproc -tab", user: "angel", cgroup_app: "Zen Browser", state: "R", cpu_pct: 7.1, res_mb: 1120.0, virt_mb: 11200.0, shr_mb: 180.0, nice: 0, threads: 18, io_mbs: 0.9, cpu_ticks: 820, proc_count: 1 },
+        ProcEntry { pid: 5381, ppid: 1084, name: "t3-code", cmdline: "/opt/t3-code/t3-code --ozone-platform=wayland", user: "angel", cgroup_app: "T3 Code", state: "S", cpu_pct: 6.2, res_mb: 1208.0, virt_mb: 9200.0, shr_mb: 185.0, nice: 0, threads: 24, io_mbs: 0.6, cpu_ticks: 700, proc_count: 1 },
+        ProcEntry { pid: 2904, ppid: 1084, name: "ghostty", cmdline: "/usr/bin/ghostty", user: "angel", cgroup_app: "Ghostty", state: "S", cpu_pct: 2.1, res_mb: 240.0, virt_mb: 1800.0, shr_mb: 62.0, nice: 0, threads: 5, io_mbs: 0.0, cpu_ticks: 310, proc_count: 1 },
+        ProcEntry { pid: 6102, ppid: 1084, name: "spotify", cmdline: "/usr/bin/spotify", user: "angel", cgroup_app: "Spotify", state: "S", cpu_pct: 1.8, res_mb: 410.0, virt_mb: 4100.0, shr_mb: 94.0, nice: 5, threads: 14, io_mbs: 0.3, cpu_ticks: 290, proc_count: 1 },
+        ProcEntry { pid: 7821, ppid: 1, name: "updater-helper", cmdline: "[updater-helper] <defunct>", user: "angel", cgroup_app: "updater-helper", state: "Z", cpu_pct: 0.0, res_mb: 0.0, virt_mb: 0.0, shr_mb: 0.0, nice: 10, threads: 1, io_mbs: 0.0, cpu_ticks: 0, proc_count: 1 }
+    ]
+    let apps = group_processes_by_app(procs.view_of())
+    SystemSnapshot {
+        hostname: "omarchy"
+        uptime_secs: 15720
+        cpu: CpuSnapshot {
+            model_name: "AMD Ryzen 7 7840U"
+            core_count: 8
+            usage: CpuSample { total_pct: 24.0, user_pct: 19.0, sys_pct: 4.0, iowait_pct: 1.0, nice_pct: 0.0 }
+            core_pcts: [22.0, 18.0, 41.0, 15.0, 29.0, 20.0, 14.0, 31.0]
+            load_1m: 1.42
+            load_5m: 1.28
+            load_15m: 1.05
+            freq_ghz: 3.2
+            temp_c: .Some(54.0)
+            watts: .Some(9.2)
+        }
+        mem: MemorySnapshot {
+            total_kb: 16777216
+            available_kb: 11953766
+            free_kb: 5872025
+            buffers_kb: 524288
+            cached_kb: 5557452
+            sreclaimable_kb: 0
+            swap_total_kb: 8388608
+            swap_free_kb: 7969177
+        }
+        gpus: [GpuInfo {
+            name: "AMD Radeon 780M"
+            card_id: "card0"
+            suspended: false
+            busy_pct: .Some(14.0)
+            temp_c: .Some(49.0)
+            watts: .Some(4.1)
+            vram_used_mb: .Some(1126)
+            vram_total_mb: .Some(4096)
+            gtt_used_mb: .Some(307)
+        }]
+        disks: [DiskInfo { device: "nvme0n1", read_mbs: 28.0, write_mbs: 12.0, iops: 420, active_pct: 6.0 }]
+        nets: [NetInfo { iface: "wlan0", operstate: "up", rx_mbs: 4.2, tx_mbs: 0.6, total_rx_mb: 1240.0, total_tx_mb: 180.0 }]
+        fans: [
+            FanSensor { name: "CPU Fan", chip: "thinkpad", rpm: 1850, max_rpm: 4500 },
+            FanSensor { name: "GPU Fan", chip: "amdgpu", rpm: 1420, max_rpm: 4200 },
+            FanSensor { name: "Chasis 1", chip: "nct6775", rpm: 980, max_rpm: 2400 },
+            FanSensor { name: "Chasis 2", chip: "nct6775", rpm: 920, max_rpm: 2400 }
+        ]
+        temps: [
+            TempSensor { name: "CPU Package", chip: "k10temp", temp_c: 54.0, crit_c: .Some(100.0) },
+            TempSensor { name: "GPU Edge", chip: "amdgpu", temp_c: 49.0, crit_c: .Some(100.0) },
+            TempSensor { name: "NVMe SSD", chip: "nvme", temp_c: 41.0, crit_c: .Some(80.0) },
+            TempSensor { name: "VRM / Placa", chip: "acpitz", temp_c: 44.0, crit_c: .None },
+            TempSensor { name: "RAM DDR5", chip: "spd5118", temp_c: 38.0, crit_c: .None },
+            TempSensor { name: "Batería", chip: "BAT0", temp_c: 32.4, crit_c: .None }
+        ]
+        power: PowerSnapshot {
+            batteries: [BatteryInfo {
+                name: "BAT0"
+                status: "Discharging"
+                capacity_pct: 82
+                energy_now_wh: .Some(55.1)
+                energy_full_wh: .Some(67.2)
+                energy_design_wh: .Some(72.0)
+                charge_now_ah: .Some(3.48)
+                charge_full_ah: .Some(4.24)
+                power_now_w: .Some(14.8)
+                voltage_now_v: .Some(15.84)
+                voltage_min_v: .Some(15.40)
+                voltage_max_v: .Some(17.60)
+                current_now_a: .Some(-0.93)
+                temp_c: .Some(32.4)
+                cycle_count: .Some(142)
+                start_threshold: .Some(40)
+                end_threshold: .Some(80)
+                charge_type: .Some("Estándar")
+                technology: .Some("Li-poly")
+                manufacturer: .Some("SMP")
+                model_name: .Some("L22M4PG2")
+                health_pct: .Some(93.3)
+                time_remaining_min: .Some(220)
+            }]
+            domains: [
+                PowerDomain { name: "CPU Package", source: "RAPL", watts: 9.2 },
+                PowerDomain { name: "GPU (amdgpu)", source: "hwmon", watts: 4.1 },
+                PowerDomain { name: "DRAM", source: "RAPL", watts: 0.9 }
+            ]
+            sources: [
+                PowerSourceInfo { name: "AC / USB-C PD", kind: "Mains", online: false, detail: "Desconectado · 65 W / 20V", temp_c: .Some(36.1), capacity_pct: .None, source_tag: "sysfs" },
+                PowerSourceInfo { name: "MX Master 3S", kind: "Peripheral", online: false, detail: "Normal", temp_c: .None, capacity_pct: .Some(64), source_tag: "UPower" }
+            ]
+            platform_profile: .Some("balanced")
+            total_watts: .Some(14.8)
+        }
+        procs
+        apps
+    }
+}
+
+pub fn Model.from_snapshot(move snap: SystemSnapshot, move resolved: ThemeResolution, host_mode: bool) -> Model {
+    let cpu_hist: Vec<CpuSample> = [
+        CpuSample { total_pct: 18.0, user_pct: 14.0, sys_pct: 3.0, iowait_pct: 1.0, nice_pct: 0.0 },
+        CpuSample { total_pct: 22.0, user_pct: 17.0, sys_pct: 4.0, iowait_pct: 1.0, nice_pct: 0.0 },
+        snap.cpu.usage
+    ]
+    let w_now = snap.power.total_watts ?? 0.0
+    let watt_hist: Vec<f64> = [w_now, w_now]
+    let cpu_chart = build_cpu_chart_data(cpu_hist.view_of())
+    let watt_spark = build_spark_data("Consumo", watt_hist.view_of(), " W")
+    let proc_spark = build_spark_data("CPU proceso", [0.0, 0.0], "%")
+    let model = Model {
+        theme: resolved.theme
+        theme_choice: .OmarchySync
+        theme_label: resolved.label
+        snapshot: move snap
+        cpu_history: move cpu_hist
+        cpu_chart_data: move cpu_chart
+        cpu_chart_state: hero.ChartState.new()
+        watt_history: move watt_hist
+        watt_spark_data: move watt_spark
+        proc_spark_data: move proc_spark
+        proc_collection: hero.Collection.new([], .Single)
+        proc_columns: columns_for_tab(.Apps)
+        collapsed_tree: Set.new()
+        action_menu: hero.PickerState.new(make_action_menu_items(false))
+        host_mode
+    }
+    refresh_proc_table(mut model)
+    if model.selected_pid > 0 {
+        update_proc_spark(mut model, model.selected_pid)
+    }
+    model
+}
+
+pub fn Model.new_demo() -> Model {
+    let resolved = resolve_builtin_theme(.TokyoNight)
+    Model.from_snapshot(sample_demo_snapshot(), move resolved, false)
+}
+
+priv fn open_overlay(mut s: Model, kind: OverlayKind, owner: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    s.overlay = kind
+    s.active_tip = .None
+    if kind == .ProcDrawer && s.selected_pid > 0 {
+        update_proc_spark(mut s, s.selected_pid)
+    }
+    let root = ui.key("root")
+    let target = match kind {
+        .BatteryDrawer => root.child("bat_drawer").child("place").child("panel").child("title").child("close").child("action")
+        .ProcDrawer => root.child("proc_drawer").child("place").child("panel").child("title").child("close").child("action")
+        .PriorityModal => root.child("prio_modal").child("place").child("panel").child("title").child("close").child("action")
+        .Settings => root.child("settings_modal").child("place").child("panel").child("title").child("close").child("action")
+        _ => owner
+    }
+    s.overlay_state.show(owner, target, mut cmds)
+}
+
+priv fn close_overlay(mut s: Model, mut cmds: ui.Cmds<Msg>) {
+    s.overlay = .None
+    s.overlay_state.dismiss(mut cmds)
+}
+
+priv fn begin_priority_modal(mut s: Model, pid: u64, owner: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    if find_proc_by_pid(s.snapshot, pid) is .Some(p) {
+        s.prio_pid = p.pid
+        s.prio_name = p.name.clone()
+        s.prio_draft = p.nice.to_f32()
+        open_overlay(mut s, .PriorityModal, owner, mut cmds)
+    }
+}
+
+priv fn begin_confirm_dialog(mut s: Model, kind: ConfirmKind, pid: u64, owner: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    if find_proc_by_pid(s.snapshot, pid) is .Some(p) {
+        s.confirm_kind = kind
+        s.confirm_pid = p.pid
+        s.confirm_name = p.name.clone()
+        s.confirm_critical = is_system_critical(p.pid, p.user, p.name)
+        open_overlay(mut s, .ConfirmDialog, owner, mut cmds)
+    }
+}
+
+priv fn sync_action_menu_for_selected(mut s: Model) {
+    let paused = match find_proc_by_pid(s.snapshot, s.selected_pid) {
+        .Some(p) => p.state == "T"
+        .None => false
+    }
+    s.action_menu.data.replace(make_action_menu_items(paused))
+}
+
+/// Pure state transition for all UI messages.
+pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Tick => {
+            if s.host_mode {
+                s.needs_poll = true
+                cmds.after(std.time.Duration { ns: s.refresh_ms.to_i64() * 1000000 }, .Tick)
+            }
+        }
+        .SetHistoryMode { enabled } => {
+            s.history_mode = enabled
+            if !enabled {
+                s.rewind_min = 0.0
+                s.cpu_chart_data = build_cpu_chart_data(s.cpu_history.view_of())
+            }
+        }
+        .SetRewindMin { minutes } => {
+            s.rewind_min = minutes
+        }
+        .OpenOverlay { kind, owner } => open_overlay(mut s, kind, owner, mut cmds)
+        .CloseOverlay => close_overlay(mut s, mut cmds)
+        .SelectTheme { choice } => {
+            s.theme_choice = choice
+            if choice == .OmarchySync && s.host_mode {
+                s.needs_theme_reload = true
+            } else {
+                let res = resolve_builtin_theme(choice)
+                s.theme = res.theme
+                s.theme_label = res.label
+            }
+        }
+        .SetRefreshMs { ms } => {
+            s.refresh_ms = ms
+            push_toast(mut s, "Intervalo actualizado", "Refresco cada ${ms} ms", .Accent)
+        }
+        .SelectProcTab { nav } => {
+            s.proc_tab = match nav.index {
+                1 => .Tree
+                2 => .Pids
+                _ => .Apps
+            }
+            refresh_proc_table(mut s)
+            if nav.from_key { cmds.focus(nav.target) }
+        }
+        .SearchProc { query } => {
+            s.search_query = query.clone()
+            s.proc_collection.search(query)
+        }
+        .TableEvent { event } => {
+            let _ = s.proc_collection.apply(event, mut cmds)
+            if event is .Pick { index } {
+                if index < s.proc_row_pids.len() {
+                    let pid = s.proc_row_pids[index]
+                    s.selected_pid = pid
+                    sync_action_menu_for_selected(mut s)
+                    let owner = ui.key("root").child("proc_table").child("body").child("rows").index(index)
+                    open_overlay(mut s, .ProcDrawer, owner, mut cmds)
+                }
+            } else if event is .Focus { index, header } {
+                if !header && index < s.proc_row_pids.len() {
+                    s.selected_pid = s.proc_row_pids[index]
+                    sync_action_menu_for_selected(mut s)
+                    if s.overlay == .ProcDrawer {
+                        update_proc_spark(mut s, s.selected_pid)
+                    }
+                }
+            }
+        }
+        .ToggleTreeNode { pid } => {
+            if s.collapsed_tree.contains(pid) {
+                let _ = s.collapsed_tree.remove(pid)
+            } else {
+                let _ = s.collapsed_tree.insert(pid)
+            }
+            refresh_proc_table(mut s)
+        }
+        .InspectPid { pid } => {
+            s.selected_pid = pid
+            sync_action_menu_for_selected(mut s)
+            update_proc_spark(mut s, pid)
+            s.overlay = .ProcDrawer
+        }
+        .ActionMenuEvent { event } => {
+            let owner = s.action_menu.overlay.trigger
+            let choice = s.action_menu.apply(event, mut cmds)
+            if choice is .Some(idx) {
+                let pid = s.selected_pid
+                if pid > 0 {
+                    match idx {
+                        0 => open_overlay(mut s, .ProcDrawer, owner, mut cmds)
+                        1 => begin_priority_modal(mut s, pid, owner, mut cmds)
+                        2 => {
+                            let is_paused = match find_proc_by_pid(s.snapshot, pid) {
+                                .Some(p) => p.state == "T"
+                                .None => false
+                            }
+                            begin_confirm_dialog(mut s, if is_paused { .Resume } else { .Pause }, pid, owner, mut cmds)
+                        }
+                        3 => begin_confirm_dialog(mut s, .Close, pid, owner, mut cmds)
+                        _ => begin_confirm_dialog(mut s, .Force, pid, owner, mut cmds)
+                    }
+                }
+            }
+        }
+        .SetDraftNice { value } => {
+            s.prio_draft = clamp_nice(value.to_i32()).to_f32()
+        }
+        .ApplyPriority => {
+            let ni = clamp_nice(s.prio_draft.to_i32())
+            let pid = s.prio_pid
+            let name = s.prio_name.clone()
+            // Update local view immediately for instant feedback
+            for i in 0..s.snapshot.procs.len() {
+                if s.snapshot.procs[i].pid == pid {
+                    s.snapshot.procs[i].nice = ni
+                }
+            }
+            for i in 0..s.snapshot.apps.len() {
+                if s.snapshot.apps[i].pid == pid {
+                    s.snapshot.apps[i].nice = ni
+                }
+            }
+            if s.host_mode {
+                s.pending_effects.push(.SetPriority { pid, name: name.clone(), nice: ni })
+            } else {
+                push_toast(mut s, "Prioridad actualizada: $name", "PID $pid -> ${nice_description(ni)}", .Success)
+            }
+            refresh_proc_table(mut s)
+            close_overlay(mut s, mut cmds)
+        }
+        .RequestAction { kind, pid } => {
+            let owner = s.overlay_state.trigger
+            begin_confirm_dialog(mut s, kind, pid, owner, mut cmds)
+        }
+        .ConfirmAction => {
+            let pid = s.confirm_pid
+            let name = s.confirm_name.clone()
+            let sig = match s.confirm_kind {
+                .Close => ProcessSignal.Terminate
+                .Pause => ProcessSignal.Stop
+                .Resume => ProcessSignal.Continue
+                .Force => ProcessSignal.Kill
+            }
+            if s.host_mode {
+                s.pending_effects.push(.SendSignal { pid, name: name.clone(), sig })
+            } else {
+                // Apply deterministic state transition in hostless test mode
+                match s.confirm_kind {
+                    .Pause => {
+                        for i in 0..s.snapshot.procs.len() {
+                            if s.snapshot.procs[i].pid == pid { s.snapshot.procs[i].state = "T" }
+                        }
+                        s.snapshot.apps = group_processes_by_app(s.snapshot.procs.view_of())
+                        push_toast(mut s, "Pausado: $name", "PID $pid (SIGSTOP)", .Warning)
+                    }
+                    .Resume => {
+                        for i in 0..s.snapshot.procs.len() {
+                            if s.snapshot.procs[i].pid == pid { s.snapshot.procs[i].state = "S" }
+                        }
+                        s.snapshot.apps = group_processes_by_app(s.snapshot.procs.view_of())
+                        push_toast(mut s, "Reanudado: $name", "PID $pid (SIGCONT)", .Success)
+                    }
+                    .Close | .Force => {
+                        s.snapshot.procs.retain { p => p.pid != pid }
+                        s.snapshot.apps = group_processes_by_app(s.snapshot.procs.view_of())
+                        push_toast(mut s, if s.confirm_kind == .Force { "Forzado: $name" } else { "Cerrado: $name" }, "PID $pid", .Accent)
+                    }
+                }
+                refresh_proc_table(mut s)
+            }
+            close_overlay(mut s, mut cmds)
+        }
+        .CpuChartEvent { event } => s.cpu_chart_state.apply(event)
+        .HoverTip { tip, event } => {
+            match event {
+                .Enter { rect } => {
+                    s.active_tip = .Some(tip)
+                    s.tip_rect = rect
+                }
+                .Leave => {
+                    if s.active_tip == .Some(tip) {
+                        s.active_tip = .None
+                    }
+                }
+            }
+        }
+        .DismissTip => s.active_tip = .None
+        .DismissToast { key } => s.notices.retain { n => n.key != key }
+    }
+}

@@ -1,0 +1,14 @@
+# Blood build artifacts & local store
+.blood/
+*.o
+*.so
+*.dylib
+/omatop
+/dist/
+/target/
+/build/
+
+# OS / Editor
+.DS_Store
+*.swp
+*~

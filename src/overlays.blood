@@ -1,0 +1,424 @@
+/// Overlays layer for OmaTop:
+/// - Battery & Energy `hero.drawer` (ALL sysfs + hwmon + powercap + UPower measurements)
+/// - Process Detail `hero.drawer` (clickable Parent PPID, CPU sparkline, full cmdline, quick actions)
+/// - Priority `hero.modal` (Nice -20..+19 presets + slider + root/Polkit hint)
+/// - Safe Confirmation `hero.alert_dialog` (Close / Pause / Resume / Force with system-critical warning)
+/// - Settings `hero.modal` (Omarchy theme sync + built-in palettes + refresh interval)
+/// - Concise Educational `hero.tooltip` & `hero.toast_region`
+namespace omatop
+
+priv fn draw_battery_drawer(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    hero.drawer(
+        mut v,
+        "bat_drawer",
+        "Batería y Energía",
+        .Right,
+        t,
+        hero.Panel { width: 400.0, header_icon: .Some(.Zap), padding: 18.0, gap: 12.0 },
+        .CloseOverlay,
+    ) { mut v =>
+        v.scroll("bat_scroll", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+            // Every detected system battery (BAT0, BAT1, ...)
+            if s.snapshot.power.batteries.is_empty() {
+                hero.text(mut v, "no_bat", "No se detectó batería interna (equipo de escritorio o VM).", t, hero.Text { size: t.font_xs, muted: true })
+            } else {
+                for i in 0..s.snapshot.power.batteries.len() {
+                    let b = s.snapshot.power.batteries[i]
+                    v.col_ix(i, ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                        let id_line = match b.manufacturer {
+                            .Some(mfg) => match b.model_name {
+                                .Some(mdl) => "${b.name} · $mfg $mdl"
+                                .None => "${b.name} · $mfg"
+                            }
+                            .None => b.name.clone()
+                        }
+                        let tech_s = match b.technology { .Some(tc) => " ($tc)", .None => "" }
+                        hero.text(mut v, "id", "$id_line$tech_s", t, hero.Text { size: t.font_xs, muted: true })
+
+                        v.row("hero_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                            hero.heading(mut v, "pct", "${b.capacity_pct}%", t, .H2)
+                            let st_tone: hero.core.Color = if b.status == "Charging" { .Success } else if b.status == "Discharging" { .Warning } else { .Default }
+                            hero.chip(mut v, "st", b.status, t, hero.Chip { color: st_tone, size: .Sm })
+                            v.spacer("sp", .Fill, .Hug)
+                            if b.time_remaining_min is .Some(mins) {
+                                hero.text(mut v, "rem", "~${fmt_minutes(mins)}", t, hero.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD })
+                            }
+                        }
+
+                        hero.progress_bar(
+                            mut v,
+                            "bar",
+                            "Carga",
+                            .Some(b.capacity_pct.to_f32() / 100.0),
+                            t,
+                            hero.Progress { width: 340.0, height: 8.0, color: .Success, show_value: false },
+                        )
+
+                        // Energy Wh & Charge Ah
+                        if b.energy_now_wh is .Some(en) {
+                            let full_s = match b.energy_full_wh { .Some(ef) => " / ${fmt_f1(ef)} Wh", .None => " Wh" }
+                            let ah_s = match b.charge_now_ah {
+                                .Some(ca) => match b.charge_full_ah {
+                                    .Some(cf) => " (${fmt_f2(ca)} / ${fmt_f2(cf)} Ah)"
+                                    .None => " (${fmt_f2(ca)} Ah)"
+                                }
+                                .None => ""
+                            }
+                            hero.text(mut v, "en_txt", "${fmt_f1(en)}$full_s$ah_s", t, hero.Text { size: t.font_xs, muted: true })
+                        }
+
+                        // Firmware Charge Thresholds (if exposed)
+                        if b.end_threshold is .Some(end_t) {
+                            let start_s = match b.start_threshold { .Some(st) => "$st–", .None => "" }
+                            v.row("thresh", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                tip_text_label(s, mut v, "tl", "Umbrales de carga", .BatThreshold, t, false)
+                                v.spacer("sp", .Fill, .Hug)
+                                hero.text(mut v, "tv", "${start_s}${end_t}%", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            }
+                        }
+
+                        // Health, Cycles, Profile & Charge Type
+                        hero.separator(mut v, "s1", .Horizontal, t)
+                        if b.health_pct is .Some(h) {
+                            let des_s = match b.energy_design_wh { .Some(d) => " (diseño ${fmt_f1(d)} Wh)", .None => "" }
+                            v.row("hlth", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                tip_text_label(s, mut v, "l", "Salud de celdas", .BatHealth, t, false)
+                                v.spacer("sp", .Fill, .Hug)
+                                hero.text(mut v, "v", "${fmt_f1(h)}%$des_s", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            }
+                        }
+                        if b.cycle_count is .Some(cc) {
+                            v.row("cyc", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                tip_text_label(s, mut v, "l", "Ciclos de carga", .BatCycles, t, false)
+                                v.spacer("sp", .Fill, .Hug)
+                                hero.text(mut v, "v", "$cc ciclos", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            }
+                        }
+                        if b.charge_type is .Some(ct) {
+                            v.row("ct", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                tip_text_label(s, mut v, "l", "Modo de carga", .BatChargeType, t, false)
+                                v.spacer("sp", .Fill, .Hug)
+                                hero.text(mut v, "v", ct, t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            }
+                        }
+
+                        // Electrical & Thermal Battery Sensors
+                        hero.separator(mut v, "s2", .Horizontal, t)
+                        if b.voltage_now_v is .Some(vn) {
+                            let min_s = match b.voltage_min_v { .Some(vm) => " (mín ${fmt_f2(vm)} V)", .None => "" }
+                            v.row("volt", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                tip_text_label(s, mut v, "l", "Voltaje (voltage_now)", .BatVoltage, t, false)
+                                v.spacer("sp", .Fill, .Hug)
+                                hero.text(mut v, "v", "${fmt_f2(vn)} V$min_s", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            }
+                        }
+                        if b.current_now_a is .Some(ca) {
+                            v.row("curr", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                tip_text_label(s, mut v, "l", "Corriente (current_now)", .BatCurrent, t, false)
+                                v.spacer("sp", .Fill, .Hug)
+                                hero.text(mut v, "v", "${fmt_f2(ca)} A", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            }
+                        }
+                        if b.temp_c is .Some(tc) {
+                            v.row("tbat", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                tip_text_label(s, mut v, "l", "Temp. Paquete (T_BAT)", .BatTempPack, t, false)
+                                v.spacer("sp", .Fill, .Hug)
+                                hero.text(mut v, "v", "${fmt_f1(tc)} °C", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Platform Energy Profile
+            if s.snapshot.power.platform_profile is .Some(prof) {
+                v.row("prof_row", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    tip_text_label(s, mut v, "l", "Perfil energético", .BatProfile, t, false)
+                    v.spacer("sp", .Fill, .Hug)
+                    hero.chip(mut v, "v", prof, t, hero.Chip { color: .Accent, size: .Sm })
+                }
+            }
+
+            // Live Wattage Sparkline + All Readable Power Domains (RAPL + hwmon)
+            hero.separator(mut v, "sep_pwr", .Horizontal, t)
+            v.row("pwr_head", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                tip_text_label(s, mut v, "l", "Consumo en vivo (Watts)", .WattageHeader, t, true)
+                v.spacer("sp", .Fill, .Hug)
+                let tw = match s.snapshot.power.total_watts { .Some(w) => "${fmt_f1(w)} W", .None => "-" }
+                hero.text(mut v, "v", tw, t, hero.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD })
+            }
+            hero.sparkline(mut v, "watt_spark", "Consumo", s.watt_spark_data, t, hero.Sparkline { stretch: true, height: 48.0, color: .Some(.Warning) })
+            for i in 0..s.snapshot.power.domains.len() {
+                let d = s.snapshot.power.domains[i]
+                let denom = s.snapshot.power.total_watts ?? 25.0
+                let frac = if denom > 0.1 { std.f32.min(1.0, (d.watts / denom).to_f32()) } else { 0.0 }
+                v.row_ix(300 + i, ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    hero.meter(
+                        mut v,
+                        "dom",
+                        "${d.name} (${d.source}) · ${fmt_f1(d.watts)} W",
+                        frac,
+                        t,
+                        hero.Progress { width: 340.0, height: 6.0, color: .Accent, show_value: false },
+                    )
+                }
+            }
+
+            // AC / USB-C PD Chargers & All Peripheral Batteries (sysfs + UPower)
+            if !s.snapshot.power.sources.is_empty() {
+                hero.separator(mut v, "sep_src", .Horizontal, t)
+                tip_text_label(s, mut v, "src_t", "Cargadores y periféricos (sysfs + UPower)", .BatPeripherals, t, true)
+                for i in 0..s.snapshot.power.sources.len() {
+                    let src = s.snapshot.power.sources[i]
+                    v.col_ix(400 + i, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        v.row("sr", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                            hero.text(mut v, "sn", "${src.name} (${src.source_tag})", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            v.spacer("sp", .Fill, .Hug)
+                            let cap_s = match src.capacity_pct { .Some(c) => "$c% · ", .None => "" }
+                            hero.text(mut v, "sd", "$cap_s${src.detail}", t, hero.Text { size: t.font_xs, muted: true })
+                        }
+                        if src.temp_c is .Some(tc) {
+                            v.row("st", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                tip_text_label(s, mut v, "l", "Temp. IC Carga (T_JUNC)", .BatTempIc, t, false)
+                                v.spacer("sp", .Fill, .Hug)
+                                hero.text(mut v, "v", "${fmt_f1(tc)} °C", t, hero.Text { size: t.font_xs })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let proc_opt = find_proc_by_pid(s.snapshot, s.selected_pid)
+    let .Some(p) = proc_opt else { return }
+    let parent_opt = find_proc_by_pid(s.snapshot, p.ppid)
+
+    hero.drawer(
+        mut v,
+        "proc_drawer",
+        p.name,
+        .Right,
+        t,
+        hero.Panel { width: 390.0, header_icon: .Some(.Cpu), padding: 18.0, gap: 12.0 },
+        .CloseOverlay,
+    ) { mut v =>
+        v.row("badges", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            hero.chip(mut v, "st", state_chip_label(p.state), t, hero.Chip { color: state_tone(p.state), size: .Sm })
+            hero.chip(mut v, "usr", "usuario: ${p.user}", t, hero.Chip { color: if is_system_critical(p.pid, p.user, p.name) { .Warning } else { .Accent }, size: .Sm })
+            hero.text(mut v, "pid", "PID ${p.pid}", t, hero.Text { size: t.font_xs, muted: true })
+        }
+
+        hero.sparkline(mut v, "p_spark", "CPU ${fmt_f1(p.cpu_pct)}%", s.proc_spark_data, t, hero.Sparkline { stretch: true, height: 48.0, color: .Some(.Accent) })
+
+        v.col("meta", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            v.row("r1", ui.Box { w: .Fill }) { mut v =>
+                hero.text(mut v, "l", "RAM Real (RES) / VIRT / SHR", t, hero.Text { size: t.font_xs, muted: true })
+                v.spacer("sp", .Fill, .Hug)
+                hero.text(mut v, "v", "${fmt_mb(p.res_mb)} · ${fmt_mb(p.virt_mb)} · ${fmt_mb(p.shr_mb)}", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+            }
+            v.row("r2", ui.Box { w: .Fill }) { mut v =>
+                hero.text(mut v, "l", "Prioridad (Nice)", t, hero.Text { size: t.font_xs, muted: true })
+                v.spacer("sp", .Fill, .Hug)
+                hero.text(mut v, "v", nice_description(p.nice), t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+            }
+            v.row("r3", ui.Box { w: .Fill }) { mut v =>
+                hero.text(mut v, "l", "Hilos / Disco E/S", t, hero.Text { size: t.font_xs, muted: true })
+                v.spacer("sp", .Fill, .Hug)
+                hero.text(mut v, "v", "${p.threads} hilos · ${fmt_f1(p.io_mbs)} MB/s", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+            }
+            v.row("r4", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                hero.text(mut v, "l", "Proceso padre (PPID)", t, hero.Text { size: t.font_xs, muted: true })
+                v.spacer("sp", .Fill, .Hug)
+                match parent_opt {
+                    .Some(par) => hero.link(mut v, "par_lnk", "${par.name} (${par.pid})", .Accent, false, t, .InspectPid { pid: par.pid })
+                    .None => hero.text(mut v, "par_root", "Raíz (${p.ppid})", t, hero.Text { size: t.font_xs, muted: true })
+                }
+            }
+        }
+
+        hero.separator(mut v, "s1", .Horizontal, t)
+        hero.text(mut v, "cmd_lbl", "Comando completo", t, hero.Text { size: t.font_xs, muted: true })
+        hero.code(mut v, "cmd_val", p.cmdline, t)
+
+        hero.separator(mut v, "s2", .Horizontal, t)
+        let owner = s.overlay_state.trigger
+        v.row("acts1", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            hero.button(mut v, "b_prio", "Cambiar prioridad", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.SlidersHorizontal), full_width: true }, .OpenOverlay { kind: .PriorityModal, owner })
+            let paused = p.state == "T"
+            hero.button(
+                mut v,
+                "b_pause",
+                if paused { "Reanudar" } else { "Pausar" },
+                t,
+                hero.Button { variant: .Outline, size: .Sm, icon: .Some(if paused { .Play } else { .Pause }), full_width: true },
+                .RequestAction { kind: if paused { .Resume } else { .Pause }, pid: p.pid },
+            )
+        }
+        v.row("acts2", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            hero.button(mut v, "b_close", "Cerrar", t, hero.Button { variant: .Outline, size: .Sm, full_width: true }, .RequestAction { kind: .Close, pid: p.pid })
+            hero.button(mut v, "b_force", "Forzar cierre", t, hero.Button { variant: .Danger, color: .Danger, size: .Sm, full_width: true }, .RequestAction { kind: .Force, pid: p.pid })
+        }
+    }
+}
+
+priv fn draw_priority_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let ni = clamp_nice(s.prio_draft.to_i32())
+    hero.modal(
+        mut v,
+        "prio_modal",
+        "Prioridad de ${s.prio_name}",
+        t,
+        hero.Panel { width: 440.0, header_icon: .Some(.SlidersHorizontal) },
+        .CloseOverlay,
+    ) { mut v =>
+        hero.description(mut v, "d", "PID ${s.prio_pid} · Menor número (Nice) otorga más prioridad de CPU; mayor número lo envía a segundo plano.", t)
+        v.row("presets", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            hero.toggle_button(mut v, "p1", "Muy alta (-15)", ni == -15, t, hero.Button { size: .Sm }, .SetDraftNice { value: -15.0 })
+            hero.toggle_button(mut v, "p2", "Alta (-5)", ni == -5, t, hero.Button { size: .Sm }, .SetDraftNice { value: -5.0 })
+            hero.toggle_button(mut v, "p3", "Normal (0)", ni == 0, t, hero.Button { size: .Sm }, .SetDraftNice { value: 0.0 })
+            hero.toggle_button(mut v, "p4", "Baja (+10)", ni == 10, t, hero.Button { size: .Sm }, .SetDraftNice { value: 10.0 })
+            hero.toggle_button(mut v, "p5", "2do plano (+19)", ni == 19, t, hero.Button { size: .Sm }, .SetDraftNice { value: 19.0 })
+        }
+        hero.slider(
+            mut v,
+            "nice_slider",
+            "Nivel exacto: ${nice_description(ni)}",
+            s.prio_draft,
+            t,
+            hero.Slider { min: -20.0, max: 19.0, step: 1.0, width: 380.0 },
+        ) { val => .SetDraftNice { value: val } }
+
+        if ni < 0 {
+            hero.alert(
+                mut v,
+                "root_hint",
+                t,
+                hero.Alert {
+                    title: "Permisos elevados"
+                    description: "En Linux, valores Nice negativos (< 0) requieren permisos de administrador (Polkit / root)."
+                    color: .Warning
+                },
+                .None,
+            )
+        }
+
+        hero.card_footer(mut v) { mut v =>
+            v.spacer("sp", .Fill, .Hug)
+            hero.button(mut v, "cancel", "Cancelar", t, hero.Button { variant: .Tertiary }, .CloseOverlay)
+            hero.button(mut v, "apply", "Aplicar prioridad", t, hero.Button {}, .ApplyPriority)
+        }
+    }
+}
+
+priv fn draw_confirm_dialog(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let warn_prefix = if s.confirm_critical {
+        "AVISO — Proceso crítico del sistema (root/compositor): esta acción puede cerrar tu sesión gráfica. "
+    } else {
+        ""
+    }
+    let (title, detail, confirm_lbl, destructive) = match s.confirm_kind {
+        .Close => (
+            "¿Cerrar ${s.confirm_name}?",
+            "${warn_prefix}Se enviará SIGTERM (15) al PID ${s.confirm_pid} para que guarde su estado y cierre limpiamente.",
+            "Confirmar cierre",
+            false
+        )
+        .Pause => (
+            "¿Pausar ${s.confirm_name}?",
+            "${warn_prefix}Se enviará SIGSTOP (19) al PID ${s.confirm_pid} para congelarlo temporalmente y liberar CPU.",
+            "Confirmar pausa",
+            false
+        )
+        .Resume => (
+            "¿Reanudar ${s.confirm_name}?",
+            "Se enviará SIGCONT (18) al PID ${s.confirm_pid} para continuar su ejecución.",
+            "Confirmar reanudar",
+            false
+        )
+        .Force => (
+            "¿Forzar cierre de ${s.confirm_name}?",
+            "${warn_prefix}Se enviará SIGKILL (9) al PID ${s.confirm_pid}. El programa se detendrá de golpe y se perderán cambios sin guardar.",
+            "Forzar cierre",
+            true
+        )
+    }
+    hero.alert_dialog(
+        mut v,
+        "confirm_dlg",
+        t,
+        hero.AlertDialog { title, detail, confirm: confirm_lbl, cancel: "Cancelar", destructive },
+        .CloseOverlay,
+        .ConfirmAction,
+    )
+}
+
+priv fn draw_settings_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    hero.modal(
+        mut v,
+        "settings_modal",
+        "Configuración de OmaTop",
+        t,
+        hero.Panel { width: 440.0, header_icon: .Some(.Settings) },
+        .CloseOverlay,
+    ) { mut v =>
+        hero.description(mut v, "th_d", "Tema de color (lee automáticamente colors.toml de Omarchy 4.0 / 3.x en modo Auto):", t)
+        let choices: [ThemeChoice; 6] = [.OmarchySync, .TokyoNight, .Catppuccin, .Gruvbox, .BloodRed, .FlexokiLight]
+        v.col("th_grid", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            for i in 0..6 {
+                let c = choices[i]
+                hero.toggle_button(
+                    mut v,
+                    "th_$i",
+                    theme_choice_label(c),
+                    s.theme_choice == c,
+                    t,
+                    hero.Button { size: .Sm, full_width: true },
+                    .SelectTheme { choice: c },
+                )
+            }
+        }
+        hero.separator(mut v, "sep", .Horizontal, t)
+        hero.description(mut v, "rf_d", "Intervalo de actualización de sensores y procesos:", t)
+        v.row("rf_row", ui.Box { gap: 8.0 }) { mut v =>
+            hero.toggle_button(mut v, "r1", "1.0 s", s.refresh_ms == 1000, t, hero.Button { size: .Sm }, .SetRefreshMs { ms: 1000 })
+            hero.toggle_button(mut v, "r2", "2.0 s", s.refresh_ms == 2000, t, hero.Button { size: .Sm }, .SetRefreshMs { ms: 2000 })
+            hero.toggle_button(mut v, "r5", "5.0 s", s.refresh_ms == 5000, t, hero.Button { size: .Sm }, .SetRefreshMs { ms: 5000 })
+        }
+        hero.card_footer(mut v) { mut v =>
+            v.spacer("sp", .Fill, .Hug)
+            hero.button(mut v, "done", "Listo", t, hero.Button {}, .CloseOverlay)
+        }
+    }
+}
+
+/// Draw all active overlays last in the root stack so focus and backdrop isolation stay clean.
+pub fn draw_overlays(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    match s.overlay {
+        .BatteryDrawer => draw_battery_drawer(s, mut v)
+        .ProcDrawer => draw_proc_drawer(s, mut v)
+        .PriorityModal => draw_priority_modal(s, mut v)
+        .ConfirmDialog => draw_confirm_dialog(s, mut v)
+        .Settings => draw_settings_modal(s, mut v)
+        .None => ()
+    }
+    if s.active_tip is .Some(tip_id) {
+        hero.tooltip(
+            mut v,
+            "edu_tip",
+            tip_text(tip_id),
+            t,
+            hero.Popover { anchor: s.tip_rect, placement: .BottomStart },
+            .DismissTip,
+        )
+    }
+    hero.toast_region(mut v, "toasts", s.notices.view_of(), t) { k => .DismissToast { key: k.clone() } }
+}

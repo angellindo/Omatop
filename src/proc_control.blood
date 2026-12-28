@@ -1,0 +1,115 @@
+/// Safe Linux process signaling and priority (nice) adjustment.
+/// Uses `std.sys.Process` with bounded timeouts so no C FFI is required.
+namespace omatop
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ProcessSignal {
+    Terminate
+    Stop
+    Continue
+    Kill
+}
+
+pub struct ControlResult {
+    pub ok: bool
+    pub title: str
+    pub detail: str
+}
+
+pub fn signal_flag(sig: ProcessSignal) -> str {
+    match sig {
+        .Terminate => "TERM"
+        .Stop => "STOP"
+        .Continue => "CONT"
+        .Kill => "KILL"
+    }
+}
+
+pub fn signal_label(sig: ProcessSignal) -> str {
+    match sig {
+        .Terminate => "SIGTERM (15)"
+        .Stop => "SIGSTOP (19)"
+        .Continue => "SIGCONT (18)"
+        .Kill => "SIGKILL (9)"
+    }
+}
+
+/// Returns true when signaling or pausing the process could destabilize the desktop session.
+pub fn is_system_critical(pid: u64, user: str, name: str) -> bool {
+    if pid <= 2 { return true }
+    if user == "root" { return true }
+    let low = name.trim()
+    low == "Hyprland" || low == "systemd" || low == "omarchy-shell" || low == "quickshell" || low == "dbus-daemon"
+}
+
+/// Send a POSIX signal to `pid` via `/usr/bin/kill` (or `kill` in PATH).
+pub fn send_process_signal(pid: u64, name: str, sig: ProcessSignal) -> ControlResult needs { std.sys.Process } {
+    let cmd = std.sys.command("kill")
+    cmd.args = ["-s", signal_flag(sig), "$pid"]
+    cmd.timeout_ns = 3000000000
+    let run_res: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    match run_res {
+        .Some(_) => {
+            let verb = match sig {
+                .Terminate => "Cierre solicitado"
+                .Stop => "Proceso pausado"
+                .Continue => "Proceso reanudado"
+                .Kill => "Cierre forzado"
+            }
+            ControlResult {
+                ok: true
+                title: "$verb: $name"
+                detail: "PID $pid (${signal_label(sig)})"
+            }
+        }
+        .None => ControlResult {
+            ok: false
+            title: "No se pudo señalar a $name"
+            detail: "PID $pid requiere permisos o ya finalizó."
+        }
+    }
+}
+
+/// Clamp a requested Linux nice value to the kernel range [-20, +19].
+pub fn clamp_nice(val: i32) -> i32 {
+    if val < -20 { return -20 }
+    if val > 19 { return 19 }
+    val
+}
+
+pub fn nice_description(ni: i32) -> str {
+    let signed = if ni > 0 { "+$ni" } else { "$ni" }
+    if ni <= -10 { return "$signed · Muy alta" }
+    if ni < 0 { return "$signed · Alta" }
+    if ni == 0 { return "0 · Normal" }
+    if ni <= 10 { return "$signed · Baja" }
+    "$signed · 2do plano"
+}
+
+/// Adjust process scheduling priority (`nice` in -20..=19) via `renice`.
+pub fn set_process_priority(pid: u64, name: str, nice: i32) -> ControlResult needs { std.sys.Process } {
+    let clamped = clamp_nice(nice)
+    let cmd = std.sys.command("renice")
+    cmd.args = ["-n", "$clamped", "-p", "$pid"]
+    cmd.timeout_ns = 3000000000
+    let run_res: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    match run_res {
+        .Some(_) => ControlResult {
+            ok: true
+            title: "Prioridad actualizada: $name"
+            detail: "PID $pid -> ${nice_description(clamped)}"
+        }
+        .None => {
+            let hint = if clamped < 0 {
+                "Valores negativos (< 0) requieren permisos elevados (Polkit/root) en Linux."
+            } else {
+                "El proceso ya terminó o pertenece a otro usuario."
+            }
+            ControlResult {
+                ok: false
+                title: "No se pudo cambiar prioridad de $name"
+                detail: hint
+            }
+        }
+    }
+}

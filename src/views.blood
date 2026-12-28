@@ -1,0 +1,487 @@
+/// BloodHeroUI main dashboard views for OmaTop.
+/// Clean Omarchy aesthetic: concise educational tooltips on titles & technical labels,
+/// native hero.area_chart, dynamic hardware/fans/sensors discovery, and virtualized process table.
+namespace omatop
+
+/// Render a hoverable title or concept label that triggers a concise Spanish `hero.tooltip`.
+pub fn tip_text_label(
+    s: Model,
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    tip: TipId,
+    t: hero.theme.Theme,
+    bold: bool,
+) {
+    let open = s.active_tip == .Some(tip)
+    let spec = hero.Text {
+        size: if bold { t.font_sm } else { t.font_xs }
+        face: if bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+        muted: !bold
+    }
+    v.row(key, ui.Box { align: .Center }) { mut v =>
+        hero.text(mut v, "lbl", label, t, spec)
+    }
+    hero.hover_target(mut v, open) { e => .HoverTip { tip, event: e } }
+}
+
+priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let owner_base = v.scope_id()
+    hero.surface(
+        mut v,
+        "topbar",
+        t,
+        .Secondary,
+        ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets { top: 10.0, left: 16.0, right: 16.0, bottom: 10.0 } },
+    ) { mut v =>
+        v.row("bar_row", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+            hero.hero_icon(mut v, "logo", .Activity, 20.0, t.accent, "OmaTop")
+            hero.heading(mut v, "brand", "OmaTop", t, .H4)
+            hero.text(
+                mut v,
+                "host",
+                "${s.snapshot.hostname} · ${fmt_uptime(s.snapshot.uptime_secs)}",
+                t,
+                hero.Text { size: t.font_xs, muted: true },
+            )
+            v.spacer("gap", .Fill, .Hug)
+
+            // Battery & Wattage header triggers -> open Battery & Power hero.drawer
+            if !s.snapshot.power.batteries.is_empty() {
+                let bat = s.snapshot.power.batteries[0]
+                let rem = match bat.time_remaining_min {
+                    .Some(m) => " · ${fmt_minutes(m)}"
+                    .None => ""
+                }
+                hero.button(
+                    mut v,
+                    "bat_btn",
+                    "Batería ${bat.capacity_pct}%$rem",
+                    t,
+                    hero.Button {
+                        variant: if s.overlay == .BatteryDrawer { .Secondary } else { .Outline }
+                        size: .Sm
+                        icon: .Some(.Battery)
+                        expanded: s.overlay == .BatteryDrawer
+                    },
+                    .OpenOverlay { kind: .BatteryDrawer, owner: owner_base.child("bat_btn").child("action") },
+                )
+                hero.hover_target(mut v, s.active_tip == .Some(.BatteryHeader)) { e => .HoverTip { tip: .BatteryHeader, event: e } }
+            }
+
+            if s.snapshot.power.total_watts is .Some(w) {
+                hero.button(
+                    mut v,
+                    "watt_btn",
+                    "${fmt_f1(w)} W",
+                    t,
+                    hero.Button {
+                        variant: if s.overlay == .BatteryDrawer { .Secondary } else { .Outline }
+                        size: .Sm
+                        icon: .Some(.Zap)
+                        expanded: s.overlay == .BatteryDrawer
+                    },
+                    .OpenOverlay { kind: .BatteryDrawer, owner: owner_base.child("watt_btn").child("action") },
+                )
+                hero.hover_target(mut v, s.active_tip == .Some(.WattageHeader)) { e => .HoverTip { tip: .WattageHeader, event: e } }
+            }
+
+            // Settings button (theme + refresh interval live cleanly inside)
+            hero.button(
+                mut v,
+                "settings_btn",
+                "Configuración",
+                t,
+                hero.Button {
+                    variant: .Outline
+                    size: .Sm
+                    icon: .Some(.Settings)
+                    icon_only: true
+                    expanded: s.overlay == .Settings
+                },
+                .OpenOverlay { kind: .Settings, owner: owner_base.child("settings_btn").child("action") },
+            )
+        }
+    }
+}
+
+priv fn draw_cpu_card(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let cpu = s.snapshot.cpu
+    let pct_tone: hero.core.Color = if cpu.usage.total_pct > 85.0 {
+        .Danger
+    } else if cpu.usage.total_pct > 60.0 {
+        .Warning
+    } else {
+        .Success
+    }
+
+    hero.card(mut v, "cpu_card", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+        // Card header: title + % + model on left, En vivo / Historial 10m switch on top-right
+        v.row("cpu_head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            tip_text_label(s, mut v, "cpu_title", "Procesador (CPU)", .CpuTitle, t, true)
+            hero.chip(mut v, "cpu_pct", "${fmt_f1(cpu.usage.total_pct)}%", t, hero.Chip { color: pct_tone, size: .Sm })
+            hero.text(mut v, "cpu_model", "${cpu.model_name} · ${cpu.core_count} núcleos", t, hero.Text { size: t.font_xs, muted: true })
+            v.spacer("sp", .Fill, .Hug)
+            hero.toggle_button(mut v, "mode_live", "En vivo", !s.history_mode, t, hero.Button { size: .Sm }, .SetHistoryMode { enabled: false })
+            hero.toggle_button(mut v, "mode_hist", "Historial 10m", s.history_mode, t, hero.Button { size: .Sm, icon: .Some(.History) }, .SetHistoryMode { enabled: true })
+            hero.hover_target(mut v, s.active_tip == .Some(.HistoryMode)) { e => .HoverTip { tip: .HistoryMode, event: e } }
+        }
+
+        if s.history_mode {
+            hero.slider(
+                mut v,
+                "rewind_slider",
+                "Rebobinar historial (minutos atrás)",
+                s.rewind_min,
+                t,
+                hero.Slider { min: -10.0, max: 0.0, step: 1.0, width: 320.0, color: .Warning },
+            ) { x => .SetRewindMin { minutes: x } }
+        }
+
+        // Metrics strip (Temperature, Frequency, Wattage, Load Average)
+        v.row("cpu_strip", ui.Box { w: .Fill, gap: 14.0, align: .Center }) { mut v =>
+            if cpu.temp_c is .Some(tc) {
+                v.row("chip_temp", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                    tip_text_label(s, mut v, "lbl", "Temperatura", .CpuTemp, t, false)
+                    hero.text(mut v, "val", "${fmt_f1(tc)}°C", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                }
+            }
+            if cpu.freq_ghz > 0.0 {
+                v.row("chip_freq", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                    tip_text_label(s, mut v, "lbl", "Frecuencia", .CpuFreq, t, false)
+                    hero.text(mut v, "val", "${fmt_f2(cpu.freq_ghz)} GHz", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                }
+            }
+            if cpu.watts is .Some(w) {
+                v.row("chip_watts", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                    tip_text_label(s, mut v, "lbl", "Potencia", .CpuWatts, t, false)
+                    hero.text(mut v, "val", "${fmt_f1(w)} W", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                }
+            }
+            v.row("chip_load", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                tip_text_label(s, mut v, "lbl", "Load Avg (1/5/15m)", .LoadAvg, t, false)
+                hero.text(
+                    mut v,
+                    "val",
+                    "${fmt_f2(cpu.load_1m)} · ${fmt_f2(cpu.load_5m)} · ${fmt_f2(cpu.load_15m)}",
+                    t,
+                    hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD },
+                )
+            }
+        }
+
+        // Stacked CPU area chart (BloodHeroUI v0.2.0 native GPU chart) + Per-core bars
+        hero.columns(mut v, "cpu_body", hero.Columns { min_width: 320.0, gap: 14.0, most: 2 }) { mut v =>
+            v.col("chart_col", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                hero.area_chart(
+                    mut v,
+                    "cpu_area",
+                    "Historial CPU",
+                    s.cpu_chart_data,
+                    s.cpu_chart_state,
+                    t,
+                    hero.Chart { stretch: true, height: 150.0, stack: .Sum, legend: true, axes: true, grid: true, tooltip: true },
+                ) { e => .CpuChartEvent { event: e } }
+                v.row("cpu_leg", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                    tip_text_label(s, mut v, "l_u", "Apps (user): ${fmt_f1(cpu.usage.user_pct)}%", .CpuUser, t, false)
+                    tip_text_label(s, mut v, "l_s", "Sistema (sys): ${fmt_f1(cpu.usage.sys_pct)}%", .CpuSys, t, false)
+                    tip_text_label(s, mut v, "l_io", "Espera disco (iowait): ${fmt_f1(cpu.usage.iowait_pct)}%", .CpuIowait, t, false)
+                    tip_text_label(s, mut v, "l_n", "2do plano (nice): ${fmt_f1(cpu.usage.nice_pct)}%", .CpuNice, t, false)
+                }
+            }
+
+            v.col("cores_col", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                tip_text_label(s, mut v, "cores_lbl", "Uso por núcleo", .CpuCores, t, false)
+                let shown_cores = if cpu.core_pcts.len() > 16 { 16u64 } else { cpu.core_pcts.len() }
+                for i in 0..shown_cores {
+                    let pct = cpu.core_pcts[i]
+                    let col: hero.core.Color = if pct > 85.0 { .Danger } else if pct > 60.0 { .Warning } else { .Accent }
+                    v.row_ix(i, ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        hero.meter(
+                            mut v,
+                            "c",
+                            "C$i",
+                            (pct / 100.0).to_f32(),
+                            t,
+                            hero.Progress { width: 220.0, height: 6.0, color: col, show_value: true },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_memory_card(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let m = s.snapshot.mem
+    let avail_pct: f32 = if m.total_kb > 0 { m.available_kb.to_f32() / m.total_kb.to_f32() } else { 0.0 }
+    let apps_kb = mem_apps_kb(m)
+    let cache_kb = mem_cache_kb(m)
+    let apps_pct: f32 = if m.total_kb > 0 { apps_kb.to_f32() / m.total_kb.to_f32() } else { 0.0 }
+    let cache_pct: f32 = if m.total_kb > 0 { cache_kb.to_f32() / m.total_kb.to_f32() } else { 0.0 }
+    let swap_used = mem_swap_used_kb(m)
+    let swap_pct: f32 = if m.swap_total_kb > 0 { swap_used.to_f32() / m.swap_total_kb.to_f32() } else { 0.0 }
+    let tone: hero.core.Color = if avail_pct < 0.15 { .Danger } else if avail_pct < 0.30 { .Warning } else { .Success }
+
+    hero.card(mut v, "mem_card", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+        v.row("mem_head", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            tip_text_label(s, mut v, "ram_t", "Memoria (RAM y Swap)", .RamTitle, t, true)
+            v.spacer("sp", .Fill, .Hug)
+            hero.chip(mut v, "avail_chip", "${(avail_pct * 100.0 + 0.5).to_u64()}% libre", t, hero.Chip { color: tone, size: .Sm })
+        }
+
+        v.row("mem_hero", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            hero.heading(mut v, "avail_big", fmt_kb_gb(m.available_kb), t, .H2)
+            tip_text_label(s, mut v, "avail_lbl", "disponibles de ${fmt_kb_gb(m.total_kb)}", .RamAvailable, t, false)
+        }
+
+        hero.meter(mut v, "apps_bar", "Apps · ${fmt_kb_gb(apps_kb)}", apps_pct, t, hero.Progress { width: 320.0, height: 8.0, color: .Accent })
+        hero.meter(mut v, "cache_bar", "Caché y Buffers · ${fmt_kb_gb(cache_kb)}", cache_pct, t, hero.Progress { width: 320.0, height: 8.0, color: .Success })
+
+        v.row("mem_tiles", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+            tip_text_label(s, mut v, "t_apps", "Apps: ${fmt_kb_gb(apps_kb)}", .RamApps, t, false)
+            tip_text_label(s, mut v, "t_cache", "Caché: ${fmt_kb_gb(cache_kb)}", .RamCache, t, false)
+            tip_text_label(s, mut v, "t_free", "Libre: ${fmt_kb_gb(m.free_kb)}", .RamFree, t, false)
+        }
+
+        hero.separator(mut v, "sep", .Horizontal, t)
+        v.row("swap_row", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            tip_text_label(s, mut v, "swap_lbl", "Swap (zram)", .SwapInfo, t, false)
+            v.spacer("sp", .Fill, .Hug)
+            hero.text(mut v, "swap_val", "${fmt_kb_gb(swap_used)} / ${fmt_kb_gb(m.swap_total_kb)}", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+        }
+        hero.progress_bar(mut v, "swap_bar", "Uso Swap", .Some(swap_pct), t, hero.Progress { width: 320.0, height: 6.0, color: if swap_pct > 0.6 { .Danger } else { .Accent }, show_value: false })
+    }
+}
+
+priv fn draw_subsystems_card(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    hero.card(mut v, "subsys_card", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+        tip_text_label(s, mut v, "sub_t", "GPU, Disco y Red", .SubsysTitle, t, true)
+
+        // All discovered GPUs (respecting suspended discrete GPUs)
+        for i in 0..s.snapshot.gpus.len() {
+            let g = s.snapshot.gpus[i]
+            v.col_ix(i, ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.row("gpu_top", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    tip_text_label(s, mut v, "g_lbl", "GPU · ${g.name}", .GpuTitle, t, true)
+                    v.spacer("sp", .Fill, .Hug)
+                    let busy_s = match g.busy_pct { .Some(b) => "${fmt_f1(b)}%", .None => if g.suspended { "Suspendida" } else { "-" } }
+                    let temp_s = match g.temp_c { .Some(tc) => " · ${fmt_f1(tc)}°C", .None => "" }
+                    let w_s = match g.watts { .Some(w) => " · ${fmt_f1(w)} W", .None => "" }
+                    hero.text(mut v, "g_val", "$busy_s$temp_s$w_s", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                }
+                v.row("gpu_mem", ui.Box { gap: 12.0 }) { mut v =>
+                    if g.vram_used_mb is .Some(vu) {
+                        let vt = match g.vram_total_mb { .Some(tot) => " / ${fmt_mb(tot.to_f64())}", .None => "" }
+                        tip_text_label(s, mut v, "vram", "VRAM: ${fmt_mb(vu.to_f64())}$vt", .GpuVram, t, false)
+                    }
+                    if g.gtt_used_mb is .Some(gu) {
+                        tip_text_label(s, mut v, "gtt", "GTT: ${fmt_mb(gu.to_f64())}", .GpuGtt, t, false)
+                    }
+                }
+            }
+        }
+
+        hero.separator(mut v, "sep_d", .Horizontal, t)
+
+        // All physical Disks
+        for i in 0..s.snapshot.disks.len() {
+            let d = s.snapshot.disks[i]
+            v.col_ix(100 + i, ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                v.row("d_top", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    tip_text_label(s, mut v, "d_lbl", "Disco · ${d.device}", .DiskTitle, t, true)
+                    v.spacer("sp", .Fill, .Hug)
+                    tip_text_label(s, mut v, "d_act", "Activo ${fmt_f1(d.active_pct)}%", .DiskActive, t, false)
+                }
+                v.row("d_rw", ui.Box { gap: 12.0 }) { mut v =>
+                    tip_text_label(s, mut v, "dr", "Lectura: ${fmt_f1(d.read_mbs)} MB/s", .DiskRead, t, false)
+                    tip_text_label(s, mut v, "dw", "Escritura: ${fmt_f1(d.write_mbs)} MB/s", .DiskWrite, t, false)
+                    tip_text_label(s, mut v, "di", "IOPS: ${d.iops}", .DiskIops, t, false)
+                }
+            }
+        }
+
+        hero.separator(mut v, "sep_n", .Horizontal, t)
+
+        // All Network Interfaces
+        for i in 0..s.snapshot.nets.len() {
+            let n = s.snapshot.nets[i]
+            v.col_ix(200 + i, ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                v.row("n_top", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    tip_text_label(s, mut v, "n_lbl", "Red · ${n.iface} (${n.operstate})", .NetTitle, t, true)
+                    v.spacer("sp", .Fill, .Hug)
+                    hero.text(mut v, "n_tot", "Sesión: ↓${fmt_mb(n.total_rx_mb)} ↑${fmt_mb(n.total_tx_mb)}", t, hero.Text { size: t.font_xs, muted: true })
+                }
+                v.row("n_spd", ui.Box { gap: 14.0 }) { mut v =>
+                    tip_text_label(s, mut v, "rx", "Descarga (RX): ${fmt_f1(n.rx_mbs)} MB/s", .NetRx, t, false)
+                    tip_text_label(s, mut v, "tx", "Subida (TX): ${fmt_f1(n.tx_mbs)} MB/s", .NetTx, t, false)
+                }
+            }
+        }
+    }
+}
+
+/// Dynamic card showing ALL discovered machine fans (RPM) and ALL thermal sensors (°C).
+priv fn draw_sensors_card(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    hero.card(mut v, "sensors_card", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+        v.row("sens_head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            tip_text_label(s, mut v, "sens_t", "Ventiladores y Sensores Térmicos", .SensorsTitle, t, true)
+            hero.text(
+                mut v,
+                "sens_cnt",
+                "${s.snapshot.fans.len()} ventiladores · ${s.snapshot.temps.len()} sensores",
+                t,
+                hero.Text { size: t.font_xs, muted: true },
+            )
+        }
+
+        hero.columns(mut v, "sens_cols", hero.Columns { min_width: 300.0, gap: 16.0, most: 2 }) { mut v =>
+            // All Fans
+            v.col("fans_col", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                tip_text_label(s, mut v, "fans_t", "Ventiladores (RPM)", .FansTitle, t, false)
+                if s.snapshot.fans.is_empty() {
+                    hero.text(mut v, "no_fans", "Sin ventiladores hwmon detectados en este host.", t, hero.Text { size: t.font_xs, muted: true })
+                } else {
+                    for i in 0..s.snapshot.fans.len() {
+                        let f = s.snapshot.fans[i]
+                        let frac = if f.max_rpm > 0 { std.f32.min(1.0, f.rpm.to_f32() / f.max_rpm.to_f32()) } else { 0.3 }
+                        v.row_ix(i, ui.Box { w: .Fill, align: .Center }) { mut v =>
+                            hero.meter(
+                                mut v,
+                                "fan",
+                                "${f.name} · ${f.rpm} RPM",
+                                frac,
+                                t,
+                                hero.Progress { width: 280.0, height: 6.0, color: if frac > 0.75 { .Warning } else { .Accent }, show_value: false },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // All Thermal Sensors
+            v.col("temps_col", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                tip_text_label(s, mut v, "temps_t", "Temperaturas de todos los sensores", .TempsTitle, t, false)
+                if s.snapshot.temps.is_empty() {
+                    hero.text(mut v, "no_temps", "Sin sondas térmicas hwmon detectadas.", t, hero.Text { size: t.font_xs, muted: true })
+                } else {
+                    for i in 0..s.snapshot.temps.len() {
+                        let ts = s.snapshot.temps[i]
+                        let tone: hero.core.Color = if ts.temp_c >= 85.0 { .Danger } else if ts.temp_c >= 70.0 { .Warning } else { .Success }
+                        v.row_ix(i, ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                            hero.text(mut v, "tn", "${ts.name} (${ts.chip})", t, hero.Text { size: t.font_xs, muted: true })
+                            v.spacer("sp", .Fill, .Hug)
+                            hero.chip(mut v, "tv", "${fmt_f1(ts.temp_c)}°C", t, hero.Chip { color: tone, size: .Sm })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_processes_card(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let tab_idx: u64 = match s.proc_tab { .Apps => 0, .Tree => 1, .Pids => 2 }
+    let tab_items: [hero.Item; 3] = [
+        hero.Item { key: "apps", label: "Apps (cgroup)" },
+        hero.Item { key: "tree", label: "Árbol (Parent)" },
+        hero.Item { key: "pids", label: "Todos los PIDs" }
+    ]
+
+    hero.card(mut v, "proc_card", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+        v.row("proc_toolbar", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            tip_text_label(s, mut v, "proc_t", "Aplicaciones y Procesos", .ProcTitle, t, true)
+            hero.tabs(mut v, "proc_tabs", tab_items, tab_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectProcTab { nav } }
+            v.spacer("sp", .Fill, .Hug)
+            hero.search_field(
+                mut v,
+                "proc_search",
+                "Filtrar app o PID...",
+                s.search_query,
+                t,
+                hero.Input { width: .Fixed(210.0), size: .Sm },
+            ) { move q => .SearchProc { query: move q } }
+
+            // Unified Action Menu (hero.dropdown) containing Details, Priority, Pause, Close, Force
+            hero.dropdown(
+                mut v,
+                "proc_actions",
+                "Acciones · ⋯",
+                s.action_menu,
+                t,
+                hero.Picker { width: 132.0, menu_width: 230.0, rows: 5 },
+            ) { move ev => .ActionMenuEvent { event: move ev } }
+        }
+
+        // Column educational legend row (hover any term to understand it)
+        v.row("col_tips", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            tip_text_label(s, mut v, "ct_pid", "PID", .ColPid, t, false)
+            tip_text_label(s, mut v, "ct_st", "Estado (R/S/T/D/Z)", .ColState, t, false)
+            tip_text_label(s, mut v, "ct_res", "RAM Real (RES)", .ColRes, t, false)
+            tip_text_label(s, mut v, "ct_virt", "VIRT", .ColVirt, t, false)
+            tip_text_label(s, mut v, "ct_shr", "SHR", .ColShr, t, false)
+            tip_text_label(s, mut v, "ct_ni", "Prioridad (Nice)", .ColNice, t, false)
+            tip_text_label(s, mut v, "ct_act", "Acciones", .ColActions, t, false)
+        }
+
+        hero.table(
+            mut v,
+            "proc_table",
+            s.proc_collection,
+            s.proc_columns.view_of(),
+            t,
+            hero.ListBox { row_height: 42.0, rows: 8, revision: .Some(s.table_rev) },
+        ) { ev => .TableEvent { event: ev } }
+    }
+}
+
+priv fn draw_footer(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    hero.surface(
+        mut v,
+        "footer",
+        t,
+        .Secondary,
+        ui.Box { w: .Fill, pad: ui.Insets { top: 6.0, left: 16.0, right: 16.0, bottom: 6.0 } },
+    ) { mut v =>
+        v.row("foot_row", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+            hero.kbd(mut v, "k_ent", "Enter", t)
+            hero.text(mut v, "l_ent", "Detalles", t, hero.Text { size: t.font_xs, muted: true })
+            hero.kbd(mut v, "k_t", "T", t)
+            hero.text(mut v, "l_t", "Árbol", t, hero.Text { size: t.font_xs, muted: true })
+            hero.kbd(mut v, "k_b", "B", t)
+            hero.text(mut v, "l_b", "Batería", t, hero.Text { size: t.font_xs, muted: true })
+            hero.kbd(mut v, "k_h", "H", t)
+            hero.text(mut v, "l_h", "Historial", t, hero.Text { size: t.font_xs, muted: true })
+            v.spacer("sp", .Fill, .Hug)
+            hero.text(mut v, "th_lbl", s.theme_label, t, hero.Text { size: t.font_xs, muted: true })
+        }
+    }
+}
+
+/// Top-level draw routine for OmaTop.
+pub fn draw_app(s: Model, mut v: ui.View<Msg>) {
+    let bg = ui.Style { bg: .Some(hero.ink(s.theme.background)) }
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(bg) }) { mut v =>
+        v.col("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            draw_topbar(s, mut v)
+            v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                draw_cpu_card(s, mut v)
+                hero.columns(mut v, "mid_cols", hero.Columns { min_width: 340.0, gap: 12.0, most: 2 }) { mut v =>
+                    draw_memory_card(s, mut v)
+                    draw_subsystems_card(s, mut v)
+                }
+                draw_sensors_card(s, mut v)
+                draw_processes_card(s, mut v)
+            }
+            draw_footer(s, mut v)
+        }
+        draw_overlays(s, mut v)
+    }
+}

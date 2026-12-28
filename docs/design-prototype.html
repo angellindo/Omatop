@@ -1,0 +1,3212 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OmaTop — btop modernizado para Omarchy (Blood + BloodHeroUI)</title>
+<style>
+  /* Theme tokens: mapped from Omarchy colors.toml -> BloodHeroUI hero.theme.ThemeDocument */
+  .omatop-root {
+    --bg: #1a1b26;
+    --bg-darker: #16161e;
+    --surface: #1f2335;
+    --surface-hover: #24283b;
+    --surface-elevated: #292e42;
+    --border: #3b4261;
+    --border-subtle: #292e42;
+    --fg: #c0caf5;
+    --fg-bright: #e6ecff;
+    --fg-dim: #737aa2;
+    --accent: #7aa2f7;
+    --accent-soft: rgba(122, 162, 247, 0.14);
+    --green: #9ece6a;
+    --green-soft: rgba(158, 206, 106, 0.15);
+    --cyan: #7dcfff;
+    --cyan-soft: rgba(125, 207, 255, 0.15);
+    --yellow: #e0af68;
+    --yellow-soft: rgba(224, 175, 104, 0.16);
+    --orange: #ff9e64;
+    --red: #f7768e;
+    --red-soft: rgba(247, 118, 142, 0.16);
+    --magenta: #bb9af7;
+    --magenta-soft: rgba(187, 154, 247, 0.15);
+    --tooltip-bg: #11121c;
+    --tooltip-fg: #d5defa;
+    --tooltip-title: #ffffff;
+    --tooltip-border: #565f89;
+    --popover-bg: #16161e;
+    --radius-win: 6px;
+    --radius-card: 6px;
+    --radius-sm: 4px;
+    --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --font-sans: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif;
+  }
+
+  .omatop-root[data-theme="catppuccin"] {
+    --bg: #1e1e2e;
+    --bg-darker: #181825;
+    --surface: #24273a;
+    --surface-hover: #2a2d42;
+    --surface-elevated: #313244;
+    --border: #45475a;
+    --border-subtle: #313244;
+    --fg: #cdd6f4;
+    --fg-bright: #eff1f5;
+    --fg-dim: #9399b2;
+    --accent: #cba6f7;
+    --accent-soft: rgba(203, 166, 247, 0.15);
+    --green: #a6e3a1;
+    --green-soft: rgba(166, 227, 161, 0.15);
+    --cyan: #89dceb;
+    --cyan-soft: rgba(137, 220, 235, 0.15);
+    --yellow: #f9e2af;
+    --yellow-soft: rgba(249, 226, 175, 0.16);
+    --orange: #fab387;
+    --red: #f38ba8;
+    --red-soft: rgba(243, 139, 168, 0.16);
+    --magenta: #f5c2e7;
+    --magenta-soft: rgba(245, 194, 231, 0.15);
+    --tooltip-bg: #11111b;
+    --tooltip-fg: #cdd6f4;
+    --tooltip-title: #ffffff;
+    --tooltip-border: #6c7086;
+    --popover-bg: #181825;
+  }
+
+  .omatop-root[data-theme="gruvbox"] {
+    --bg: #282828;
+    --bg-darker: #1d2021;
+    --surface: #32302f;
+    --surface-hover: #3c3836;
+    --surface-elevated: #3c3836;
+    --border: #504945;
+    --border-subtle: #3c3836;
+    --fg: #ebdbb2;
+    --fg-bright: #fbf1c7;
+    --fg-dim: #a89984;
+    --accent: #fe8019;
+    --accent-soft: rgba(254, 128, 25, 0.15);
+    --green: #b8bb26;
+    --green-soft: rgba(184, 187, 38, 0.15);
+    --cyan: #8ec07c;
+    --cyan-soft: rgba(142, 192, 124, 0.15);
+    --yellow: #fabd2f;
+    --yellow-soft: rgba(250, 189, 47, 0.16);
+    --orange: #fe8019;
+    --red: #fb4934;
+    --red-soft: rgba(251, 73, 52, 0.16);
+    --magenta: #d3869b;
+    --magenta-soft: rgba(211, 134, 155, 0.15);
+    --tooltip-bg: #17191a;
+    --tooltip-fg: #ebdbb2;
+    --tooltip-title: #fbf1c7;
+    --tooltip-border: #665c54;
+    --popover-bg: #1d2021;
+  }
+
+  .omatop-root[data-theme="bloodred"] {
+    --bg: #121012;
+    --bg-darker: #0c0a0c;
+    --surface: #1a1619;
+    --surface-hover: #221c21;
+    --surface-elevated: #292027;
+    --border: #422e37;
+    --border-subtle: #2b2026;
+    --fg: #f0e4e8;
+    --fg-bright: #fff5f7;
+    --fg-dim: #a38992;
+    --accent: #e11d48;
+    --accent-soft: rgba(225, 29, 72, 0.18);
+    --green: #4ade80;
+    --green-soft: rgba(74, 222, 128, 0.14);
+    --cyan: #38bdf8;
+    --cyan-soft: rgba(56, 189, 248, 0.14);
+    --yellow: #facc15;
+    --yellow-soft: rgba(250, 204, 21, 0.15);
+    --orange: #fb923c;
+    --red: #fb7185;
+    --red-soft: rgba(251, 113, 133, 0.18);
+    --magenta: #e879f9;
+    --magenta-soft: rgba(232, 121, 249, 0.15);
+    --tooltip-bg: #0b080a;
+    --tooltip-fg: #f0e4e8;
+    --tooltip-title: #fff5f7;
+    --tooltip-border: #6e3547;
+    --popover-bg: #120e11;
+  }
+
+  .omatop-root[data-theme="flexoki-light"] {
+    --bg: #fffcf0;
+    --bg-darker: #f2f0e5;
+    --surface: #f7f5eb;
+    --surface-hover: #edeae0;
+    --surface-elevated: #e6e4d9;
+    --border: #cecdc3;
+    --border-subtle: #e6e4d9;
+    --fg: #282726;
+    --fg-bright: #100f0f;
+    --fg-dim: #6f6e69;
+    --accent: #205ea6;
+    --accent-soft: rgba(32, 94, 166, 0.12);
+    --green: #66800b;
+    --green-soft: rgba(102, 128, 11, 0.14);
+    --cyan: #24837b;
+    --cyan-soft: rgba(36, 131, 123, 0.13);
+    --yellow: #ad8301;
+    --yellow-soft: rgba(173, 131, 1, 0.14);
+    --orange: #bc5215;
+    --red: #af3029;
+    --red-soft: rgba(175, 48, 41, 0.14);
+    --magenta: #5e409d;
+    --magenta-soft: rgba(94, 64, 157, 0.13);
+    --tooltip-bg: #100f0f;
+    --tooltip-fg: #e6e4d9;
+    --tooltip-title: #fffcf0;
+    --tooltip-border: #575653;
+    --popover-bg: #fffcf0;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+
+  .omatop-root {
+    font-family: var(--font-sans);
+    color: var(--fg);
+    background: var(--bg);
+    border: 1.5px solid var(--border);
+    border-radius: var(--radius-win);
+    overflow: hidden;
+    position: relative;
+    line-height: 1.4;
+    font-size: 12.5px;
+    transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+  }
+
+  .mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Clean Minimal Header with Battery & Wattage */
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 14px;
+    background: var(--bg-darker);
+    border-bottom: 1px solid var(--border-subtle);
+    position: relative;
+    z-index: 630;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+
+  .brand-mark {
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-size: 11.5px;
+  }
+
+  .brand-title {
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-size: 13.5px;
+    color: var(--fg-bright);
+    letter-spacing: -0.02em;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .host-meta {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--fg-dim);
+  }
+
+  .topbar-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .header-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--border-subtle);
+    font-size: 11px;
+    color: var(--fg);
+  }
+
+  button.header-pill {
+    appearance: none;
+    font-family: var(--font-sans);
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+
+  button.header-pill:hover,
+  button.header-pill.open {
+    background: var(--surface-hover);
+    border-color: var(--accent);
+  }
+
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--green);
+    flex-shrink: 0;
+  }
+
+  .icon-btn {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    width: 28px;
+    height: 28px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+
+  .icon-btn:hover,
+  .icon-btn.open {
+    background: var(--surface-hover);
+    border-color: var(--accent);
+    color: var(--fg-bright);
+  }
+
+  /* Settings Popover (hero.popover) */
+  .settings-popover {
+    position: absolute;
+    top: 44px;
+    right: 12px;
+    z-index: 500;
+    width: 252px;
+    background: var(--popover-bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 11px 12px;
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.52);
+    display: none;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .settings-popover.open { display: flex; }
+
+  .pop-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--fg-bright);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .pop-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .pop-label {
+    font-size: 10.5px;
+    color: var(--fg-dim);
+    font-weight: 600;
+  }
+
+  .pop-select {
+    appearance: none;
+    background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath fill='%237aa2f7' d='M0 0l5 6 5-6z'/%3E%3C/svg%3E") no-repeat right 8px center;
+    color: var(--fg-bright);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 5px 24px 5px 8px;
+    font-size: 11.5px;
+    font-family: var(--font-mono);
+    cursor: pointer;
+    width: 100%;
+  }
+
+  .pop-check {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--fg);
+    cursor: pointer;
+  }
+
+  /* Main Dashboard Grid */
+  .dashboard {
+    padding: 11px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .mid-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  @media (max-width: 680px) {
+    .mid-grid { grid-template-columns: 1fr; }
+  }
+
+  /* hero.card */
+  .hero-card {
+    background: var(--surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card);
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .card-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .card-title {
+    font-size: 12.5px;
+    font-weight: 650;
+    color: var(--fg-bright);
+    letter-spacing: -0.01em;
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1.5px 6.5px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 600;
+    font-family: var(--font-mono);
+  }
+
+  .badge-green { background: var(--green-soft); color: var(--green); }
+  .badge-yellow { background: var(--yellow-soft); color: var(--yellow); }
+  .badge-red { background: var(--red-soft); color: var(--red); }
+  .badge-cyan { background: var(--cyan-soft); color: var(--cyan); }
+  .badge-accent { background: var(--accent-soft); color: var(--accent); }
+  .badge-magenta { background: var(--magenta-soft); color: var(--magenta); }
+
+  /* Subtle hover affordance ONLY on titles & concept labels */
+  [data-tip] {
+    cursor: help;
+    text-decoration: underline;
+    text-decoration-style: dotted;
+    text-decoration-color: var(--border);
+    text-underline-offset: 3px;
+  }
+
+  [data-tip]:hover {
+    text-decoration-color: var(--accent);
+    color: var(--fg-bright);
+  }
+
+  button[data-tip],
+  .badge[data-tip] {
+    text-decoration: none;
+  }
+
+  /* Live / History Switch (top-right of CPU section) */
+  .mode-switch {
+    display: inline-flex;
+    background: var(--bg-darker);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .mode-opt {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--fg-dim);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 3px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .mode-opt.active {
+    background: var(--surface-elevated);
+    color: var(--fg-bright);
+  }
+
+  .live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--green);
+  }
+
+  .history-scrubber {
+    display: none;
+    align-items: center;
+    gap: 7px;
+    background: var(--bg-darker);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 4px 9px;
+    font-size: 11px;
+    color: var(--fg-dim);
+  }
+
+  .history-scrubber.open { display: flex; }
+
+  .rewind-slider {
+    flex: 1;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+
+  /* CPU Section */
+  .cpu-metrics-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+    font-size: 11.5px;
+    color: var(--fg-dim);
+  }
+
+  .metric-chip {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+    padding: 2.5px 7px;
+    background: var(--bg-darker);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+  }
+
+  .metric-chip .val {
+    font-family: var(--font-mono);
+    font-weight: 600;
+    color: var(--fg-bright);
+  }
+
+  .cpu-body {
+    display: grid;
+    grid-template-columns: 1.55fr 1fr;
+    gap: 10px;
+    align-items: stretch;
+  }
+
+  @media (max-width: 660px) {
+    .cpu-body { grid-template-columns: 1fr; }
+  }
+
+  .canvas-wrap {
+    background: var(--bg-darker);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 8px 8px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .chart-canvas {
+    width: 100%;
+    height: 104px;
+    display: block;
+  }
+
+  .legend-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 9px;
+    font-size: 10.5px;
+    color: var(--fg-dim);
+  }
+
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .swatch {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    flex-shrink: 0;
+  }
+
+  /* Core Grid */
+  .cores-panel {
+    background: var(--bg-darker);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .cores-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 4px 10px;
+  }
+
+  .core-row {
+    display: grid;
+    grid-template-columns: 22px 1fr 28px;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 1.5px 2px;
+  }
+
+  .core-bar-bg {
+    height: 6px;
+    background: var(--surface-elevated);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+
+  .core-bar-fill {
+    height: 100%;
+    border-radius: 2px;
+    transition: width 260ms ease, background-color 260ms ease;
+  }
+
+  /* Memory Section */
+  .big-hero-stat {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+
+  .big-num {
+    font-family: var(--font-mono);
+    font-size: 19px;
+    font-weight: 700;
+    color: var(--fg-bright);
+    letter-spacing: -0.02em;
+  }
+
+  .big-sub {
+    font-size: 11px;
+    color: var(--fg-dim);
+  }
+
+  .stacked-meter {
+    height: 11px;
+    width: 100%;
+    background: var(--bg-darker);
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    overflow: hidden;
+    display: flex;
+  }
+
+  .seg { height: 100%; transition: width 280ms ease; }
+
+  .ram-breakdown {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  .ram-tile {
+    background: var(--bg-darker);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 6px 7px;
+  }
+
+  .ram-tile-label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 10.5px;
+    color: var(--fg-dim);
+  }
+
+  .ram-tile-val {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg-bright);
+    margin-top: 2px;
+  }
+
+  .swap-box {
+    background: var(--bg-darker);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 7px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .swap-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+  }
+
+  /* Subsystems Card (GPU / Disk / Network) */
+  .subsys-list {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .subsys-row {
+    background: var(--bg-darker);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 7px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .subsys-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+  }
+
+  .subsys-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 10.5px;
+    color: var(--fg-dim);
+  }
+
+  .subsys-stats strong {
+    font-family: var(--font-mono);
+    color: var(--fg-bright);
+    font-weight: 600;
+  }
+
+  .mini-bar {
+    height: 5px;
+    background: var(--surface-elevated);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+
+  .mini-bar-fill {
+    height: 100%;
+    border-radius: 2px;
+    transition: width 260ms ease;
+  }
+
+  /* NEW: Fans, Thermal Sensors & Power Card */
+  .thermal-grid {
+    display: grid;
+    grid-template-columns: 1fr 1.25fr;
+    gap: 10px;
+  }
+
+  @media (max-width: 660px) {
+    .thermal-grid { grid-template-columns: 1fr; }
+  }
+
+  .sensor-panel {
+    background: var(--bg-darker);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 8px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .sensor-panel-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 10.5px;
+    color: var(--fg-dim);
+    font-weight: 600;
+  }
+
+  .fan-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .fan-row {
+    display: grid;
+    grid-template-columns: 76px 1fr 68px;
+    align-items: center;
+    gap: 7px;
+    font-size: 10.5px;
+  }
+
+  .fan-name {
+    color: var(--fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .fan-rpm {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--fg-bright);
+    text-align: right;
+  }
+
+  .temp-chips {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  @media (max-width: 520px) {
+    .temp-chips { grid-template-columns: repeat(2, 1fr); }
+  }
+
+  .temp-tile {
+    background: var(--surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 5px 7px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .temp-tile-name {
+    font-size: 10px;
+    color: var(--fg-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .temp-tile-val {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  /* Processes Card */
+  .proc-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .tabs {
+    display: inline-flex;
+    background: var(--bg-darker);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .tab-btn {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--fg-dim);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 9px;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+
+  .tab-btn.active {
+    background: var(--surface-elevated);
+    color: var(--fg-bright);
+  }
+
+  .search-input {
+    background: var(--bg-darker);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    color: var(--fg-bright);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 4px 8px;
+    width: 185px;
+  }
+
+  .search-input::placeholder { color: var(--fg-dim); }
+  .search-input:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+
+  /* Right-side Process Detail Drawer (BloodHeroUI hero.drawer) */
+  .drawer-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 600;
+    background: rgba(8, 9, 14, 0.32);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 160ms ease;
+  }
+
+  .drawer-backdrop.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .proc-drawer {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    z-index: 620;
+    width: 336px;
+    max-width: 92%;
+    background: var(--popover-bg);
+    border-top: 1.5px solid var(--border);
+    border-left: 1.5px solid var(--border);
+    border-top-left-radius: 10px;
+    box-shadow: -14px 0 36px rgba(0, 0, 0, 0.56);
+    padding: 13px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transform: translateX(104%);
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .proc-drawer.open {
+    transform: translateX(0);
+  }
+
+  .drawer-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .drawer-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .drawer-close {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    width: 24px;
+    height: 24px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    font-size: 13px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .drawer-close:hover {
+    border-color: var(--accent);
+    color: var(--fg-bright);
+  }
+
+  .drawer-stats {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+  }
+
+  .drawer-stat {
+    background: var(--surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 6px 8px;
+  }
+
+  .drawer-stat-lbl {
+    font-size: 10px;
+    color: var(--fg-dim);
+  }
+
+  .drawer-stat-val {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--fg-bright);
+    margin-top: 2px;
+  }
+
+  .drawer-spark-wrap {
+    background: var(--bg-darker);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 7px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .drawer-spark {
+    width: 100%;
+    height: 46px;
+    display: block;
+  }
+
+  .drawer-kv {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 11px;
+  }
+
+  .drawer-kv-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .drawer-kv-row span:first-child {
+    color: var(--fg-dim);
+  }
+
+  .parent-link {
+    appearance: none;
+    border: none;
+    background: transparent;
+    padding: 0;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--accent);
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .parent-link:hover {
+    color: var(--fg-bright);
+  }
+
+  .drawer-cmd {
+    background: var(--bg-darker);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 6px 8px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--fg);
+    word-break: break-all;
+    line-height: 1.4;
+  }
+
+  .drawer-actions {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .drawer-btn {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg-bright);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 6px 8px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+  }
+
+  .drawer-btn:hover {
+    border-color: var(--accent);
+    background: var(--surface-hover);
+  }
+
+  .drawer-btn.danger {
+    border-color: var(--red);
+    color: var(--red);
+    background: var(--red-soft);
+  }
+
+  /* Top-anchored variant for Battery & Power hero.drawer */
+  .battery-drawer {
+    top: 46px;
+    bottom: auto;
+    max-height: 1050px;
+    overflow-y: auto;
+    border-top: none;
+    border-bottom: 1.5px solid var(--border);
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 10px;
+    width: 368px;
+  }
+
+  .bat-hero {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .bat-big {
+    font-family: var(--font-mono);
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--green);
+    letter-spacing: -0.02em;
+  }
+
+  .bat-bar-wrap {
+    height: 10px;
+    width: 100%;
+    background: var(--bg-darker);
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .bat-bar-fill {
+    height: 100%;
+    background: var(--green);
+    border-radius: 3px;
+  }
+
+  .bat-limit-mark {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 80%;
+    width: 2px;
+    background: var(--yellow);
+  }
+
+  .power-split {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .power-row {
+    display: grid;
+    grid-template-columns: 96px 1fr 48px;
+    align-items: center;
+    gap: 7px;
+    font-size: 10.5px;
+  }
+
+  .drawer-section-title {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--fg-dim);
+    margin-bottom: 4px;
+  }
+
+  .sensor-mini-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+  }
+
+  .sensor-mini-tile {
+    background: var(--surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 5.5px 7.5px;
+    display: flex;
+    flex-direction: column;
+    gap: 1.5px;
+  }
+
+  .sensor-mini-lbl {
+    font-size: 10px;
+    color: var(--fg-dim);
+  }
+
+  .sensor-mini-val {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--fg-bright);
+  }
+
+  .sensor-mini-sub {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: var(--fg-dim);
+  }
+
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    background: var(--bg-darker);
+  }
+
+  table.proc-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.5px;
+    text-align: left;
+  }
+
+  table.proc-table th {
+    padding: 7px 8px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--fg-dim);
+    border-bottom: 1px solid var(--border-subtle);
+    white-space: nowrap;
+    background: var(--surface);
+  }
+
+  table.proc-table th.sortable {
+    cursor: pointer;
+    user-select: none;
+  }
+
+  table.proc-table th.sortable:hover {
+    color: var(--fg-bright);
+  }
+
+  table.proc-table td {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border-subtle);
+    white-space: nowrap;
+  }
+
+  table.proc-table tbody tr:last-child td { border-bottom: none; }
+  table.proc-table tbody tr { cursor: pointer; }
+  table.proc-table tbody tr:hover { background: var(--surface-hover); }
+  table.proc-table tbody tr.selected { background: var(--accent-soft); }
+
+  .app-cell {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .app-ico {
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    background: var(--surface-elevated);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-family: var(--font-mono);
+    font-weight: 700;
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+
+  .app-name { font-weight: 600; color: var(--fg-bright); }
+  .app-meta { font-size: 10px; color: var(--fg-dim); }
+
+  /* Process Tree connectors */
+  .tree-cell {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+
+  .tree-branch {
+    color: var(--fg-dim);
+    white-space: pre;
+  }
+
+  .tree-toggle {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    width: 15px;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  .menu-trigger {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1;
+    width: 28px;
+    height: 24px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+  }
+
+  .menu-trigger:hover,
+  .menu-trigger.open {
+    background: var(--surface-hover);
+    border-color: var(--accent);
+    color: var(--fg-bright);
+  }
+
+  /* Row Action Dropdown Menu (BloodHeroUI hero.dropdown) */
+  .action-dropdown {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 650;
+    width: 204px;
+    background: var(--popover-bg);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px;
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.56);
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .action-dropdown.open { display: flex; }
+
+  .dd-head {
+    padding: 5px 8px 4px;
+    font-size: 10px;
+    font-family: var(--font-mono);
+    color: var(--fg-dim);
+    border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .dd-item {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    text-align: left;
+    padding: 6px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .dd-item:hover {
+    background: var(--surface-hover);
+    color: var(--fg-bright);
+  }
+
+  .dd-item.danger { color: var(--red); }
+  .dd-item.danger:hover { background: var(--red-soft); color: var(--red); }
+
+  .dd-sub {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: var(--fg-dim);
+  }
+
+  .dd-item.danger .dd-sub { color: var(--red); opacity: 0.85; }
+
+  .dd-sep {
+    height: 1px;
+    background: var(--border-subtle);
+    margin: 3px 4px;
+  }
+
+  /* Priority Modal Controls (BloodHeroUI hero.modal) */
+  .prio-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .prio-chip {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 8px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    font-family: var(--font-mono);
+  }
+
+  .prio-chip:hover {
+    border-color: var(--accent);
+    color: var(--fg-bright);
+  }
+
+  .prio-chip.active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--fg-bright);
+  }
+
+  .prio-slider-box {
+    background: var(--bg-darker);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 9px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .prio-slider-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11.5px;
+  }
+
+  .prio-slider-scale {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10px;
+    color: var(--fg-dim);
+    font-family: var(--font-mono);
+  }
+
+  .prio-note {
+    background: var(--yellow-soft);
+    border: 1px solid var(--yellow);
+    color: var(--fg-bright);
+    border-radius: var(--radius-sm);
+    padding: 6px 8px;
+    font-size: 10.5px;
+    display: none;
+  }
+
+  .prio-note.show { display: block; }
+
+  /* Confirmation & Priority Modals (BloodHeroUI hero.alert_dialog / hero.modal) */
+  .modal-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 800;
+    background: rgba(8, 9, 14, 0.72);
+    display: none;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 16px 16px 96px;
+  }
+
+  .modal-backdrop.open { display: flex; }
+
+  .alert-dialog {
+    width: 380px;
+    max-width: 100%;
+    background: var(--popover-bg);
+    border: 1.5px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.6);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .dialog-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--fg-bright);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .dialog-body {
+    font-size: 12px;
+    color: var(--fg);
+    line-height: 1.45;
+  }
+
+  .dialog-warn {
+    background: var(--red-soft);
+    border: 1px solid var(--red);
+    color: var(--fg-bright);
+    border-radius: var(--radius-sm);
+    padding: 7px 9px;
+    font-size: 11px;
+    display: none;
+  }
+
+  .dialog-warn.show { display: block; }
+
+  .dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 2px;
+  }
+
+  .btn-cancel {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 5px 12px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+  }
+
+  .btn-confirm {
+    appearance: none;
+    border: 1px solid var(--accent);
+    background: var(--accent-soft);
+    color: var(--fg-bright);
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 5px 12px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+  }
+
+  .btn-confirm.danger {
+    border-color: var(--red);
+    background: var(--red-soft);
+    color: var(--red);
+  }
+
+  .btn-confirm.warn {
+    border-color: var(--yellow);
+    background: var(--yellow-soft);
+    color: var(--yellow);
+  }
+
+  /* Toast notification (hero.toast) */
+  .toast {
+    position: absolute;
+    bottom: 36px;
+    right: 14px;
+    z-index: 700;
+    background: var(--tooltip-bg);
+    color: var(--tooltip-title);
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    padding: 7px 11px;
+    font-size: 11.5px;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5);
+    display: none;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .toast.show { display: inline-flex; }
+
+  /* Concise, Solid Tooltip (BloodHeroUI hero.tooltip) — explains ONLY what the concept is */
+  .floating-tip {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 9999;
+    max-width: 270px;
+    background-color: var(--tooltip-bg);
+    color: var(--tooltip-fg);
+    border: 1px solid var(--tooltip-border);
+    border-radius: 6px;
+    padding: 7px 10px;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.52);
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(3px);
+    transition: opacity 85ms ease, transform 85ms ease, visibility 85ms ease;
+    font-size: 11.5px;
+    line-height: 1.4;
+  }
+
+  .floating-tip.visible {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
+  }
+
+  .ft-title {
+    font-weight: 700;
+    font-size: 11.5px;
+    color: var(--tooltip-title);
+    margin-bottom: 2px;
+  }
+
+  .ft-desc {
+    color: var(--tooltip-fg);
+    font-size: 11px;
+  }
+
+  /* Footer shortcuts */
+  .footer-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 14px;
+    background: var(--bg-darker);
+    border-top: 1px solid var(--border-subtle);
+    font-size: 10.5px;
+    color: var(--fg-dim);
+  }
+
+  .kbd-list { display: flex; flex-wrap: wrap; gap: 10px; }
+
+  kbd {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--fg-bright);
+    margin-right: 3px;
+  }
+</style>
+</head>
+<body>
+<div class="omatop-root" id="appRoot" data-theme="tokyo-night">
+
+  <!-- CLEAN TOP BAR WITH BATTERY & WATTAGE -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">OT</div>
+      <div class="brand-title">
+        <span>OmaTop</span>
+        <span class="host-meta">omarchy · 4h 22m</span>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <button class="header-pill open" id="btnBatPill" aria-label="Abrir panel de batería y energía">
+        <span data-tip="battery_info" style="color:var(--fg-dim);">Batería</span>
+        <span class="mono" style="color:var(--green);font-weight:600;">82%</span>
+        <span class="mono" style="color:var(--fg-dim);font-size:10px;">3h 40m</span>
+      </button>
+      <button class="header-pill open" id="btnWattPill" aria-label="Abrir panel de consumo energético">
+        <span data-tip="wattage_info" style="color:var(--fg-dim);">Consumo</span>
+        <span class="mono" style="color:var(--yellow);font-weight:600;" id="totalWatts">14.8 W</span>
+      </button>
+      <button class="icon-btn" id="btnSettings" aria-label="Configuración" title="Configuración">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
+    </div>
+
+    <!-- SETTINGS POPOVER -->
+    <div class="settings-popover" id="settingsPopover" role="dialog" aria-label="Configuración">
+      <div class="pop-title">
+        <span>Configuración</span>
+        <span class="mono" style="font-size:10px;color:var(--fg-dim);">Omarchy sync</span>
+      </div>
+      <div class="pop-field">
+        <label class="pop-label" for="themeSelect">Tema de color</label>
+        <select class="pop-select" id="themeSelect">
+          <option value="tokyo-night">Omarchy · Tokyo Night</option>
+          <option value="catppuccin">Omarchy · Catppuccin Mocha</option>
+          <option value="gruvbox">Omarchy · Gruvbox Dark</option>
+          <option value="bloodred">BloodHeroUI · BloodRed</option>
+          <option value="flexoki-light">Omarchy · Flexoki Light</option>
+        </select>
+      </div>
+      <div class="pop-field">
+        <label class="pop-label" for="rateSelect">Intervalo de actualización</label>
+        <select class="pop-select" id="rateSelect">
+          <option value="1000">1.0 s (fluido)</option>
+          <option value="2000" selected>2.0 s (estándar btop)</option>
+          <option value="5000">5.0 s (ahorro batería)</option>
+        </select>
+      </div>
+      <label class="pop-check">
+        <span>Seguir tema del sistema</span>
+        <input type="checkbox" checked style="accent-color:var(--accent);" />
+      </label>
+    </div>
+  </header>
+
+  <!-- MAIN ALL-IN-ONE DASHBOARD -->
+  <main class="dashboard">
+
+    <!-- CARD 1: CPU (with Live / History switch in top-right + CPU Wattage) -->
+    <section class="hero-card">
+      <div class="card-head">
+        <div class="card-title-row">
+          <span class="card-title" data-tip="cpu_title">Procesador (CPU)</span>
+          <span class="badge badge-green">24%</span>
+          <span style="font-size:11px;color:var(--fg-dim);">AMD Ryzen 7 7840U · 8 núcleos</span>
+        </div>
+
+        <div class="mode-switch" role="group" aria-label="Modo de gráfica">
+          <button class="mode-opt active" id="modeLive">
+            <span class="live-dot"></span>En vivo
+          </button>
+          <button class="mode-opt" id="modeHistory" data-tip="history_mode">
+            Historial 10m
+          </button>
+        </div>
+      </div>
+
+      <div class="history-scrubber" id="historyScrubber">
+        <span class="mono">-10m</span>
+        <input type="range" min="-10" max="0" step="1" value="-5" class="rewind-slider" id="rewindSlider" aria-label="Seleccionar minuto en el historial" />
+        <span class="mono" id="rewindLabel" style="color:var(--yellow);min-width:46px;text-align:right;">-5 min</span>
+      </div>
+
+      <div class="cpu-metrics-strip">
+        <span class="metric-chip"><span data-tip="cpu_temp">Temperatura</span> <span class="val">54°C</span></span>
+        <span class="metric-chip"><span data-tip="cpu_freq">Frecuencia</span> <span class="val">3.2 GHz</span></span>
+        <span class="metric-chip"><span data-tip="cpu_watts">Potencia</span> <span class="val">9.2 W</span></span>
+        <span class="metric-chip"><span data-tip="load_avg">Load Avg (1/5/15m)</span> <span class="val">1.42 · 1.28 · 1.05</span></span>
+      </div>
+
+      <div class="cpu-body">
+        <div class="canvas-wrap">
+          <canvas id="cpuCanvas" class="chart-canvas" width="420" height="104"></canvas>
+          <div class="legend-row">
+            <span class="legend-item">
+              <span class="swatch" style="background:var(--accent)"></span>
+              <span data-tip="cpu_user">Apps (user)</span>: <strong class="mono" style="color:var(--fg-bright)">19%</strong>
+            </span>
+            <span class="legend-item">
+              <span class="swatch" style="background:var(--magenta)"></span>
+              <span data-tip="cpu_sys">Sistema (sys)</span>: <strong class="mono" style="color:var(--fg-bright)">4%</strong>
+            </span>
+            <span class="legend-item">
+              <span class="swatch" style="background:var(--yellow)"></span>
+              <span data-tip="cpu_iowait">Espera disco (iowait)</span>: <strong class="mono" style="color:var(--fg-bright)">1%</strong>
+            </span>
+            <span class="legend-item">
+              <span class="swatch" style="background:var(--cyan)"></span>
+              <span data-tip="cpu_nice">2do plano (nice)</span>: <strong class="mono" style="color:var(--fg-bright)">0%</strong>
+            </span>
+          </div>
+        </div>
+
+        <div class="cores-panel">
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:var(--fg-dim);">
+            <span data-tip="cpu_cores">Uso por núcleo</span>
+            <span class="mono" id="corePeak" style="color:var(--fg-bright)">C2 · 41%</span>
+          </div>
+          <div class="cores-grid" id="coresGrid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ROW 2: MEMORY + (GPU / DISK / NETWORK) -->
+    <div class="mid-grid">
+
+      <!-- CARD 2: MEMORY & SWAP -->
+      <section class="hero-card">
+        <div class="card-head">
+          <span class="card-title" data-tip="ram_title">Memoria (RAM y Swap)</span>
+          <span class="badge badge-green">71% libre</span>
+        </div>
+
+        <div class="big-hero-stat">
+          <span class="big-num">11.4 GB</span>
+          <span class="big-sub"><span data-tip="ram_available">disponibles</span> de 16 GB DDR5</span>
+        </div>
+
+        <div class="stacked-meter">
+          <div class="seg" style="width:29%;background:var(--accent);"></div>
+          <div class="seg" style="width:36%;background:var(--cyan);"></div>
+          <div class="seg" style="width:35%;background:transparent;"></div>
+        </div>
+
+        <div class="ram-breakdown">
+          <div class="ram-tile">
+            <div class="ram-tile-label"><span class="swatch" style="background:var(--accent)"></span><span data-tip="ram_apps">Apps</span></div>
+            <div class="ram-tile-val">4.6 GB</div>
+          </div>
+          <div class="ram-tile">
+            <div class="ram-tile-label"><span class="swatch" style="background:var(--cyan)"></span><span data-tip="ram_cache">Caché</span></div>
+            <div class="ram-tile-val">5.8 GB</div>
+          </div>
+          <div class="ram-tile">
+            <div class="ram-tile-label"><span class="swatch" style="background:var(--border)"></span><span data-tip="ram_free">Libre</span></div>
+            <div class="ram-tile-val">5.6 GB</div>
+          </div>
+        </div>
+
+        <div class="swap-box">
+          <div class="swap-head">
+            <span data-tip="swap_info" style="font-weight:600;color:var(--fg-bright);">Swap (zram)</span>
+            <span class="mono" style="color:var(--fg-bright)">0.4 / 8.0 GB</span>
+          </div>
+          <div class="mini-bar">
+            <div class="mini-bar-fill" style="width:5%;background:var(--magenta);"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CARD 3: GPU, DISK & NETWORK -->
+      <section class="hero-card">
+        <div class="card-head">
+          <span class="card-title" data-tip="subsys_title">GPU, Disco y Red</span>
+        </div>
+
+        <div class="subsys-list">
+          <div class="subsys-row">
+            <div class="subsys-top">
+              <span><strong data-tip="gpu_title">GPU</strong> <span style="color:var(--fg-dim);">· AMD Radeon 780M</span></span>
+              <span class="mono" style="color:var(--green)">14% · 49°C · 4.1 W</span>
+            </div>
+            <div class="mini-bar"><div class="mini-bar-fill" style="width:14%;background:var(--green);"></div></div>
+            <div class="subsys-stats">
+              <span><span data-tip="gpu_vram">VRAM</span>: <strong>1.1 / 4.0 GB</strong></span>
+              <span><span data-tip="gpu_gtt">GTT</span>: <strong>0.3 GB</strong></span>
+            </div>
+          </div>
+
+          <div class="subsys-row">
+            <div class="subsys-top">
+              <span><strong data-tip="disk_title">Disco</strong> <span style="color:var(--fg-dim);">· NVMe 1 TB (62%)</span></span>
+              <span class="mono" style="color:var(--cyan)"><span data-tip="disk_active">Activo</span> 6%</span>
+            </div>
+            <div class="mini-bar"><div class="mini-bar-fill" style="width:6%;background:var(--cyan);"></div></div>
+            <div class="subsys-stats">
+              <span><span data-tip="disk_read">Lectura</span>: <strong>28 MB/s</strong></span>
+              <span><span data-tip="disk_write">Escritura</span>: <strong>12 MB/s</strong></span>
+              <span><span data-tip="disk_iops">IOPS</span>: <strong>420</strong></span>
+            </div>
+          </div>
+
+          <div class="subsys-row">
+            <div class="subsys-top">
+              <span><strong data-tip="net_title">Red</strong> <span style="color:var(--fg-dim);">· Wi-Fi (wlan0)</span></span>
+              <span class="mono" style="color:var(--fg-dim)"><span data-tip="net_ping">Latencia</span> 14 ms</span>
+            </div>
+            <div class="subsys-stats">
+              <span><span data-tip="net_rx">Descarga (RX)</span>: <strong style="color:var(--green)">4.2 MB/s</strong></span>
+              <span><span data-tip="net_tx">Subida (TX)</span>: <strong style="color:var(--accent)">0.6 MB/s</strong></span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ROW 3 (NEW): ALL FANS & THERMAL SENSORS -->
+    <section class="hero-card">
+      <div class="card-head">
+        <div class="card-title-row">
+          <span class="card-title" data-tip="sensors_title">Ventiladores y Sensores Térmicos</span>
+          <span style="font-size:11px;color:var(--fg-dim);">4 ventiladores · 6 sensores</span>
+        </div>
+      </div>
+
+      <div class="thermal-grid">
+        <!-- All Machine Fans -->
+        <div class="sensor-panel">
+          <div class="sensor-panel-head">
+            <span data-tip="fans_title">Ventiladores (RPM)</span>
+            <span class="mono" style="color:var(--fg-dim);">Automático</span>
+          </div>
+          <div class="fan-list" id="fanList"></div>
+        </div>
+
+        <!-- All Thermal Sensors -->
+        <div class="sensor-panel">
+          <div class="sensor-panel-head">
+            <span data-tip="temps_title">Temperaturas de todos los sensores</span>
+            <span class="mono" style="color:var(--green);">Máx 54°C</span>
+          </div>
+          <div class="temp-chips">
+            <div class="temp-tile">
+              <span class="temp-tile-name" data-tip="sens_cpu">CPU Package</span>
+              <span class="temp-tile-val" style="color:var(--green);">54°C</span>
+            </div>
+            <div class="temp-tile">
+              <span class="temp-tile-name" data-tip="sens_gpu">GPU Edge</span>
+              <span class="temp-tile-val" style="color:var(--green);">49°C</span>
+            </div>
+            <div class="temp-tile">
+              <span class="temp-tile-name" data-tip="sens_nvme">NVMe SSD</span>
+              <span class="temp-tile-val" style="color:var(--cyan);">41°C</span>
+            </div>
+            <div class="temp-tile">
+              <span class="temp-tile-name" data-tip="sens_vrm">VRM / Placa</span>
+              <span class="temp-tile-val" style="color:var(--cyan);">44°C</span>
+            </div>
+            <div class="temp-tile">
+              <span class="temp-tile-name" data-tip="sens_ram">RAM DDR5</span>
+              <span class="temp-tile-val" style="color:var(--cyan);">38°C</span>
+            </div>
+            <div class="temp-tile">
+              <span class="temp-tile-name" data-tip="sens_bat">Batería</span>
+              <span class="temp-tile-val" style="color:var(--green);">32°C</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ROW 4: APPS, PROCESS TREE & PIDS + PRIORITY + SAFE CONFIRMATION -->
+    <section class="hero-card">
+      <div class="proc-toolbar">
+        <div class="card-title-row">
+          <span class="card-title" data-tip="proc_title">Aplicaciones y Procesos</span>
+          <div class="tabs">
+            <button class="tab-btn active" id="tabApps" data-tip="tab_apps">Apps (cgroup)</button>
+            <button class="tab-btn" id="tabTree" data-tip="tab_tree">Árbol (Parent)</button>
+            <button class="tab-btn" id="tabPids" data-tip="tab_pids">Todos los PIDs</button>
+          </div>
+        </div>
+        <input type="text" class="search-input" id="procSearch" placeholder="Filtrar app o PID (/)..." />
+      </div>
+
+      <div class="table-wrap">
+        <table class="proc-table" id="procTable">
+          <thead id="procHead"></thead>
+          <tbody id="procBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- FOOTER SHORTCUTS -->
+  <footer class="footer-bar">
+    <div class="kbd-list">
+      <span><kbd>Enter</kbd>Detalles</span>
+      <span><kbd>/</kbd>Buscar</span>
+      <span><kbd>T</kbd>Árbol</span>
+      <span><kbd>H</kbd>Historial</span>
+      <span><kbd>,</kbd>Configuración</span>
+    </div>
+    <div class="mono">omarchy · colors.toml</div>
+  </footer>
+
+  <!-- BATTERY & POWER DRAWER (hero.drawer) -->
+  <aside class="proc-drawer battery-drawer open" id="batteryDrawer" role="dialog" aria-label="Batería, consumo y sensores de energía">
+    <div class="drawer-head">
+      <div class="drawer-title-wrap">
+        <span class="app-ico" style="color:var(--green);">⚡</span>
+        <div>
+          <div style="font-weight:700;font-size:13px;color:var(--fg-bright);" data-tip="bat_drawer_title">Batería y Energía</div>
+          <div class="mono" style="font-size:10px;color:var(--fg-dim);">BAT0 · Li-poly · SMP L22M4PG2</div>
+        </div>
+      </div>
+      <button class="drawer-close" id="batClose" aria-label="Cerrar panel de batería" title="Cerrar (Esc)">×</button>
+    </div>
+
+    <!-- Charge & Runtime -->
+    <div style="display:flex;flex-direction:column;gap:5px;">
+      <div class="bat-hero">
+        <div style="display:flex;align-items:baseline;gap:7px;">
+          <span class="bat-big">82%</span>
+          <span class="badge badge-yellow">Descargando</span>
+        </div>
+        <span class="mono" style="font-size:11px;color:var(--fg-bright);">~3h 40m</span>
+      </div>
+      <div class="bat-bar-wrap">
+        <div class="bat-bar-fill" style="width:82%;"></div>
+        <div class="bat-limit-mark" title="Umbral de carga (80%)"></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--fg-dim);">
+        <span class="mono">55.1 / 67.2 Wh (3.48 / 4.24 Ah)</span>
+        <span><span data-tip="bat_threshold">Umbrales</span>: <strong class="mono" style="color:var(--yellow);">40–80%</strong></span>
+      </div>
+    </div>
+
+    <!-- Live Power Draw (Watts) + All Available Power Domains -->
+    <div class="drawer-spark-wrap">
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;">
+        <span data-tip="wattage_info" style="color:var(--fg-dim);">Consumo en vivo (power_now)</span>
+        <span class="mono" id="batWattsNow" style="color:var(--yellow);font-weight:700;">14.8 W</span>
+      </div>
+      <canvas id="batSpark" class="drawer-spark" width="322" height="44"></canvas>
+      <div class="power-split" style="margin-top:3px;">
+        <div class="power-row">
+          <span data-tip="pwr_cpu" style="color:var(--fg-dim);">CPU Package</span>
+          <div class="core-bar-bg"><div class="core-bar-fill" style="width:62%;background:var(--accent);"></div></div>
+          <span class="mono" style="text-align:right;color:var(--fg-bright);">9.2 W</span>
+        </div>
+        <div class="power-row">
+          <span data-tip="pwr_gpu" style="color:var(--fg-dim);">GPU (amdgpu)</span>
+          <div class="core-bar-bg"><div class="core-bar-fill" style="width:28%;background:var(--green);"></div></div>
+          <span class="mono" style="text-align:right;color:var(--fg-bright);">4.1 W</span>
+        </div>
+        <div class="power-row">
+          <span data-tip="pwr_dram" style="color:var(--fg-dim);">DRAM (RAPL)</span>
+          <div class="core-bar-bg"><div class="core-bar-fill" style="width:7%;background:var(--cyan);"></div></div>
+          <span class="mono" style="text-align:right;color:var(--fg-bright);">0.9 W</span>
+        </div>
+        <div class="power-row">
+          <span data-tip="pwr_other" style="color:var(--fg-dim);">Pantalla y resto</span>
+          <div class="core-bar-bg"><div class="core-bar-fill" style="width:4%;background:var(--magenta);"></div></div>
+          <span class="mono" style="text-align:right;color:var(--fg-bright);">0.6 W</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Battery Health, Cycles & Profile -->
+    <div>
+      <div class="drawer-section-title" data-tip="bat_health_sec">Salud, ciclos y perfil</div>
+      <div class="sensor-mini-grid">
+        <div class="sensor-mini-tile">
+          <span class="sensor-mini-lbl" data-tip="bat_health">Salud de celdas</span>
+          <span class="sensor-mini-val" style="color:var(--green);">93.3%</span>
+          <span class="sensor-mini-sub">67.2 / 72.0 Wh diseño</span>
+        </div>
+        <div class="sensor-mini-tile">
+          <span class="sensor-mini-lbl" data-tip="bat_cycles">Ciclos de carga</span>
+          <span class="sensor-mini-val">142 ciclos</span>
+          <span class="sensor-mini-sub">Desgaste: 6.7%</span>
+        </div>
+        <div class="sensor-mini-tile">
+          <span class="sensor-mini-lbl" data-tip="bat_profile">Perfil energético</span>
+          <span class="sensor-mini-val">Equilibrado</span>
+          <span class="sensor-mini-sub">platform_profile</span>
+        </div>
+        <div class="sensor-mini-tile">
+          <span class="sensor-mini-lbl" data-tip="bat_charge_type">Modo de carga</span>
+          <span class="sensor-mini-val">Estándar</span>
+          <span class="sensor-mini-sub">charge_type · BMS</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- All Electrical & Thermal Battery Sensors -->
+    <div>
+      <div class="drawer-section-title" data-tip="bat_sensors_sec">Sensores eléctricos y térmicos</div>
+      <div class="sensor-mini-grid">
+        <div class="sensor-mini-tile">
+          <span class="sensor-mini-lbl" data-tip="bat_voltage">Voltaje (voltage_now)</span>
+          <span class="sensor-mini-val">15.84 V</span>
+          <span class="sensor-mini-sub">rango 15.40 – 17.60 V</span>
+        </div>
+        <div class="sensor-mini-tile">
+          <span class="sensor-mini-lbl" data-tip="bat_current">Corriente (current_now)</span>
+          <span class="sensor-mini-val" style="color:var(--yellow);">−0.93 A</span>
+          <span class="sensor-mini-sub">tasa descarga activa</span>
+        </div>
+        <div class="sensor-mini-tile">
+          <span class="sensor-mini-lbl" data-tip="bat_temp_pack">Temp. Paquete (T_BAT)</span>
+          <span class="sensor-mini-val" style="color:var(--green);">32.4 °C</span>
+          <span class="sensor-mini-sub">BAT0/temp (hwmon)</span>
+        </div>
+        <div class="sensor-mini-tile">
+          <span class="sensor-mini-lbl" data-tip="bat_temp_ic">Temp. IC Carga (T_JUNC)</span>
+          <span class="sensor-mini-val" style="color:var(--cyan);">36.1 °C</span>
+          <span class="sensor-mini-sub">controlador USB-C PD</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- AC Adapter, USB-C PD & All Detected Devices (sysfs + UPower) -->
+    <div>
+      <div class="drawer-section-title" data-tip="bat_sources_sec">Fuentes y dispositivos detectados (sysfs + UPower)</div>
+      <div class="drawer-kv">
+        <div class="drawer-kv-row">
+          <span data-tip="bat_ac">AC / USB-C PD</span>
+          <span class="mono" style="color:var(--fg-dim);">Desconectado · 65 W / 20V</span>
+        </div>
+        <div class="drawer-kv-row">
+          <span data-tip="bat_periph">MX Master 3S (hidpp / UPower)</span>
+          <span class="mono" style="color:var(--green);">64% · Normal</span>
+        </div>
+        <div class="drawer-kv-row">
+          <span data-tip="bat_periph">Audífonos BT (BlueZ / UPower)</span>
+          <span class="mono" style="color:var(--cyan);">90% · Conectado</span>
+        </div>
+        <div class="drawer-kv-row">
+          <span data-tip="bat_ident">Fabricante / Química</span>
+          <span class="mono" style="color:var(--fg-dim);">SMP · Li-poly · L22M4PG2</span>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- RIGHT SLIDE-OVER PROCESS DRAWER (hero.drawer) -->
+  <div class="drawer-backdrop open" id="drawerBackdrop"></div>
+  <aside class="proc-drawer" id="procDrawer" role="dialog" aria-label="Detalles del proceso">
+    <div class="drawer-head">
+      <div class="drawer-title-wrap">
+        <span class="app-ico" id="drwIco">ZB</span>
+        <div>
+          <div style="font-weight:700;font-size:13px;color:var(--fg-bright);" id="drwName">Zen Browser</div>
+          <div class="mono" style="font-size:10.5px;color:var(--fg-dim);" id="drwSub">PID 4120 · app-zen.scope</div>
+        </div>
+      </div>
+      <button class="drawer-close" id="drwClose" aria-label="Cerrar panel" title="Cerrar (Esc)">×</button>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;" id="drwBadges"></div>
+
+    <div class="drawer-spark-wrap">
+      <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--fg-dim);">
+        <span>Historial de CPU del proceso</span>
+        <span class="mono" id="drwCpuNow" style="color:var(--fg-bright);font-weight:600;">11.4%</span>
+      </div>
+      <canvas id="drwSpark" class="drawer-spark" width="290" height="46"></canvas>
+    </div>
+
+    <div class="drawer-stats">
+      <div class="drawer-stat">
+        <div class="drawer-stat-lbl">RAM Real (RES)</div>
+        <div class="drawer-stat-val" id="drwRam">1.92 GB</div>
+      </div>
+      <div class="drawer-stat">
+        <div class="drawer-stat-lbl">Prioridad (Nice)</div>
+        <div class="drawer-stat-val" id="drwNice">0 · Normal</div>
+      </div>
+      <div class="drawer-stat">
+        <div class="drawer-stat-lbl">Hilos / Activo</div>
+        <div class="drawer-stat-val" id="drwThreadsUp">42 · 2h 14m</div>
+      </div>
+      <div class="drawer-stat">
+        <div class="drawer-stat-lbl">Disco E/S</div>
+        <div class="drawer-stat-val" id="drwIo">1.4 MB/s</div>
+      </div>
+    </div>
+
+    <div class="drawer-kv">
+      <div class="drawer-kv-row">
+        <span>Proceso padre (PPID)</span>
+        <button class="parent-link" id="drwParentBtn">Hyprland (1084)</button>
+      </div>
+      <div class="drawer-kv-row">
+        <span>Memoria Virtual / Compartida</span>
+        <span class="mono" id="drwVirtShr" style="color:var(--fg);">18.4 GB · 310 MB</span>
+      </div>
+    </div>
+
+    <div>
+      <div style="font-size:10px;color:var(--fg-dim);margin-bottom:4px;">Comando completo</div>
+      <div class="drawer-cmd" id="drwCmd">/usr/lib/zen-browser/zen-bin --enable-wayland-ime</div>
+    </div>
+
+    <div class="drawer-actions">
+      <button class="drawer-btn" data-drw-act="priority">Cambiar prioridad</button>
+      <button class="drawer-btn" data-drw-act="pause" id="drwPauseBtn">Pausar</button>
+      <button class="drawer-btn" data-drw-act="close">Cerrar</button>
+      <button class="drawer-btn danger" data-drw-act="force">Forzar cierre</button>
+    </div>
+  </aside>
+
+  <!-- ROW ACTION DROPDOWN MENU (hero.dropdown) -->
+  <div class="action-dropdown" id="actionDropdown" role="menu" aria-label="Menú de acciones del proceso">
+    <div class="dd-head" id="ddHead">Zen Browser · PID 4120</div>
+    <button class="dd-item" data-dd-act="details" role="menuitem">
+      <span>Ver detalles</span>
+      <span class="dd-sub">Enter</span>
+    </button>
+    <button class="dd-item" data-dd-act="priority" role="menuitem">
+      <span>Cambiar prioridad</span>
+      <span class="dd-sub" id="ddNiceVal">NI 0</span>
+    </button>
+    <div class="dd-sep"></div>
+    <button class="dd-item" data-dd-act="pause" role="menuitem">
+      <span id="ddPauseLbl">Pausar</span>
+      <span class="dd-sub" id="ddPauseSig">SIGSTOP</span>
+    </button>
+    <button class="dd-item" data-dd-act="close" role="menuitem">
+      <span>Cerrar</span>
+      <span class="dd-sub">SIGTERM</span>
+    </button>
+    <button class="dd-item danger" data-dd-act="force" role="menuitem">
+      <span>Forzar cierre</span>
+      <span class="dd-sub">SIGKILL</span>
+    </button>
+  </div>
+
+  <!-- PRIORITY MODAL (hero.modal) -->
+  <div class="modal-backdrop" id="priorityModal" role="dialog" aria-modal="true" aria-labelledby="prioTitle">
+    <div class="alert-dialog">
+      <div class="dialog-title">
+        <span id="prioTitle">Prioridad del proceso</span>
+        <span class="badge badge-accent" id="prioPidBadge">PID 4120</span>
+      </div>
+      <div class="dialog-body">
+        Ajusta la prioridad (<span class="mono">Nice</span>) de <strong id="prioProcName">Zen Browser</strong>. Menor número da más prioridad de CPU; mayor número la envía a segundo plano.
+      </div>
+      <div class="prio-presets" id="prioPresets">
+        <button class="prio-chip" data-preset="-15">Muy alta (-15)</button>
+        <button class="prio-chip" data-preset="-5">Alta (-5)</button>
+        <button class="prio-chip" data-preset="0">Normal (0)</button>
+        <button class="prio-chip" data-preset="10">Baja (+10)</button>
+        <button class="prio-chip" data-preset="19">2do plano (+19)</button>
+      </div>
+      <div class="prio-slider-box">
+        <div class="prio-slider-head">
+          <span style="color:var(--fg-dim);">Valor exacto (Nice)</span>
+          <strong class="mono" id="prioPreview" style="color:var(--fg-bright);">0 · Normal</strong>
+        </div>
+        <input type="range" min="-20" max="19" step="1" value="0" id="prioSlider" class="rewind-slider" aria-label="Nivel de prioridad Nice" />
+        <div class="prio-slider-scale">
+          <span>-20 (Máx)</span>
+          <span>0 (Normal)</span>
+          <span>+19 (Mín)</span>
+        </div>
+      </div>
+      <div class="prio-note" id="prioRootNote">
+        Valores negativos (&lt; 0) requieren permisos elevados en Linux (Polkit / root).
+      </div>
+      <div class="dialog-actions">
+        <button class="btn-cancel" id="prioCancel">Cancelar</button>
+        <button class="btn-confirm" id="prioSave">Aplicar prioridad</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CONFIRMATION MODAL (hero.alert_dialog) for Cerrar / Pausar / Forzar -->
+  <div class="modal-backdrop" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+    <div class="alert-dialog">
+      <div class="dialog-title">
+        <span id="dlgTitle">Confirmar acción</span>
+        <span class="badge badge-accent" id="dlgSig">SIGTERM</span>
+      </div>
+      <div class="dialog-body" id="dlgBody"></div>
+      <div class="dialog-warn" id="dlgWarn">
+        <strong>Proceso del sistema (root / compositor):</strong> detenerlo o pausarlo puede cerrar tu sesión de Hyprland o dejar el escritorio sin respuesta.
+      </div>
+      <div class="dialog-actions">
+        <button class="btn-cancel" id="dlgCancel">Cancelar</button>
+        <button class="btn-confirm" id="dlgConfirm">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- FEEDBACK TOAST -->
+  <div class="toast" id="toastBox">
+    <span id="toastMsg"></span>
+  </div>
+
+  <!-- CONCISE FLOATING TOOLTIP (What it is — titles & concept labels only) -->
+  <div class="floating-tip" id="floatingTip" role="tooltip">
+    <div class="ft-title" id="ftTitle"></div>
+    <div class="ft-desc" id="ftDesc"></div>
+  </div>
+</div>
+
+<script>
+(function() {
+  const root = document.getElementById('appRoot');
+  const floatingTip = document.getElementById('floatingTip');
+  const cpuCanvas = document.getElementById('cpuCanvas');
+  const ctx = cpuCanvas.getContext('2d');
+  const btnSettings = document.getElementById('btnSettings');
+  const settingsPopover = document.getElementById('settingsPopover');
+  const confirmModal = document.getElementById('confirmModal');
+  const priorityModal = document.getElementById('priorityModal');
+  const actionDropdown = document.getElementById('actionDropdown');
+  const procDrawer = document.getElementById('procDrawer');
+  const batteryDrawer = document.getElementById('batteryDrawer');
+  const drawerBackdrop = document.getElementById('drawerBackdrop');
+  const drwSpark = document.getElementById('drwSpark');
+  const drwCtx = drwSpark.getContext('2d');
+  const batSpark = document.getElementById('batSpark');
+  const batCtx = batSpark.getContext('2d');
+  const btnBatPill = document.getElementById('btnBatPill');
+  const btnWattPill = document.getElementById('btnWattPill');
+
+  let historyMode = false;
+  let rewindOffset = -5;
+  let viewMode = 'apps'; // 'apps' | 'tree' | 'pids'
+  let searchQuery = '';
+  let refreshMs = 2000;
+  let timerId = null;
+  let activeTipEl = null;
+  let selectedPid = 4120;
+  let drawerOpen = false;
+  let batteryDrawerOpen = true;
+  let sortCol = 'cpu';
+  let sortDir = -1;
+  let pendingAction = null;
+  let dropdownPid = null;
+  let priorityPid = null;
+  let draftNice = 0;
+  const collapsedTree = new Set();
+
+  const history = [];
+  for (let i = 0; i < 44; i++) {
+    const spikeHere = (i >= 14 && i <= 20);
+    history.push({
+      user: spikeHere ? 58 + Math.random() * 14 : 16 + Math.sin(i * 0.35) * 5 + Math.random() * 4,
+      sys: spikeHere ? 12 + Math.random() * 4 : 3.5 + Math.random() * 2,
+      io: spikeHere ? 14 + Math.random() * 5 : 0.8 + Math.random() * 1.1
+    });
+  }
+
+  const fans = [
+    { name: 'CPU Fan', rpm: 1850, max: 4500 },
+    { name: 'GPU Fan', rpm: 1420, max: 4200 },
+    { name: 'Chasis 1', rpm: 980, max: 2400 },
+    { name: 'Chasis 2', rpm: 920, max: 2400 }
+  ];
+
+  // Unified process list with parent-child (ppid) relationships for Apps, Tree, and PIDs views
+  let procs = [
+    { pid: 1, ppid: 0, ico: 'SY', name: 'systemd', sub: 'Init del sistema', user: 'root', system: true, isApp: false, state: 'S', cpu: 0.2, ramMb: 18, virt: '170 MB', shr: '11 MB', ni: 0, threads: 1, up: '4h 22m', io: '0.0 MB/s', cmd: '/sbin/init splash' },
+    { pid: 1084, ppid: 1, ico: 'HY', name: 'Hyprland', sub: 'Compositor Wayland · Omarchy', user: 'angel', system: true, isApp: true, state: 'S', cpu: 1.9, ramMb: 315, virt: '2.4 GB', shr: '112 MB', ni: -5, threads: 8, up: '4h 21m', io: '0.1 MB/s', cmd: '/usr/bin/Hyprland' },
+    { pid: 1210, ppid: 1084, ico: 'QS', name: 'omarchy-shell', sub: 'Barra y paneles Quickshell', user: 'angel', system: true, isApp: false, state: 'S', cpu: 0.6, ramMb: 118, virt: '1.1 GB', shr: '64 MB', ni: 0, threads: 6, up: '4h 21m', io: '0.0 MB/s', cmd: '/usr/bin/quickshell -c omarchy' },
+    { pid: 4120, ppid: 1084, ico: 'ZB', name: 'Zen Browser', sub: '14 procesos · app-zen.scope', user: 'angel', system: false, isApp: true, state: 'R', cpu: 11.4, ramMb: 1966, virt: '18.4 GB', shr: '310 MB', ni: 0, threads: 42, up: '2h 14m', io: '1.4 MB/s', cmd: '/usr/lib/zen-browser/zen-bin --enable-wayland-ime' },
+    { pid: 4188, ppid: 4120, ico: 'WC', name: 'Web Content (Pestañas)', sub: 'Subproceso de Zen Browser', user: 'angel', system: false, isApp: false, state: 'R', cpu: 7.1, ramMb: 1120, virt: '11.2 GB', shr: '180 MB', ni: 0, threads: 18, up: '2h 14m', io: '0.9 MB/s', cmd: '/usr/lib/zen-browser/zen-bin -contentproc -tab' },
+    { pid: 4205, ppid: 4120, ico: 'GP', name: 'GPU Process', sub: 'Subproceso de Zen Browser', user: 'angel', system: false, isApp: false, state: 'S', cpu: 2.3, ramMb: 380, virt: '3.6 GB', shr: '92 MB', ni: 0, threads: 9, up: '2h 14m', io: '0.1 MB/s', cmd: '/usr/lib/zen-browser/zen-bin -contentproc -gpu' },
+    { pid: 5381, ppid: 1084, ico: 'T3', name: 'T3 Code / Editor', sub: '6 procesos · app-code.scope', user: 'angel', system: false, isApp: true, state: 'S', cpu: 6.2, ramMb: 1208, virt: '9.2 GB', shr: '185 MB', ni: 0, threads: 24, up: '1h 48m', io: '0.6 MB/s', cmd: '/opt/t3-code/t3-code --ozone-platform=wayland' },
+    { pid: 5440, ppid: 5381, ico: 'LS', name: 'blood-lsp', sub: 'Servidor de lenguaje Blood', user: 'angel', system: false, isApp: false, state: 'S', cpu: 2.8, ramMb: 340, virt: '2.1 GB', shr: '44 MB', ni: 0, threads: 6, up: '1h 47m', io: '0.2 MB/s', cmd: '~/.blood/bin/blood lsp --stdio' },
+    { pid: 2904, ppid: 1084, ico: 'GT', name: 'Ghostty Terminal', sub: '3 procesos · app-ghostty.scope', user: 'angel', system: false, isApp: true, state: 'S', cpu: 2.1, ramMb: 240, virt: '1.8 GB', shr: '62 MB', ni: 0, threads: 5, up: '3h 10m', io: '0.0 MB/s', cmd: '/usr/bin/ghostty' },
+    { pid: 2941, ppid: 2904, ico: 'SH', name: 'zsh', sub: 'Shell interactivo', user: 'angel', system: false, isApp: false, state: 'S', cpu: 0.1, ramMb: 14, virt: '48 MB', shr: '8 MB', ni: 0, threads: 1, up: '3h 10m', io: '0.0 MB/s', cmd: '/bin/zsh -l' },
+    { pid: 6102, ppid: 1084, ico: 'SP', name: 'Spotify', sub: '5 procesos · app-spotify.scope', user: 'angel', system: false, isApp: true, state: 'S', cpu: 1.8, ramMb: 410, virt: '4.1 GB', shr: '94 MB', ni: 5, threads: 14, up: '55m', io: '0.3 MB/s', cmd: '/usr/bin/spotify --enable-features=UseOzonePlatform' },
+    { pid: 7821, ppid: 1, ico: 'BG', name: 'updater-helper', sub: 'Subproceso terminado', user: 'angel', system: false, isApp: true, state: 'Z', cpu: 0.0, ramMb: 0, virt: '0 MB', shr: '0 MB', ni: 10, threads: 1, up: '12m', io: '0.0 MB/s', cmd: '[updater-helper] <defunct>' }
+  ];
+
+  const TIPS = {
+    battery_info: ['Batería', 'Nivel de carga restante y autonomía estimada. Haz clic para abrir el panel de batería y sensores de energía.'],
+    wattage_info: ['Consumo energético (Watts)', 'Potencia eléctrica total que consume el equipo (power_now o voltaje × corriente).'],
+    bat_drawer_title: ['Panel de Batería y Energía', 'Lecturas directas de /sys/class/power_supply/, /sys/class/hwmon/ y /sys/class/powercap/.'],
+    bat_threshold: ['Límite de carga (charge_control_end_threshold)', 'Porcentaje máximo configurado en el firmware para detener la carga y alargar la vida útil de la batería.'],
+    pwr_cpu: ['Potencia CPU / SoC', 'Consumo del procesador medido vía Intel/AMD RAPL (powercap/energy_uj) o sensores SMU.'],
+    pwr_gpu: ['Potencia GPU', 'Consumo eléctrico de la tarjeta gráfica leído desde hwmon (power1_average).'],
+    pwr_dram: ['Potencia DRAM (RAPL)', 'Consumo eléctrico de la memoria RAM cuando el dominio powercap DRAM está disponible.'],
+    pwr_other: ['Pantalla y resto', 'Energía restante usada por brillo de pantalla, SSD, Wi-Fi y ventiladores.'],
+    bat_health_sec: ['Salud, ciclos y perfil', 'Compara la capacidad máxima real actual (energy_full) frente a la capacidad original de fábrica (energy_full_design).'],
+    bat_health: ['Salud de celdas', 'Porcentaje de capacidad original que conserva la batería tras su uso.'],
+    bat_cycles: ['Ciclos de carga (cycle_count)', 'Número acumulado de ciclos completos de descarga y carga registrados por el chip BMS de la batería.'],
+    bat_profile: ['Perfil energético (platform_profile)', 'Modo de rendimiento/ahorro activo en el firmware ACPI (low-power, balanced, performance).'],
+    bat_charge_type: ['Modo de carga (charge_type)', 'Tipo de carga activa gestionada por el controlador de batería (Estándar, Rápida, Goteo o Personalizada).'],
+    bat_sensors_sec: ['Sensores eléctricos y térmicos', 'Todas las sondas eléctricas y térmicas disponibles de la batería y el circuito cargador.'],
+    bat_sources_sec: ['Fuentes y dispositivos detectados', 'Combina todas las entradas de /sys/class/power_supply/ con dispositivos adicionales reportados por UPower.'],
+    bat_ident: ['Identidad de la batería', 'Fabricante, química de las celdas (Li-poly / Li-ion) y modelo leídos del BMS.'],
+    bat_voltage: ['Voltaje (voltage_now)', 'Tensión eléctrica instantánea en los terminales de la batería (microvoltios convertidos a V).'],
+    bat_current: ['Corriente (current_now)', 'Flujo eléctrico en amperios saliendo de la batería (negativo al descargar) o entrando al cargar.'],
+    bat_temp_pack: ['Temperatura del paquete (T_BAT)', 'Temperatura interna de las celdas medida por el termistor de la batería (BAT*/temp).'],
+    bat_temp_ic: ['Temperatura del IC de carga (T_JUNC)', 'Temperatura del controlador de energía / cargador USB-C PD expuesto en power_supply.'],
+    bat_ac: ['Adaptador AC / USB-C PD', 'Estado del cargador conectado y potencia negociada por USB Power Delivery.'],
+    bat_periph: ['Otros dispositivos con batería', 'Periféricos inalámbricos (ratón, teclado, audífonos) que Linux también expone en /sys/class/power_supply/.'],
+    cpu_title: ['Procesador (CPU)', 'El cerebro del equipo que ejecuta tus aplicaciones y el sistema operativo en paralelo entre sus núcleos.'],
+    history_mode: ['Historial de 10 minutos', 'Permite retroceder en la gráfica para inspeccionar picos de uso ocurridos en los últimos 10 minutos.'],
+    cpu_temp: ['Temperatura de CPU', 'Calor interno medido por los sensores térmicos del procesador.'],
+    cpu_freq: ['Frecuencia de reloj', 'Velocidad actual del procesador; baja automáticamente en reposo para ahorrar energía y sube bajo carga.'],
+    cpu_watts: ['Potencia de CPU', 'Consumo eléctrico exclusivo del procesador medido en vatios (W).'],
+    load_avg: ['Load Average (1 / 5 / 15 min)', 'Promedio de tareas en ejecución o esperando turno (en CPU o disco) en los últimos 1, 5 y 15 minutos. Con 8 núcleos, 8.0 equivale al 100%.'],
+    cpu_user: ['Apps (user)', 'Tiempo de procesador dedicado directamente a tus programas abiertos.'],
+    cpu_sys: ['Sistema (sys)', 'Tiempo que usa el núcleo de Linux gestionando memoria, archivos, red y hardware.'],
+    cpu_iowait: ['Espera de disco (iowait)', 'Tiempo en que la CPU queda esperando a que el disco termine de leer o escribir.'],
+    cpu_nice: ['Segundo plano (nice)', 'Tareas marcadas con prioridad reducida para ceder CPU a tus apps activas.'],
+    cpu_cores: ['Uso por núcleo', 'Carga individual de cada núcleo del procesador; ayuda a ver si una app usa uno o varios núcleos a la vez.'],
+    ram_title: ['Memoria RAM y Swap', 'Memoria rápida donde viven las apps abiertas y la caché de archivos del sistema.'],
+    ram_available: ['RAM Disponible', 'Memoria lista para nuevas apps: suma la RAM vacía más la caché que Linux libera al instante cuando hace falta.'],
+    ram_apps: ['RAM usada por Apps', 'Memoria ocupada activamente por tus aplicaciones y el escritorio.'],
+    ram_cache: ['Caché y Buffers', 'RAM sobrante que Linux usa para acelerar archivos recientes; se libera automáticamente al abrir más apps.'],
+    ram_free: ['RAM Libre', 'Memoria completamente sin usar, ni siquiera para caché.'],
+    swap_info: ['Swap (zram)', 'Memoria de respaldo comprimida donde Linux aparta datos inactivos para liberar RAM principal.'],
+    subsys_title: ['GPU, Disco y Red', 'Resumen de los recursos de gráficos, almacenamiento y conexión de red.'],
+    gpu_title: ['Tarjeta Gráfica (GPU)', 'Procesador encargado de dibujar el escritorio, videos, juegos y aceleración gráfica.'],
+    gpu_vram: ['VRAM', 'Memoria dedicada y rápida reservada para texturas, ventanas y video en la GPU.'],
+    gpu_gtt: ['GTT (Graphics Translation Table)', 'Porción de la RAM del sistema que la GPU puede usar como memoria compartida o de desborde.'],
+    disk_title: ['Disco / Almacenamiento', 'Unidad principal donde se guardan el sistema, tus aplicaciones y archivos.'],
+    disk_active: ['Disco Activo', 'Porcentaje del tiempo en que la unidad estuvo ocupada atendiendo lecturas o escrituras.'],
+    disk_read: ['Lectura de disco', 'Velocidad a la que el sistema está leyendo datos desde la unidad.'],
+    disk_write: ['Escritura de disco', 'Velocidad a la que se están guardando datos nuevos en la unidad.'],
+    disk_iops: ['IOPS', 'Cantidad de operaciones independientes de lectura o escritura por segundo.'],
+    net_title: ['Interfaz de Red', 'Tráfico de datos entrante y saliente a través de tu conexión activa.'],
+    net_ping: ['Latencia', 'Tiempo que tarda una señal en ir y volver por la red.'],
+    net_rx: ['Descarga (RX)', 'Velocidad de datos recibidos desde internet o tu red local (Receive).'],
+    net_tx: ['Subida (TX)', 'Velocidad de datos enviados desde tu equipo hacia la red (Transmit).'],
+    sensors_title: ['Ventiladores y Sensores Térmicos', 'Lectura directa de todos los ventiladores y sondas de temperatura expuestas por el kernel Linux (/sys/class/hwmon).'],
+    fans_title: ['Ventiladores (RPM)', 'Velocidad de giro en revoluciones por minuto de cada ventilador detectado en el equipo.'],
+    temps_title: ['Sensores de temperatura', 'Temperatura actual de cada componente físico con sensor térmico integrado.'],
+    sens_cpu: ['Sensor CPU Package', 'Temperatura general del encapsulado del procesador.'],
+    sens_gpu: ['Sensor GPU Edge', 'Temperatura del chip gráfico.'],
+    sens_nvme: ['Sensor NVMe SSD', 'Temperatura de la unidad de almacenamiento sólido NVMe.'],
+    sens_vrm: ['Sensor VRM / Placa', 'Temperatura de los reguladores de voltaje y la placa base.'],
+    sens_ram: ['Sensor RAM DDR5', 'Temperatura del módulo de memoria RAM.'],
+    sens_bat: ['Sensor de Batería', 'Temperatura interna del paquete de batería.'],
+    proc_title: ['Aplicaciones y Procesos', 'Programas en ejecución. Haz clic en una fila para ver detalles y ajustar su prioridad.'],
+    tab_apps: ['Apps (cgroup)', 'Agrupa todos los subprocesos de una misma aplicación en una sola fila usando systemd.'],
+    tab_tree: ['Árbol de Procesos (Parent)', 'Muestra la jerarquía padre → hijo para ver exactamente qué proceso lanzó a cada programa.'],
+    tab_pids: ['Todos los PIDs', 'Lista plana con cada proceso individual de Linux y sus columnas técnicas.'],
+    col_pid: ['PID (Process ID)', 'Número identificador único que Linux asigna a cada proceso mientras vive.'],
+    col_state: ['Estado del proceso', 'R = ejecutando · S = en espera · T = pausado · D = esperando disco · Z = zombie.'],
+    col_cpu: ['Uso de CPU', 'Porcentaje del procesador consumido por cada proceso. Haz clic para ordenar.'],
+    col_res: ['RAM Real (RES)', 'Resident Set Size: memoria física RAM que ocupa realmente el proceso.'],
+    col_virt: ['Memoria Virtual (VIRT)', 'Espacio total reservado en direcciones virtuales (no refleja su uso real de RAM física).'],
+    col_shr: ['Memoria Compartida (SHR)', 'Librerías que el proceso comparte en RAM con otros programas sin duplicarse.'],
+    col_ni: ['Prioridad (Nice / NI)', 'Escala de -20 (máxima prioridad) a +19 (segundo plano). Menor número = más prioridad.'],
+    col_actions: ['Menú de acciones', 'Abre las acciones para el proceso: cambiar prioridad (Nice), pausar, cerrar o forzar cierre.'],
+    st_R: ['Estado R (Ejecutando)', 'El proceso está usando la CPU activamente o listo para ejecutarse.'],
+    st_S: ['Estado S (En espera)', 'El proceso está inactivo esperando entrada, red o un evento.'],
+    st_T: ['Estado T (Pausado)', 'Proceso detenido temporalmente con SIGSTOP; puede reanudarse sin perder estado.'],
+    st_D: ['Estado D (Esperando disco)', 'Espera ininterrumpible de disco o hardware; no responde a cierre forzado hasta terminar E/S.'],
+    st_Z: ['Estado Z (Zombie)', 'Proceso ya terminado que no consume RAM ni CPU; espera a que su padre limpie su registro.'],
+    act_close: ['Cerrar (SIGTERM)', 'Solicita a la app guardar sus datos y cerrarse limpiamente (requiere confirmación).'],
+    act_pause: ['Pausar / Reanudar (SIGSTOP/SIGCONT)', 'Congela o reanuda temporalmente el proceso para liberar CPU (requiere confirmación).'],
+    act_force: ['Forzar (SIGKILL)', 'Detiene el proceso de inmediato sin guardar cambios (requiere confirmación).']
+  };
+
+  function showTip(el, e) {
+    const entry = TIPS[el.getAttribute('data-tip')];
+    if (!entry) { hideTip(); return; }
+    activeTipEl = el;
+    document.getElementById('ftTitle').textContent = entry[0];
+    document.getElementById('ftDesc').textContent = entry[1];
+    floatingTip.classList.add('visible');
+    moveTip(e);
+  }
+
+  function moveTip(e) {
+    if (!e || !floatingTip.classList.contains('visible')) return;
+    const pad = 10, gap = 12;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const w = floatingTip.offsetWidth || 260, h = floatingTip.offsetHeight || 70;
+    let x = e.clientX + gap;
+    if (x + w + pad > vw) x = e.clientX - w - gap;
+    x = Math.max(pad, Math.min(vw - w - pad, x));
+    let y = e.clientY + gap;
+    if (y + h + pad > vh) y = e.clientY - h - gap;
+    y = Math.max(pad, Math.min(vh - h - pad, y));
+    floatingTip.style.left = Math.round(x) + 'px';
+    floatingTip.style.top = Math.round(y) + 'px';
+  }
+
+  function hideTip() {
+    activeTipEl = null;
+    floatingTip.classList.remove('visible');
+  }
+
+  root.addEventListener('mouseover', (e) => {
+    const target = e.target.closest('[data-tip]');
+    if (!target || !root.contains(target)) { hideTip(); return; }
+    if (target !== activeTipEl) showTip(target, e);
+  });
+
+  root.addEventListener('mousemove', (e) => {
+    const target = e.target.closest('[data-tip]');
+    if (!target || !root.contains(target)) { hideTip(); return; }
+    if (target !== activeTipEl) showTip(target, e);
+    else moveTip(e);
+  });
+
+  root.addEventListener('mouseleave', hideTip);
+
+  function cssVar(name) { return getComputedStyle(root).getPropertyValue(name).trim(); }
+
+  function fmtRam(mb) {
+    if (mb >= 1024) return (mb / 1024).toFixed(2) + ' GB';
+    return mb + ' MB';
+  }
+
+  function niceLabel(ni) {
+    const s = ni > 0 ? '+' + ni : String(ni);
+    if (ni <= -5) return `${s} · Alta`;
+    if (ni < 0) return `${s} · Media+`;
+    if (ni === 0) return `0 · Normal`;
+    if (ni <= 10) return `${s} · Baja`;
+    return `${s} · 2do plano`;
+  }
+
+  let toastTimeout = null;
+  function showToast(msg) {
+    const box = document.getElementById('toastBox');
+    document.getElementById('toastMsg').textContent = msg;
+    box.classList.add('show');
+    if (toastTimeout) clearTimeout(toastTimeout);
+    toastTimeout = setTimeout(() => box.classList.remove('show'), 2800);
+  }
+
+  function renderFans() {
+    const list = document.getElementById('fanList');
+    list.innerHTML = fans.map(f => {
+      const jitter = historyMode ? 0 : Math.round((Math.random() - 0.5) * 40);
+      const rpm = Math.max(400, f.rpm + jitter);
+      const pct = Math.min(100, Math.round((rpm / f.max) * 100));
+      const col = pct > 75 ? 'var(--yellow)' : 'var(--cyan)';
+      return `
+        <div class="fan-row">
+          <span class="fan-name">${f.name}</span>
+          <div class="core-bar-bg"><div class="core-bar-fill" style="width:${pct}%;background:${col};"></div></div>
+          <span class="fan-rpm">${rpm.toLocaleString('es-ES')} RPM</span>
+        </div>`;
+    }).join('');
+  }
+
+  function renderCores() {
+    const grid = document.getElementById('coresGrid');
+    const base = [22, 18, 41, 15, 29, 20, 14, 31];
+    const vals = base.map(v => Math.max(4, Math.min(100, v + (historyMode ? 0 : Math.round((Math.random() - 0.5) * 4)))));
+    let peak = 0;
+    vals.forEach((v, i) => { if (v > vals[peak]) peak = i; });
+    document.getElementById('corePeak').textContent = `C${peak} · ${vals[peak]}%`;
+
+    grid.innerHTML = vals.map((val, i) => {
+      const color = val > 85 ? 'var(--red)' : val > 60 ? 'var(--yellow)' : 'var(--accent)';
+      return `
+        <div class="core-row">
+          <span style="color:var(--fg-dim)">C${i}</span>
+          <div class="core-bar-bg"><div class="core-bar-fill" style="width:${val}%;background:${color};"></div></div>
+          <span style="text-align:right;color:var(--fg-bright)">${val}%</span>
+        </div>`;
+    }).join('');
+  }
+
+  function renderChart() {
+    const W = cpuCanvas.width, H = cpuCanvas.height;
+    ctx.clearRect(0, 0, W, H);
+    const gridColor = cssVar('--border-subtle') || '#292e42';
+    const userCol = cssVar('--accent') || '#7aa2f7';
+    const sysCol = cssVar('--magenta') || '#bb9af7';
+    const ioCol = cssVar('--yellow') || '#e0af68';
+
+    ctx.strokeStyle = gridColor;
+    ctx.lineWidth = 1;
+    [0.25, 0.5, 0.75].forEach(f => {
+      const y = Math.round(H * f) + 0.5;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    });
+
+    const n = history.length, stepX = W / (n - 1);
+    function drawArea(getVal, strokeColor, alpha) {
+      ctx.beginPath();
+      history.forEach((pt, i) => {
+        const x = i * stepX;
+        const y = H - (Math.min(100, getVal(pt)) / 100) * (H - 6) - 2;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = strokeColor; ctx.lineWidth = 1.8; ctx.stroke();
+      ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath();
+      ctx.save(); ctx.globalAlpha = alpha; ctx.fillStyle = strokeColor; ctx.fill(); ctx.restore();
+    }
+
+    drawArea(p => p.user + p.sys + p.io, ioCol, 0.22);
+    drawArea(p => p.user + p.sys, sysCol, 0.18);
+    drawArea(p => p.user, userCol, 0.24);
+
+    if (historyMode) {
+      const idx = Math.max(0, Math.min(n - 1, Math.round((n - 1) + rewindOffset * 3.5)));
+      const mx = idx * stepX;
+      ctx.strokeStyle = cssVar('--yellow') || '#e0af68';
+      ctx.lineWidth = 1.5; ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(mx, 0); ctx.lineTo(mx, H); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  function drawProcSpark(p) {
+    const W = drwSpark.width, H = drwSpark.height;
+    drwCtx.clearRect(0, 0, W, H);
+    const accent = cssVar('--accent') || '#7aa2f7';
+    const grid = cssVar('--border-subtle') || '#292e42';
+    drwCtx.strokeStyle = grid;
+    drwCtx.lineWidth = 1;
+    drwCtx.beginPath();
+    drwCtx.moveTo(0, Math.round(H / 2) + 0.5);
+    drwCtx.lineTo(W, Math.round(H / 2) + 0.5);
+    drwCtx.stroke();
+
+    const pts = [];
+    const base = Math.max(0.4, p.cpu);
+    for (let i = 0; i < 24; i++) {
+      const wave = Math.sin((i + p.pid) * 0.55) * (base * 0.25);
+      pts.push(Math.max(0, base + wave));
+    }
+    const maxV = Math.max(20, Math.max(...pts) * 1.25);
+    const step = W / (pts.length - 1);
+
+    drwCtx.beginPath();
+    pts.forEach((v, i) => {
+      const x = i * step;
+      const y = H - (v / maxV) * (H - 6) - 2;
+      if (i === 0) drwCtx.moveTo(x, y); else drwCtx.lineTo(x, y);
+    });
+    drwCtx.strokeStyle = accent;
+    drwCtx.lineWidth = 1.8;
+    drwCtx.stroke();
+    drwCtx.lineTo(W, H);
+    drwCtx.lineTo(0, H);
+    drwCtx.closePath();
+    drwCtx.save();
+    drwCtx.globalAlpha = 0.22;
+    drwCtx.fillStyle = accent;
+    drwCtx.fill();
+    drwCtx.restore();
+  }
+
+  function renderDrawer() {
+    let p = procs.find(x => x.pid === selectedPid);
+    if (!p) {
+      closeDrawer();
+      return;
+    }
+    const parent = procs.find(x => x.pid === p.ppid);
+    document.getElementById('drwIco').textContent = p.ico;
+    document.getElementById('drwName').textContent = p.name;
+    document.getElementById('drwSub').textContent = `PID ${p.pid} · ${p.sub}`;
+    document.getElementById('drwBadges').innerHTML = `
+      ${stateBadge(p.state)}
+      <span class="badge ${p.system ? 'badge-yellow' : 'badge-accent'}">usuario: ${p.user}</span>
+    `;
+    document.getElementById('drwCpuNow').textContent = `${p.cpu.toFixed(1)}%`;
+    document.getElementById('drwRam').textContent = fmtRam(p.ramMb);
+    document.getElementById('drwNice').textContent = niceLabel(p.ni);
+    document.getElementById('drwThreadsUp').textContent = `${p.threads} · ${p.up}`;
+    document.getElementById('drwIo').textContent = p.io;
+    document.getElementById('drwVirtShr').textContent = `${p.virt} · ${p.shr}`;
+    document.getElementById('drwCmd').textContent = p.cmd;
+    document.getElementById('drwPauseBtn').textContent = p.state === 'T' ? 'Reanudar' : 'Pausar';
+
+    const parentBtn = document.getElementById('drwParentBtn');
+    if (parent) {
+      parentBtn.textContent = `${parent.name} (${parent.pid})`;
+      parentBtn.dataset.parentPid = String(parent.pid);
+      parentBtn.disabled = false;
+      parentBtn.style.opacity = '1';
+    } else {
+      parentBtn.textContent = 'Proceso raíz (kernel)';
+      parentBtn.dataset.parentPid = '';
+      parentBtn.disabled = true;
+      parentBtn.style.opacity = '0.65';
+    }
+    drawProcSpark(p);
+  }
+
+  const wattHistory = [13.2, 14.1, 15.8, 18.4, 21.2, 19.6, 16.5, 15.1, 14.4, 14.9, 15.2, 14.6, 14.2, 14.8, 15.0, 14.5, 14.7, 14.8];
+
+  function drawBatSpark() {
+    const W = batSpark.width, H = batSpark.height;
+    batCtx.clearRect(0, 0, W, H);
+    const col = cssVar('--yellow') || '#e0af68';
+    const grid = cssVar('--border-subtle') || '#292e42';
+    batCtx.strokeStyle = grid;
+    batCtx.lineWidth = 1;
+    batCtx.beginPath();
+    batCtx.moveTo(0, Math.round(H / 2) + 0.5);
+    batCtx.lineTo(W, Math.round(H / 2) + 0.5);
+    batCtx.stroke();
+
+    const maxV = Math.max(25, Math.max(...wattHistory) * 1.2);
+    const step = W / (wattHistory.length - 1);
+    batCtx.beginPath();
+    wattHistory.forEach((v, i) => {
+      const x = i * step;
+      const y = H - (v / maxV) * (H - 6) - 2;
+      if (i === 0) batCtx.moveTo(x, y); else batCtx.lineTo(x, y);
+    });
+    batCtx.strokeStyle = col;
+    batCtx.lineWidth = 1.8;
+    batCtx.stroke();
+    batCtx.lineTo(W, H);
+    batCtx.lineTo(0, H);
+    batCtx.closePath();
+    batCtx.save();
+    batCtx.globalAlpha = 0.22;
+    batCtx.fillStyle = col;
+    batCtx.fill();
+    batCtx.restore();
+  }
+
+  function syncBackdrop() {
+    drawerBackdrop.classList.toggle('open', drawerOpen || batteryDrawerOpen);
+    btnBatPill.classList.toggle('open', batteryDrawerOpen);
+    btnWattPill.classList.toggle('open', batteryDrawerOpen);
+  }
+
+  function openBatteryDrawer() {
+    if (drawerOpen) {
+      drawerOpen = false;
+      procDrawer.classList.remove('open');
+    }
+    batteryDrawerOpen = true;
+    batteryDrawer.classList.add('open');
+    syncBackdrop();
+    drawBatSpark();
+  }
+
+  function closeBatteryDrawer() {
+    batteryDrawerOpen = false;
+    batteryDrawer.classList.remove('open');
+    syncBackdrop();
+  }
+
+  function openDrawer(pid) {
+    if (batteryDrawerOpen) closeBatteryDrawer();
+    selectedPid = pid;
+    drawerOpen = true;
+    procDrawer.classList.add('open');
+    syncBackdrop();
+    renderTable();
+  }
+
+  function closeDrawer() {
+    drawerOpen = false;
+    procDrawer.classList.remove('open');
+    syncBackdrop();
+  }
+
+  document.getElementById('drwClose').addEventListener('click', closeDrawer);
+  document.getElementById('batClose').addEventListener('click', closeBatteryDrawer);
+  drawerBackdrop.addEventListener('click', () => { closeDrawer(); closeBatteryDrawer(); });
+  btnBatPill.addEventListener('click', () => { if (batteryDrawerOpen) closeBatteryDrawer(); else openBatteryDrawer(); });
+  btnWattPill.addEventListener('click', () => { if (batteryDrawerOpen) closeBatteryDrawer(); else openBatteryDrawer(); });
+  document.getElementById('drwParentBtn').addEventListener('click', (e) => {
+    const ppid = parseInt(e.currentTarget.dataset.parentPid, 10);
+    if (!Number.isNaN(ppid)) openDrawer(ppid);
+  });
+  procDrawer.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-drw-act]');
+    if (!btn) return;
+    const act = btn.dataset.drwAct;
+    if (act === 'priority') openPriorityModal(selectedPid);
+    else openConfirm(act, selectedPid);
+  });
+
+  function stateBadge(s) {
+    if (s === 'R') return `<span class="badge badge-green" data-tip="st_R">R · Activo</span>`;
+    if (s === 'S') return `<span class="badge badge-cyan" data-tip="st_S">S · Espera</span>`;
+    if (s === 'T') return `<span class="badge badge-yellow" data-tip="st_T">T · Pausado</span>`;
+    if (s === 'D') return `<span class="badge badge-red" data-tip="st_D">D · Disco</span>`;
+    return `<span class="badge badge-magenta" data-tip="st_Z">Z · Zombie</span>`;
+  }
+
+  function rowActions(p) {
+    const isOpen = dropdownPid === p.pid && actionDropdown.classList.contains('open');
+    return `<button class="menu-trigger${isOpen ? ' open' : ''}" data-menu-pid="${p.pid}" aria-label="Acciones de ${p.name}" title="Acciones">⋯</button>`;
+  }
+
+  function buildTreeRows() {
+    const byParent = new Map();
+    procs.forEach(p => {
+      if (!byParent.has(p.ppid)) byParent.set(p.ppid, []);
+      byParent.get(p.ppid).push(p);
+    });
+    const rows = [];
+    function walk(ppid, prefix) {
+      const children = byParent.get(ppid) || [];
+      children.forEach((p, idx) => {
+        const isLast = idx === children.length - 1;
+        const hasKids = (byParent.get(p.pid) || []).length > 0;
+        const branch = ppid === 0 ? '' : prefix + (isLast ? '└─ ' : '├─ ');
+        rows.push({ p, branch, hasKids, collapsed: collapsedTree.has(p.pid) });
+        if (hasKids && !collapsedTree.has(p.pid)) {
+          const nextPrefix = ppid === 0 ? '' : prefix + (isLast ? '   ' : '│  ');
+          walk(p.pid, nextPrefix);
+        }
+      });
+    }
+    walk(0, '');
+    return rows;
+  }
+
+  function renderTable() {
+    const head = document.getElementById('procHead');
+    const body = document.getElementById('procBody');
+    const q = searchQuery.toLowerCase();
+    const arrow = (c) => sortCol === c ? (sortDir < 0 ? ' ↓' : ' ↑') : '';
+
+    if (viewMode === 'apps') {
+      head.innerHTML = `<tr>
+        <th class="sortable" data-sort="name"><span data-tip="tab_apps">Aplicación (cgroup)</span>${arrow('name')}</th>
+        <th><span data-tip="col_state">Estado</span></th>
+        <th class="sortable" data-sort="cpu"><span data-tip="col_cpu">CPU %</span>${arrow('cpu')}</th>
+        <th class="sortable" data-sort="ram"><span data-tip="col_res">RAM Real</span>${arrow('ram')}</th>
+        <th class="sortable" data-sort="ni"><span data-tip="col_ni">NI</span>${arrow('ni')}</th>
+        <th><span data-tip="col_actions">Acciones</span></th>
+      </tr>`;
+
+      const list = procs.filter(p => p.isApp).filter(p => !q || p.name.toLowerCase().includes(q) || String(p.pid).includes(q));
+      list.sort((a, b) => {
+        if (sortCol === 'name') return a.name.localeCompare(b.name) * sortDir;
+        if (sortCol === 'ram') return (a.ramMb - b.ramMb) * sortDir;
+        if (sortCol === 'ni') return (a.ni - b.ni) * sortDir;
+        return (a.cpu - b.cpu) * sortDir;
+      });
+
+      body.innerHTML = list.map(p => `
+        <tr class="${p.pid === selectedPid ? 'selected' : ''}" data-select="${p.pid}">
+          <td>
+            <div class="app-cell">
+              <span class="app-ico">${p.ico}</span>
+              <div>
+                <div class="app-name">${p.name}</div>
+                <div class="app-meta">${p.sub}</div>
+              </div>
+            </div>
+          </td>
+          <td>${stateBadge(p.state)}</td>
+          <td class="mono" style="font-weight:600;color:var(--fg-bright)">${p.cpu.toFixed(1)}%</td>
+          <td class="mono" style="color:var(--fg-bright)">${fmtRam(p.ramMb)}</td>
+          <td class="mono" style="color:var(--fg-dim)">${p.ni > 0 ? '+' + p.ni : p.ni}</td>
+          <td>${rowActions(p)}</td>
+        </tr>`).join('');
+    } else if (viewMode === 'tree') {
+      head.innerHTML = `<tr>
+        <th><span data-tip="tab_tree">Árbol (Parent → Hijo)</span></th>
+        <th><span data-tip="col_pid">PID</span></th>
+        <th><span data-tip="col_state">Est.</span></th>
+        <th><span data-tip="col_cpu">CPU %</span></th>
+        <th><span data-tip="col_res">RAM</span></th>
+        <th><span data-tip="col_ni">NI</span></th>
+        <th><span data-tip="col_actions">Acciones</span></th>
+      </tr>`;
+
+      const rows = buildTreeRows().filter(({ p }) => !q || p.name.toLowerCase().includes(q) || String(p.pid).includes(q));
+      body.innerHTML = rows.map(({ p, branch, hasKids, collapsed }) => `
+        <tr class="${p.pid === selectedPid ? 'selected' : ''}" data-select="${p.pid}">
+          <td>
+            <div class="tree-cell">
+              <span class="tree-branch">${branch}</span>
+              ${hasKids ? `<button class="tree-toggle" data-toggle="${p.pid}" title="Expandir/contraer hijos">${collapsed ? '▸' : '▾'}</button>` : '<span style="width:15px;display:inline-block;"></span>'}
+              <span class="app-name">${p.name}</span>
+            </div>
+          </td>
+          <td class="mono" style="color:var(--fg-dim)">${p.pid}</td>
+          <td>${stateBadge(p.state)}</td>
+          <td class="mono" style="font-weight:600;color:var(--fg-bright)">${p.cpu.toFixed(1)}%</td>
+          <td class="mono" style="color:var(--fg-bright)">${fmtRam(p.ramMb)}</td>
+          <td class="mono" style="color:var(--fg-dim)">${p.ni > 0 ? '+' + p.ni : p.ni}</td>
+          <td>${rowActions(p)}</td>
+        </tr>`).join('');
+    } else {
+      head.innerHTML = `<tr>
+        <th class="sortable" data-sort="pid"><span data-tip="col_pid">PID</span>${arrow('pid')}</th>
+        <th class="sortable" data-sort="name"><span data-tip="tab_pids">Proceso</span>${arrow('name')}</th>
+        <th><span data-tip="col_state">Est.</span></th>
+        <th class="sortable" data-sort="cpu"><span data-tip="col_cpu">CPU %</span>${arrow('cpu')}</th>
+        <th class="sortable" data-sort="ram"><span data-tip="col_res">RES</span>${arrow('ram')}</th>
+        <th><span data-tip="col_virt">VIRT</span></th>
+        <th><span data-tip="col_shr">SHR</span></th>
+        <th class="sortable" data-sort="ni"><span data-tip="col_ni">NI</span>${arrow('ni')}</th>
+        <th><span data-tip="col_actions">Acciones</span></th>
+      </tr>`;
+
+      const list = procs.filter(p => !q || p.name.toLowerCase().includes(q) || String(p.pid).includes(q));
+      list.sort((a, b) => {
+        if (sortCol === 'pid') return (a.pid - b.pid) * sortDir;
+        if (sortCol === 'name') return a.name.localeCompare(b.name) * sortDir;
+        if (sortCol === 'ram') return (a.ramMb - b.ramMb) * sortDir;
+        if (sortCol === 'ni') return (a.ni - b.ni) * sortDir;
+        return (a.cpu - b.cpu) * sortDir;
+      });
+
+      body.innerHTML = list.map(p => `
+        <tr class="${p.pid === selectedPid ? 'selected' : ''}" data-select="${p.pid}">
+          <td class="mono" style="color:var(--fg-dim)">${p.pid}</td>
+          <td style="font-weight:600;color:var(--fg-bright)">${p.name}</td>
+          <td>${stateBadge(p.state)}</td>
+          <td class="mono" style="font-weight:600;color:var(--fg-bright)">${p.cpu.toFixed(1)}%</td>
+          <td class="mono" style="color:var(--fg-bright)">${fmtRam(p.ramMb)}</td>
+          <td class="mono" style="color:var(--fg-dim)">${p.virt}</td>
+          <td class="mono" style="color:var(--fg-dim)">${p.shr}</td>
+          <td class="mono" style="color:var(--fg-dim)">${p.ni > 0 ? '+' + p.ni : p.ni}</td>
+          <td>${rowActions(p)}</td>
+        </tr>`).join('');
+    }
+    if (drawerOpen) renderDrawer();
+  }
+
+  // Confirmation modal logic for Cerrar / Pausar / Forzar
+  function openConfirm(act, pid) {
+    const p = procs.find(x => x.pid === pid);
+    if (!p) return;
+    pendingAction = { act, pid };
+
+    const title = document.getElementById('dlgTitle');
+    const sig = document.getElementById('dlgSig');
+    const body = document.getElementById('dlgBody');
+    const warn = document.getElementById('dlgWarn');
+    const btn = document.getElementById('dlgConfirm');
+
+    warn.classList.toggle('show', !!p.system);
+
+    if (act === 'close') {
+      title.textContent = `¿Cerrar ${p.name}?`;
+      sig.textContent = 'SIGTERM (15)';
+      sig.className = 'badge badge-accent';
+      body.textContent = `Se enviará una solicitud de cierre limpio a ${p.name} (PID ${p.pid}) para que guarde su estado antes de salir.`;
+      btn.textContent = 'Confirmar cierre';
+      btn.className = 'btn-confirm';
+    } else if (act === 'pause') {
+      const resuming = p.state === 'T';
+      title.textContent = resuming ? `¿Reanudar ${p.name}?` : `¿Pausar ${p.name}?`;
+      sig.textContent = resuming ? 'SIGCONT (18)' : 'SIGSTOP (19)';
+      sig.className = 'badge badge-yellow';
+      body.textContent = resuming
+        ? `${p.name} (PID ${p.pid}) volverá a ejecutarse exactamente donde se quedó.`
+        : `Se congelará temporalmente ${p.name} (PID ${p.pid}) para liberar CPU sin cerrarlo.`;
+      btn.textContent = resuming ? 'Confirmar reanudar' : 'Confirmar pausa';
+      btn.className = 'btn-confirm warn';
+    } else {
+      title.textContent = `¿Forzar cierre de ${p.name}?`;
+      sig.textContent = 'SIGKILL (9)';
+      sig.className = 'badge badge-red';
+      body.textContent = `El sistema detendrá ${p.name} (PID ${p.pid}) de inmediato. Cualquier cambio sin guardar en esa app se perderá.`;
+      btn.textContent = 'Forzar cierre';
+      btn.className = 'btn-confirm danger';
+    }
+
+    confirmModal.classList.add('open');
+  }
+
+  function closeConfirm() {
+    pendingAction = null;
+    confirmModal.classList.remove('open');
+  }
+
+  document.getElementById('dlgCancel').addEventListener('click', closeConfirm);
+  confirmModal.addEventListener('click', (e) => { if (e.target === confirmModal) closeConfirm(); });
+
+  document.getElementById('dlgConfirm').addEventListener('click', () => {
+    if (!pendingAction) return;
+    const { act, pid } = pendingAction;
+    const p = procs.find(x => x.pid === pid);
+    if (p) {
+      if (act === 'pause') {
+        if (p.state === 'T') {
+          p.state = 'S';
+          showToast(`Reanudado: ${p.name} (SIGCONT)`);
+        } else {
+          p.state = 'T';
+          p.cpu = 0.0;
+          showToast(`Pausado: ${p.name} (SIGSTOP)`);
+        }
+      } else {
+        const name = p.name;
+        procs = procs.filter(x => x.pid !== pid);
+        showToast(act === 'force' ? `Forzado: ${name} (SIGKILL)` : `Cerrado: ${name} (SIGTERM)`);
+      }
+      renderTable();
+    }
+    closeConfirm();
+  });
+
+  // Row Action Dropdown (hero.dropdown)
+  function openActionMenu(pid, triggerEl) {
+    const p = procs.find(x => x.pid === pid);
+    if (!p) return;
+    if (dropdownPid === pid && actionDropdown.classList.contains('open')) {
+      closeActionMenu();
+      return;
+    }
+    dropdownPid = pid;
+    selectedPid = pid;
+    document.getElementById('ddHead').textContent = `${p.name} · PID ${p.pid}`;
+    document.getElementById('ddNiceVal').textContent = `NI ${p.ni > 0 ? '+' + p.ni : p.ni}`;
+    const paused = p.state === 'T';
+    document.getElementById('ddPauseLbl').textContent = paused ? 'Reanudar' : 'Pausar';
+    document.getElementById('ddPauseSig').textContent = paused ? 'SIGCONT' : 'SIGSTOP';
+
+    actionDropdown.classList.add('open');
+    const rect = triggerEl.getBoundingClientRect();
+    const mw = actionDropdown.offsetWidth || 204;
+    const mh = actionDropdown.offsetHeight || 168;
+    const pad = 10;
+    let x = rect.right - mw;
+    x = Math.max(pad, Math.min(window.innerWidth - mw - pad, x));
+    let y = rect.bottom + 5;
+    if (y + mh + pad > window.innerHeight) {
+      y = Math.max(pad, rect.top - mh - 5);
+    }
+    actionDropdown.style.left = Math.round(x) + 'px';
+    actionDropdown.style.top = Math.round(y) + 'px';
+    renderTable();
+  }
+
+  function closeActionMenu() {
+    if (!actionDropdown.classList.contains('open')) return;
+    dropdownPid = null;
+    actionDropdown.classList.remove('open');
+    renderTable();
+  }
+
+  actionDropdown.addEventListener('click', (e) => {
+    const item = e.target.closest('button[data-dd-act]');
+    if (!item || dropdownPid == null) return;
+    const act = item.dataset.ddAct;
+    const pid = dropdownPid;
+    closeActionMenu();
+    if (act === 'details') openDrawer(pid);
+    else if (act === 'priority') openPriorityModal(pid);
+    else openConfirm(act, pid);
+  });
+
+  // Priority Modal (hero.modal)
+  function syncPriorityUI(val) {
+    draftNice = Math.max(-20, Math.min(19, val));
+    document.getElementById('prioSlider').value = draftNice;
+    document.getElementById('prioPreview').textContent = niceLabel(draftNice);
+    document.getElementById('prioRootNote').classList.toggle('show', draftNice < 0);
+    document.querySelectorAll('#prioPresets .prio-chip').forEach(btn => {
+      btn.classList.toggle('active', parseInt(btn.dataset.preset, 10) === draftNice);
+    });
+  }
+
+  function openPriorityModal(pid) {
+    const p = procs.find(x => x.pid === pid);
+    if (!p) return;
+    priorityPid = pid;
+    document.getElementById('prioTitle').textContent = `Prioridad de ${p.name}`;
+    document.getElementById('prioPidBadge').textContent = `PID ${p.pid}`;
+    document.getElementById('prioProcName').textContent = p.name;
+    syncPriorityUI(p.ni);
+    priorityModal.classList.add('open');
+  }
+
+  function closePriorityModal() {
+    priorityPid = null;
+    priorityModal.classList.remove('open');
+  }
+
+  document.getElementById('prioSlider').addEventListener('input', (e) => {
+    syncPriorityUI(parseInt(e.target.value, 10));
+  });
+  document.getElementById('prioPresets').addEventListener('click', (e) => {
+    const chip = e.target.closest('button[data-preset]');
+    if (!chip) return;
+    syncPriorityUI(parseInt(chip.dataset.preset, 10));
+  });
+  document.getElementById('prioCancel').addEventListener('click', closePriorityModal);
+  priorityModal.addEventListener('click', (e) => { if (e.target === priorityModal) closePriorityModal(); });
+  document.getElementById('prioSave').addEventListener('click', () => {
+    const p = procs.find(x => x.pid === priorityPid);
+    if (p) {
+      p.ni = draftNice;
+      showToast(`Prioridad de ${p.name} actualizada a ${niceLabel(p.ni)}`);
+      renderTable();
+    }
+    closePriorityModal();
+  });
+
+  // Table clicks: select row, toggle tree node, sort column, or open row action menu
+  document.getElementById('procTable').addEventListener('click', (e) => {
+    const th = e.target.closest('th.sortable');
+    if (th) {
+      const col = th.dataset.sort;
+      if (sortCol === col) sortDir *= -1; else { sortCol = col; sortDir = col === 'name' ? 1 : -1; }
+      renderTable();
+      return;
+    }
+
+    const menuBtn = e.target.closest('button[data-menu-pid]');
+    if (menuBtn) {
+      e.stopPropagation();
+      openActionMenu(parseInt(menuBtn.dataset.menuPid, 10), menuBtn);
+      return;
+    }
+
+    const toggleBtn = e.target.closest('button[data-toggle]');
+    if (toggleBtn) {
+      e.stopPropagation();
+      const pid = parseInt(toggleBtn.dataset.toggle, 10);
+      if (collapsedTree.has(pid)) collapsedTree.delete(pid); else collapsedTree.add(pid);
+      renderTable();
+      return;
+    }
+
+    const tr = e.target.closest('tr[data-select]');
+    if (tr) {
+      openDrawer(parseInt(tr.dataset.select, 10));
+    }
+  });
+
+  // Settings popover
+  btnSettings.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isOpen = settingsPopover.classList.toggle('open');
+    btnSettings.classList.toggle('open', isOpen);
+  });
+  document.addEventListener('click', (e) => {
+    if (!settingsPopover.contains(e.target) && e.target !== btnSettings) {
+      settingsPopover.classList.remove('open');
+      btnSettings.classList.remove('open');
+    }
+    if (!actionDropdown.contains(e.target) && !e.target.closest('button[data-menu-pid]')) {
+      closeActionMenu();
+    }
+  });
+  document.getElementById('themeSelect').addEventListener('change', (e) => {
+    root.dataset.theme = e.target.value;
+    setTimeout(() => { renderChart(); drawBatSpark(); }, 20);
+  });
+  document.getElementById('rateSelect').addEventListener('change', (e) => {
+    refreshMs = parseInt(e.target.value, 10);
+    restartLoop();
+  });
+
+  // Live / History 10m switch
+  const modeLive = document.getElementById('modeLive');
+  const modeHistory = document.getElementById('modeHistory');
+  const scrubber = document.getElementById('historyScrubber');
+
+  function setHistoryMode(on) {
+    historyMode = on;
+    modeLive.classList.toggle('active', !on);
+    modeHistory.classList.toggle('active', on);
+    scrubber.classList.toggle('open', on);
+    renderChart();
+  }
+  modeLive.addEventListener('click', () => setHistoryMode(false));
+  modeHistory.addEventListener('click', () => setHistoryMode(true));
+  document.getElementById('rewindSlider').addEventListener('input', (e) => {
+    rewindOffset = parseInt(e.target.value, 10);
+    document.getElementById('rewindLabel').textContent = rewindOffset === 0 ? 'Ahora' : `${rewindOffset} min`;
+    renderChart();
+  });
+
+  // Tabs
+  function setTab(mode) {
+    viewMode = mode;
+    document.getElementById('tabApps').classList.toggle('active', mode === 'apps');
+    document.getElementById('tabTree').classList.toggle('active', mode === 'tree');
+    document.getElementById('tabPids').classList.toggle('active', mode === 'pids');
+    renderTable();
+  }
+  document.getElementById('tabApps').addEventListener('click', () => setTab('apps'));
+  document.getElementById('tabTree').addEventListener('click', () => setTab('tree'));
+  document.getElementById('tabPids').addEventListener('click', () => setTab('pids'));
+
+  document.getElementById('procSearch').addEventListener('input', (e) => {
+    searchQuery = e.target.value;
+    renderTable();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (document.activeElement.tagName === 'INPUT') return;
+    if (e.key === '/') { e.preventDefault(); document.getElementById('procSearch').focus(); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const trs = Array.from(document.querySelectorAll('#procBody tr[data-select]'));
+      if (!trs.length) return;
+      e.preventDefault();
+      const idx = trs.findIndex(r => parseInt(r.dataset.select, 10) === selectedPid);
+      const next = e.key === 'ArrowDown'
+        ? trs[(idx + 1) % trs.length]
+        : trs[(idx - 1 + trs.length) % trs.length];
+      selectedPid = parseInt(next.dataset.select, 10);
+      renderTable();
+    }
+    else if (e.key === 'Enter') { openDrawer(selectedPid); }
+    else if (e.key.toLowerCase() === 'h') { setHistoryMode(!historyMode); }
+    else if (e.key.toLowerCase() === 't') { setTab(viewMode === 'tree' ? 'apps' : 'tree'); }
+    else if (e.key === ',') { btnSettings.click(); }
+    else if (e.key === 'Escape') {
+      closeConfirm();
+      closePriorityModal();
+      closeActionMenu();
+      closeDrawer();
+      closeBatteryDrawer();
+      settingsPopover.classList.remove('open');
+      btnSettings.classList.remove('open');
+    }
+  });
+
+  function restartLoop() {
+    if (timerId) clearInterval(timerId);
+    timerId = setInterval(() => {
+      if (historyMode) return;
+      history.push({
+        user: 16 + Math.random() * 7,
+        sys: 3 + Math.random() * 2.5,
+        io: 0.6 + Math.random() * 1.2
+      });
+      history.shift();
+      const nextW = +(14.0 + Math.random() * 1.8).toFixed(1);
+      wattHistory.push(nextW);
+      wattHistory.shift();
+      document.getElementById('totalWatts').textContent = nextW.toFixed(1) + ' W';
+      document.getElementById('batWattsNow').textContent = nextW.toFixed(1) + ' W';
+      if (batteryDrawerOpen) drawBatSpark();
+      renderChart();
+      renderCores();
+      renderFans();
+    }, refreshMs);
+  }
+
+  renderFans();
+  renderCores();
+  renderChart();
+  renderTable();
+  drawBatSpark();
+  syncBackdrop();
+  restartLoop();
+})();
+</script>
+</body>
+</html>

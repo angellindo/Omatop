@@ -1,0 +1,1348 @@
+/// Complete dynamic Linux telemetry collector for OmaTop.
+/// Reads /proc, /sys/class/hwmon, /sys/class/drm (without waking suspended dGPUs),
+/// /sys/class/power_supply, /sys/class/powercap, /sys/firmware/acpi/platform_profile,
+/// and optionally merges extra devices reported by `upower -d`.
+namespace omatop
+
+@derive(Copy, Eq, Show)
+pub struct CpuRawTicks {
+    pub user: u64 = 0
+    pub nice: u64 = 0
+    pub system: u64 = 0
+    pub idle: u64 = 0
+    pub iowait: u64 = 0
+    pub irq: u64 = 0
+    pub softirq: u64 = 0
+    pub steal: u64 = 0
+}
+
+@derive(Copy, Show)
+pub struct CpuSample {
+    pub total_pct: f64 = 0.0
+    pub user_pct: f64 = 0.0
+    pub sys_pct: f64 = 0.0
+    pub iowait_pct: f64 = 0.0
+    pub nice_pct: f64 = 0.0
+}
+
+pub struct CpuSnapshot {
+    pub model_name: str = "CPU Linux"
+    pub core_count: u64 = 1
+    pub usage: CpuSample = CpuSample {}
+    pub core_pcts: Vec<f64> = []
+    pub load_1m: f64 = 0.0
+    pub load_5m: f64 = 0.0
+    pub load_15m: f64 = 0.0
+    pub freq_ghz: f64 = 0.0
+    pub temp_c: Option<f64> = .None
+    pub watts: Option<f64> = .None
+}
+
+@derive(Copy, Show)
+pub struct MemorySnapshot {
+    pub total_kb: u64 = 0
+    pub available_kb: u64 = 0
+    pub free_kb: u64 = 0
+    pub buffers_kb: u64 = 0
+    pub cached_kb: u64 = 0
+    pub sreclaimable_kb: u64 = 0
+    pub swap_total_kb: u64 = 0
+    pub swap_free_kb: u64 = 0
+}
+
+pub struct FanSensor {
+    pub name: str
+    pub chip: str
+    pub rpm: u64
+    pub max_rpm: u64
+}
+
+pub struct TempSensor {
+    pub name: str
+    pub chip: str
+    pub temp_c: f64
+    pub crit_c: Option<f64> = .None
+}
+
+pub struct PowerDomain {
+    pub name: str
+    pub source: str
+    pub watts: f64
+}
+
+pub struct GpuInfo {
+    pub name: str
+    pub card_id: str
+    pub suspended: bool = false
+    pub busy_pct: Option<f64> = .None
+    pub temp_c: Option<f64> = .None
+    pub watts: Option<f64> = .None
+    pub vram_used_mb: Option<u64> = .None
+    pub vram_total_mb: Option<u64> = .None
+    pub gtt_used_mb: Option<u64> = .None
+}
+
+pub struct DiskInfo {
+    pub device: str
+    pub read_mbs: f64 = 0.0
+    pub write_mbs: f64 = 0.0
+    pub iops: u64 = 0
+    pub active_pct: f64 = 0.0
+}
+
+pub struct NetInfo {
+    pub iface: str
+    pub operstate: str
+    pub rx_mbs: f64 = 0.0
+    pub tx_mbs: f64 = 0.0
+    pub total_rx_mb: f64 = 0.0
+    pub total_tx_mb: f64 = 0.0
+}
+
+pub struct BatteryInfo {
+    pub name: str
+    pub status: str = "Unknown"
+    pub capacity_pct: u64 = 0
+    pub energy_now_wh: Option<f64> = .None
+    pub energy_full_wh: Option<f64> = .None
+    pub energy_design_wh: Option<f64> = .None
+    pub charge_now_ah: Option<f64> = .None
+    pub charge_full_ah: Option<f64> = .None
+    pub power_now_w: Option<f64> = .None
+    pub voltage_now_v: Option<f64> = .None
+    pub voltage_min_v: Option<f64> = .None
+    pub voltage_max_v: Option<f64> = .None
+    pub current_now_a: Option<f64> = .None
+    pub temp_c: Option<f64> = .None
+    pub cycle_count: Option<u64> = .None
+    pub start_threshold: Option<u64> = .None
+    pub end_threshold: Option<u64> = .None
+    pub charge_type: Option<str> = .None
+    pub technology: Option<str> = .None
+    pub manufacturer: Option<str> = .None
+    pub model_name: Option<str> = .None
+    pub health_pct: Option<f64> = .None
+    pub time_remaining_min: Option<u64> = .None
+}
+
+pub struct PowerSourceInfo {
+    pub name: str
+    pub kind: str
+    pub online: bool = false
+    pub detail: str = ""
+    pub temp_c: Option<f64> = .None
+    pub capacity_pct: Option<u64> = .None
+    pub source_tag: str = "sysfs"
+}
+
+pub struct PowerSnapshot {
+    pub batteries: Vec<BatteryInfo> = []
+    pub domains: Vec<PowerDomain> = []
+    pub sources: Vec<PowerSourceInfo> = []
+    pub platform_profile: Option<str> = .None
+    pub total_watts: Option<f64> = .None
+}
+
+pub struct ProcEntry {
+    pub pid: u64
+    pub ppid: u64
+    pub name: str
+    pub cmdline: str
+    pub user: str
+    pub cgroup_app: str
+    pub state: str
+    pub cpu_pct: f64
+    pub res_mb: f64
+    pub virt_mb: f64
+    pub shr_mb: f64
+    pub nice: i32
+    pub threads: u64
+    pub io_mbs: f64
+    pub cpu_ticks: u64
+    pub proc_count: u64 = 1
+}
+
+pub struct TreeRow {
+    pub proc_index: u64
+    pub branch: str
+    pub has_children: bool
+    pub collapsed: bool
+}
+
+pub struct SystemSnapshot {
+    pub hostname: str = "omarchy"
+    pub uptime_secs: u64 = 0
+    pub cpu: CpuSnapshot = CpuSnapshot {}
+    pub mem: MemorySnapshot = MemorySnapshot {}
+    pub gpus: Vec<GpuInfo> = []
+    pub disks: Vec<DiskInfo> = []
+    pub nets: Vec<NetInfo> = []
+    pub fans: Vec<FanSensor> = []
+    pub temps: Vec<TempSensor> = []
+    pub power: PowerSnapshot = PowerSnapshot {}
+    pub procs: Vec<ProcEntry> = []
+    pub apps: Vec<ProcEntry> = []
+}
+
+@derive(Copy)
+priv struct DiskRaw {
+    pub sectors_read: u64 = 0
+    pub sectors_write: u64 = 0
+    pub reads_completed: u64 = 0
+    pub writes_completed: u64 = 0
+    pub io_ms: u64 = 0
+}
+
+@derive(Copy)
+priv struct NetRaw {
+    pub rx_bytes: u64 = 0
+    pub tx_bytes: u64 = 0
+}
+
+/// Persistent delta tracker across polling intervals.
+pub struct TelemetryCollector {
+    priv prev_cpu_total: Option<CpuRawTicks> = .None
+    priv prev_cpu_cores: Vec<CpuRawTicks> = []
+    priv prev_disks: Map<str, DiskRaw> = Map.new()
+    priv prev_nets: Map<str, NetRaw> = Map.new()
+    priv prev_rapl_uj: Map<str, u64> = Map.new()
+    priv prev_proc_ticks: Map<u64, u64> = Map.new()
+    priv prev_proc_io: Map<u64, u64> = Map.new()
+    priv prev_total_jiffies: u64 = 0
+    priv uid_cache: Map<u64, str> = Map.new()
+    priv uid_loaded: bool = false
+    priv cpu_model_cache: str = ""
+    priv hostname_cache: str = ""
+    priv last_poll_ns: u64 = 0
+}
+
+pub fn TelemetryCollector.new() -> TelemetryCollector {
+    TelemetryCollector {}
+}
+
+// ---------------------------------------------------------------------------
+// Pure helpers & formatting
+// ---------------------------------------------------------------------------
+
+pub fn split_ws(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = line.len()
+    let i: u64 = 0
+    while i < n {
+        while i < n && (line.byte(i) == 32 || line.byte(i) == 9 || line.byte(i) == 13 || line.byte(i) == 10) {
+            i += 1
+        }
+        let start = i
+        while i < n && line.byte(i) != 32 && line.byte(i) != 9 && line.byte(i) != 13 && line.byte(i) != 10 {
+            i += 1
+        }
+        if i > start {
+            out.push(line[start..i].clone())
+        }
+    }
+    out
+}
+
+priv fn parse_u64_opt(s: str) -> Option<u64> {
+    let out: Option<u64> = try std.num.parse_u64(s.trim())
+    out
+}
+
+priv fn parse_i64_opt(s: str) -> Option<i64> {
+    let out: Option<i64> = try std.num.parse_i64(s.trim())
+    out
+}
+
+priv fn parse_f64_opt(s: str) -> Option<f64> {
+    let out: Option<f64> = try std.num.parse_f64(s.trim())
+    out
+}
+
+priv fn clamp_pct(x: f64) -> f64 {
+    if x < 0.0 { 0.0 } else if x > 100.0 { 100.0 } else { x }
+}
+
+/// Format a float with 1 decimal place cleanly (e.g. 14.8).
+pub fn fmt_f1(v: f64) -> str {
+    let neg = v < 0.0
+    let abs_v = if neg { -v } else { v }
+    let scaled = (abs_v * 10.0 + 0.5).to_u64()
+    let whole = scaled / 10
+    let frac = scaled % 10
+    if neg { "-$whole.$frac" } else { "$whole.$frac" }
+}
+
+/// Format a float with 2 decimal places cleanly (e.g. 15.84).
+pub fn fmt_f2(v: f64) -> str {
+    let neg = v < 0.0
+    let abs_v = if neg { -v } else { v }
+    let scaled = (abs_v * 100.0 + 0.5).to_u64()
+    let whole = scaled / 100
+    let frac = scaled % 100
+    let frac_s = if frac < 10 { "0$frac" } else { "$frac" }
+    if neg { "-$whole.$frac_s" } else { "$whole.$frac_s" }
+}
+
+pub fn fmt_mb(mb: f64) -> str {
+    if mb >= 1024.0 {
+        return "${fmt_f2(mb / 1024.0)} GB"
+    }
+    "${(mb + 0.5).to_u64()} MB"
+}
+
+pub fn fmt_kb_gb(kb: u64) -> str {
+    let gb = kb.to_f64() / 1048576.0
+    "${fmt_f1(gb)} GB"
+}
+
+pub fn fmt_uptime(secs: u64) -> str {
+    let days = secs / 86400
+    let hours = (secs % 86400) / 3600
+    let mins = (secs % 3600) / 60
+    if days > 0 { return "${days}d ${hours}h" }
+    if hours > 0 { return "${hours}h ${mins}m" }
+    "${mins}m"
+}
+
+pub fn fmt_minutes(mins: u64) -> str {
+    let h = mins / 60
+    let m = mins % 60
+    if h > 0 { return "${h}h ${m}m" }
+    "${m}m"
+}
+
+// ---------------------------------------------------------------------------
+// Pure parsers (tested directly in omatop_tests.blood)
+// ---------------------------------------------------------------------------
+
+pub fn cpu_raw_total(t: CpuRawTicks) -> u64 {
+    t.user + t.nice + t.system + t.idle + t.iowait + t.irq + t.softirq + t.steal
+}
+
+pub fn parse_proc_stat_line(line: str) -> Option<CpuRawTicks> {
+    let parts = split_ws(line)
+    if parts.len() < 5 { return .None }
+    if !parts[0].starts_with("cpu") { return .None }
+    .Some(CpuRawTicks {
+        user: parse_u64_opt(parts[1]) ?? 0
+        nice: parse_u64_opt(parts[2]) ?? 0
+        system: parse_u64_opt(parts[3]) ?? 0
+        idle: parse_u64_opt(parts[4]) ?? 0
+        iowait: if parts.len() > 5 { parse_u64_opt(parts[5]) ?? 0 } else { 0 }
+        irq: if parts.len() > 6 { parse_u64_opt(parts[6]) ?? 0 } else { 0 }
+        softirq: if parts.len() > 7 { parse_u64_opt(parts[7]) ?? 0 } else { 0 }
+        steal: if parts.len() > 8 { parse_u64_opt(parts[8]) ?? 0 } else { 0 }
+    })
+}
+
+pub fn compute_cpu_delta(prev: CpuRawTicks, curr: CpuRawTicks) -> CpuSample {
+    let pt = cpu_raw_total(prev)
+    let ct = cpu_raw_total(curr)
+    if ct <= pt { return CpuSample {} }
+    let dt = (ct - pt).to_f64()
+    let du = if curr.user >= prev.user { (curr.user - prev.user).to_f64() } else { 0.0 }
+    let dn = if curr.nice >= prev.nice { (curr.nice - prev.nice).to_f64() } else { 0.0 }
+    let ds_sys = if curr.system >= prev.system { (curr.system - prev.system).to_f64() } else { 0.0 }
+    let ds_irq = if curr.irq >= prev.irq { (curr.irq - prev.irq).to_f64() } else { 0.0 }
+    let ds_sirq = if curr.softirq >= prev.softirq { (curr.softirq - prev.softirq).to_f64() } else { 0.0 }
+    let ds_steal = if curr.steal >= prev.steal { (curr.steal - prev.steal).to_f64() } else { 0.0 }
+    let dio = if curr.iowait >= prev.iowait { (curr.iowait - prev.iowait).to_f64() } else { 0.0 }
+    let didle = if curr.idle >= prev.idle { (curr.idle - prev.idle).to_f64() } else { 0.0 }
+    let active = dt - didle - dio
+    CpuSample {
+        total_pct: clamp_pct((active / dt) * 100.0)
+        user_pct: clamp_pct((du / dt) * 100.0)
+        sys_pct: clamp_pct(((ds_sys + ds_irq + ds_sirq + ds_steal) / dt) * 100.0)
+        iowait_pct: clamp_pct((dio / dt) * 100.0)
+        nice_pct: clamp_pct((dn / dt) * 100.0)
+    }
+}
+
+pub fn parse_meminfo(text: str) -> MemorySnapshot {
+    let out = MemorySnapshot {}
+    for line in text.lines() {
+        let parts = split_ws(line)
+        if parts.len() < 2 { continue }
+        let val = parse_u64_opt(parts[1]) ?? 0
+        match parts[0] {
+            "MemTotal:" => out.total_kb = val
+            "MemAvailable:" => out.available_kb = val
+            "MemFree:" => out.free_kb = val
+            "Buffers:" => out.buffers_kb = val
+            "Cached:" => out.cached_kb = val
+            "SReclaimable:" => out.sreclaimable_kb = val
+            "SwapTotal:" => out.swap_total_kb = val
+            "SwapFree:" => out.swap_free_kb = val
+            _ => ()
+        }
+    }
+    if out.available_kb == 0 && out.total_kb > 0 {
+        out.available_kb = out.free_kb + out.buffers_kb + out.cached_kb
+    }
+    out
+}
+
+pub fn mem_cache_kb(m: MemorySnapshot) -> u64 {
+    m.buffers_kb + m.cached_kb + m.sreclaimable_kb
+}
+
+pub fn mem_apps_kb(m: MemorySnapshot) -> u64 {
+    if m.total_kb > m.available_kb { m.total_kb - m.available_kb } else { 0 }
+}
+
+pub fn mem_swap_used_kb(m: MemorySnapshot) -> u64 {
+    if m.swap_total_kb > m.swap_free_kb { m.swap_total_kb - m.swap_free_kb } else { 0 }
+}
+
+/// Extract human-readable application name from a Linux `/proc/<pid>/cgroup` file.
+pub fn parse_cgroup_app(cgroup_text: str, fallback_name: str) -> str {
+    for line in cgroup_text.lines() {
+        let trimmed = line.trim()
+        let segs = trimmed.split("/")
+        for seg in segs {
+            if seg.ends_with(".scope") || seg.ends_with(".service") {
+                let clean = if seg.starts_with("app-") {
+                    seg[4..seg.len()].clone()
+                } else {
+                    seg.clone()
+                }
+                let no_ext = clean.replace(".scope", "").replace(".service", "")
+                // Strip trailing UUID/PID instance suffix like "zen-12345" or "gnome-launched-..."
+                let base = match try no_ext.find("@") {
+                    .Ok(pos) => no_ext[0..pos].clone()
+                    .Err(_) => no_ext
+                }
+                if !base.is_empty() && !base.starts_with("init") && !base.starts_with("session-") {
+                    return base
+                }
+            }
+        }
+    }
+    fallback_name.clone()
+}
+
+/// Parse `/proc/<pid>/stat` safely even when process `comm` contains spaces or parentheses.
+pub fn parse_proc_pid_stat(stat_text: str) -> Option<(str, str, u64, u64, i32, u64)> {
+    let open = try stat_text.find("(")
+    let .Ok(lp) = open else { return .None }
+    // Find last ')'
+    let rp_opt: Option<u64> = .None
+    let idx = stat_text.len()
+    while idx > lp {
+        idx -= 1
+        if stat_text.byte(idx) == 41 {
+            rp_opt = .Some(idx)
+            break
+        }
+    }
+    let .Some(rp) = rp_opt else { return .None }
+    let comm = stat_text[(lp + 1)..rp].clone()
+    if rp + 2 >= stat_text.len() { return .None }
+    let rest = split_ws(stat_text[(rp + 2)..stat_text.len()].clone())
+    // rest[0]=state, [1]=ppid, [11]=utime, [12]=stime, [16]=nice, [17]=num_threads
+    if rest.len() < 18 { return .None }
+    let state = rest[0].clone()
+    let ppid = parse_u64_opt(rest[1]) ?? 0
+    let utime = parse_u64_opt(rest[11]) ?? 0
+    let stime = parse_u64_opt(rest[12]) ?? 0
+    let nice_raw = parse_i64_opt(rest[16]) ?? 0
+    let threads = parse_u64_opt(rest[17]) ?? 1
+    .Some((comm, state, ppid, utime + stime, nice_raw.to_i32(), threads))
+}
+
+/// Group flat processes by their systemd cgroup application name (like Montop & GNOME Resources).
+pub fn group_processes_by_app(procs: [ProcEntry]) -> Vec<ProcEntry> {
+    let by_app: Map<str, u64> = Map.new()
+    let out: Vec<ProcEntry> = []
+    for p in procs {
+        let key = if p.cgroup_app.is_empty() { p.name.clone() } else { p.cgroup_app.clone() }
+        if by_app.lookup(key) is .Some(idx) {
+            let cur = out[idx].clone()
+            cur.cpu_pct += p.cpu_pct
+            cur.res_mb += p.res_mb
+            cur.virt_mb += p.virt_mb
+            cur.shr_mb += p.shr_mb
+            cur.threads += p.threads
+            cur.io_mbs += p.io_mbs
+            cur.proc_count += 1
+            // Keep highest-priority state (R > D > T > S > Z)
+            if p.state == "R" || (p.state == "D" && cur.state != "R") {
+                cur.state = p.state.clone()
+            }
+            if p.cpu_pct > 0.0 && p.pid < cur.pid {
+                cur.pid = p.pid
+            }
+            out[idx] = move cur
+        } else {
+            let idx = out.len()
+            by_app.insert(key.clone(), idx)
+            let entry = ProcEntry {
+                pid: p.pid
+                ppid: p.ppid
+                name: key.clone()
+                cmdline: p.cmdline.clone()
+                user: p.user.clone()
+                cgroup_app: key
+                state: p.state.clone()
+                cpu_pct: p.cpu_pct
+                res_mb: p.res_mb
+                virt_mb: p.virt_mb
+                shr_mb: p.shr_mb
+                nice: p.nice
+                threads: p.threads
+                io_mbs: p.io_mbs
+                cpu_ticks: p.cpu_ticks
+                proc_count: 1
+            }
+            out.push(move entry)
+        }
+    }
+    out
+}
+
+/// Build a hierarchical parent -> child process tree with box-drawing prefixes.
+pub fn build_process_tree(procs: [ProcEntry], collapsed: Set<u64>) -> Vec<TreeRow> {
+    let pid_set: Set<u64> = Set.new()
+    for p in procs { let _ = pid_set.insert(p.pid) }
+
+    let children: Map<u64, Vec<u64>> = Map.new()
+    let roots: Vec<u64> = []
+    for i in 0..procs.len() {
+        let p = procs[i]
+        if p.ppid == 0 || p.ppid == p.pid || !pid_set.contains(p.ppid) {
+            roots.push(i)
+        } else {
+            let kids = children.lookup(p.ppid) ?? []
+            kids.push(i)
+            children.insert(p.ppid, move kids)
+        }
+    }
+
+    let out: Vec<TreeRow> = []
+    tree_walk(procs, children, collapsed, roots.view_of(), "", true, mut out)
+    out
+}
+
+priv fn tree_walk(
+    procs: [ProcEntry],
+    children: Map<u64, Vec<u64>>,
+    collapsed: Set<u64>,
+    indices: [u64],
+    prefix: str,
+    is_root: bool,
+    mut out: Vec<TreeRow>,
+) {
+    let count = indices.len()
+    for pos in 0..count {
+        let idx = indices[pos]
+        let p = procs[idx]
+        let is_last = pos + 1 == count
+        let kids = children.lookup(p.pid) ?? []
+        let has_kids = !kids.is_empty()
+        let is_collapsed = collapsed.contains(p.pid)
+        let branch = if is_root {
+            ""
+        } else if is_last {
+            "${prefix}└─ "
+        } else {
+            "${prefix}├─ "
+        }
+        out.push(TreeRow {
+            proc_index: idx
+            branch: move branch
+            has_children: has_kids
+            collapsed: is_collapsed
+        })
+        if has_kids && !is_collapsed {
+            let next_prefix = if is_root {
+                ""
+            } else if is_last {
+                "${prefix}   "
+            } else {
+                "${prefix}│  "
+            }
+            tree_walk(procs, children, collapsed, kids.view_of(), next_prefix, false, mut out)
+        }
+    }
+}
+
+priv fn push_upower_device(
+    mut dst: Vec<PowerSourceInfo>,
+    name: str,
+    model: str,
+    state: str,
+    pct: Option<u64>,
+    disp: bool,
+) {
+    if !disp && !name.is_empty() && pct.is_some() {
+        let label = if !model.is_empty() { model.clone() } else { name.clone() }
+        let detail = if state.is_empty() { "UPower" } else { state.clone() }
+        dst.push(PowerSourceInfo {
+            name: label
+            kind: "Peripheral"
+            online: state == "charging" || state == "fully-charged"
+            detail
+            temp_c: .None
+            capacity_pct: pct
+            source_tag: "UPower"
+        })
+    }
+}
+
+/// Parse `upower -d` text to extract additional devices (Bluetooth headsets, mice, keyboards, UPS).
+pub fn parse_upower_devices(text: str) -> Vec<PowerSourceInfo> {
+    let out: Vec<PowerSourceInfo> = []
+    let cur_name = ""
+    let cur_model = ""
+    let cur_state = ""
+    let cur_pct: Option<u64> = .None
+    let is_display = false
+
+    for line in text.lines() {
+        let tr = line.trim()
+        if tr.starts_with("Device:") {
+            push_upower_device(mut out, cur_name, cur_model, cur_state, cur_pct, is_display)
+            cur_name = tr.replace("Device:", "").trim()
+            cur_model = ""
+            cur_state = ""
+            cur_pct = .None
+            is_display = cur_name.contains("DisplayDevice") || cur_name.contains("battery_BAT") || cur_name.contains("line_power")
+        } else if tr.starts_with("model:") {
+            cur_model = tr.replace("model:", "").trim()
+        } else if tr.starts_with("state:") {
+            cur_state = tr.replace("state:", "").trim()
+        } else if tr.starts_with("percentage:") {
+            let raw = tr.replace("percentage:", "").replace("%", "").trim()
+            if parse_f64_opt(raw) is .Some(v) {
+                cur_pct = .Some((v + 0.5).to_u64())
+            }
+        }
+    }
+    push_upower_device(mut out, cur_name, cur_model, cur_state, cur_pct, is_display)
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Live Linux filesystem & UPower collectors
+// ---------------------------------------------------------------------------
+
+priv fn read_file_trimmed(path: str) -> Option<str> needs { std.sys.Fs } {
+    let raw: Option<str> = try std.sys.Fs.read_text(path)
+    match raw {
+        .Some(s) => .Some(s.trim())
+        .None => .None
+    }
+}
+
+priv fn read_u64_file(path: str) -> Option<u64> needs { std.sys.Fs } {
+    let txt = read_file_trimmed(path) ?? return .None
+    parse_u64_opt(txt)
+}
+
+priv fn read_i64_file(path: str) -> Option<i64> needs { std.sys.Fs } {
+    let txt = read_file_trimmed(path) ?? return .None
+    parse_i64_opt(txt)
+}
+
+priv fn load_uid_map(mut tc: TelemetryCollector) needs { std.sys.Fs } {
+    if tc.uid_loaded { return }
+    tc.uid_loaded = true
+    let txt = read_file_trimmed("/etc/passwd") ?? return
+    for line in txt.lines() {
+        let cols = line.split(":")
+        if cols.len() >= 3 {
+            if parse_u64_opt(cols[2]) is .Some(uid) {
+                tc.uid_cache.insert(uid, cols[0].clone())
+            }
+        }
+    }
+}
+
+priv fn collect_cpu(mut tc: TelemetryCollector) -> (CpuSnapshot, u64) needs { std.sys.Fs } {
+    let snap = CpuSnapshot {}
+    let total_jiffies: u64 = 0
+
+    if tc.cpu_model_cache.is_empty() {
+        if read_file_trimmed("/proc/cpuinfo") is .Some(ci) {
+            for line in ci.lines() {
+                if line.starts_with("model name") {
+                    let colon_res = try line.find(":")
+                    if colon_res is .Ok(pos) {
+                        tc.cpu_model_cache = line[(pos + 1)..line.len()].trim()
+                        break
+                    }
+                }
+            }
+        }
+        if tc.cpu_model_cache.is_empty() { tc.cpu_model_cache = "CPU Linux" }
+    }
+    snap.model_name = tc.cpu_model_cache.clone()
+
+    if read_file_trimmed("/proc/stat") is .Some(st) {
+        let curr_cores: Vec<CpuRawTicks> = []
+        for line in st.lines() {
+            if line.starts_with("cpu ") {
+                if parse_proc_stat_line(line) is .Some(raw) {
+                    total_jiffies = cpu_raw_total(raw)
+                    if tc.prev_cpu_total is .Some(prev) {
+                        snap.usage = compute_cpu_delta(prev, raw)
+                    }
+                    tc.prev_cpu_total = .Some(raw)
+                }
+            } else if line.starts_with("cpu") {
+                if parse_proc_stat_line(line) is .Some(raw) {
+                    curr_cores.push(raw)
+                }
+            }
+        }
+        snap.core_count = if curr_cores.len() > 0 { curr_cores.len() } else { 1 }
+        for i in 0..curr_cores.len() {
+            let pct = if i < tc.prev_cpu_cores.len() {
+                compute_cpu_delta(tc.prev_cpu_cores[i], curr_cores[i]).total_pct
+            } else {
+                0.0
+            }
+            snap.core_pcts.push(pct)
+        }
+        tc.prev_cpu_cores = move curr_cores
+    }
+
+    if read_file_trimmed("/proc/loadavg") is .Some(la) {
+        let p = split_ws(la)
+        if p.len() >= 3 {
+            snap.load_1m = parse_f64_opt(p[0]) ?? 0.0
+            snap.load_5m = parse_f64_opt(p[1]) ?? 0.0
+            snap.load_15m = parse_f64_opt(p[2]) ?? 0.0
+        }
+    }
+
+    if read_u64_file("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq") is .Some(khz) {
+        snap.freq_ghz = khz.to_f64() / 1000000.0
+    }
+
+    (move snap, total_jiffies)
+}
+
+/// Discover ALL fans, ALL thermal sensors, and ALL hwmon power readings dynamically.
+priv fn collect_hwmon() -> (Vec<FanSensor>, Vec<TempSensor>, Vec<PowerDomain>) needs { std.sys.Fs } {
+    let fans: Vec<FanSensor> = []
+    let temps: Vec<TempSensor> = []
+    let powers: Vec<PowerDomain> = []
+
+    let entries = match try std.sys.Fs.list("/sys/class/hwmon") {
+        .Ok(e) => e
+        .Err(_) => return (fans, temps, powers)
+    }
+
+    for entry in entries {
+        let dir = "/sys/class/hwmon/${entry.name}"
+        let chip = read_file_trimmed("$dir/name") ?? entry.name.clone()
+        let files = match try std.sys.Fs.list(dir) {
+            .Ok(f) => f
+            .Err(_) => continue
+        }
+
+        for f in files {
+            let fname = f.name
+            if fname.starts_with("fan") && fname.ends_with("_input") {
+                let prefix = fname[0..(fname.len() - 6)].clone()
+                if read_u64_file("$dir/$fname") is .Some(rpm) {
+                    let label = read_file_trimmed("$dir/${prefix}_label") ?? "$chip $prefix"
+                    let max_rpm = read_u64_file("$dir/${prefix}_max") ?? 4500
+                    fans.push(FanSensor {
+                        name: label
+                        chip: chip.clone()
+                        rpm
+                        max_rpm: if max_rpm > 0 { max_rpm } else { 4500 }
+                    })
+                }
+            } else if fname.starts_with("temp") && fname.ends_with("_input") {
+                let prefix = fname[0..(fname.len() - 6)].clone()
+                if read_i64_file("$dir/$fname") is .Some(mdeg) {
+                    if mdeg > -40000 && mdeg < 160000 {
+                        let label = read_file_trimmed("$dir/${prefix}_label") ?? "$chip $prefix"
+                        let crit: Option<f64> = match read_i64_file("$dir/${prefix}_crit") {
+                            .Some(c) => .Some(c.to_f64() / 1000.0)
+                            .None => .None
+                        }
+                        temps.push(TempSensor {
+                            name: label
+                            chip: chip.clone()
+                            temp_c: mdeg.to_f64() / 1000.0
+                            crit_c: crit
+                        })
+                    }
+                }
+            } else if fname.starts_with("power") && (fname.ends_with("_average") || fname.ends_with("_input")) {
+                let suf_len: u64 = if fname.ends_with("_average") { 8 } else { 6 }
+                let prefix = fname[0..(fname.len() - suf_len)].clone()
+                if read_u64_file("$dir/$fname") is .Some(uw) {
+                    let label = read_file_trimmed("$dir/${prefix}_label") ?? "$chip $prefix"
+                    powers.push(PowerDomain {
+                        name: label
+                        source: chip.clone()
+                        watts: uw.to_f64() / 1000000.0
+                    })
+                }
+            }
+        }
+    }
+
+    (move fans, move temps, move powers)
+}
+
+/// Laptop-safe GPU discovery: never wakes suspended discrete GPUs.
+priv fn collect_gpus() -> Vec<GpuInfo> needs { std.sys.Fs } {
+    let out: Vec<GpuInfo> = []
+    let entries = match try std.sys.Fs.list("/sys/class/drm") {
+        .Ok(e) => e
+        .Err(_) => return out
+    }
+    for entry in entries {
+        let name = entry.name
+        if !name.starts_with("card") || name.contains("-") { continue }
+        let dev = "/sys/class/drm/$name/device"
+        let dev_exists = std.sys.Fs.exists(dev) ?? false
+        if !dev_exists { continue }
+        let rt_status = read_file_trimmed("$dev/power/runtime_status") ?? "active"
+        if rt_status == "suspended" {
+            out.push(GpuInfo { name: "GPU ($name · suspendida)", card_id: name.clone(), suspended: true })
+            continue
+        }
+        let vendor = read_file_trimmed("$dev/vendor") ?? ""
+        let label = if vendor == "0x1002" {
+            "AMD Radeon ($name)"
+        } else if vendor == "0x8086" {
+            "Intel Graphics ($name)"
+        } else if vendor == "0x10de" {
+            "NVIDIA GPU ($name)"
+        } else {
+            "GPU ($name)"
+        }
+        let busy: Option<f64> = match read_u64_file("$dev/gpu_busy_percent") {
+            .Some(v) => .Some(v.to_f64())
+            .None => .None
+        }
+        let vram_used: Option<u64> = match read_u64_file("$dev/mem_info_vram_used") {
+            .Some(b) => .Some(b / 1048576)
+            .None => .None
+        }
+        let vram_total: Option<u64> = match read_u64_file("$dev/mem_info_vram_total") {
+            .Some(b) => .Some(b / 1048576)
+            .None => .None
+        }
+        let gtt_used: Option<u64> = match read_u64_file("$dev/mem_info_gtt_used") {
+            .Some(b) => .Some(b / 1048576)
+            .None => .None
+        }
+        let temp_c: Option<f64> = .None
+        let watts: Option<f64> = .None
+        let hw_res = try std.sys.Fs.list("$dev/hwmon")
+        if hw_res is .Ok(hw) {
+            for h in hw {
+                let hdir = "$dev/hwmon/${h.name}"
+                if temp_c.is_none() {
+                    if read_i64_file("$hdir/temp1_input") is .Some(t) {
+                        temp_c = .Some(t.to_f64() / 1000.0)
+                    }
+                }
+                if watts.is_none() {
+                    if read_u64_file("$hdir/power1_average") is .Some(p) {
+                        watts = .Some(p.to_f64() / 1000000.0)
+                    } else if read_u64_file("$hdir/power1_input") is .Some(p) {
+                        watts = .Some(p.to_f64() / 1000000.0)
+                    }
+                }
+            }
+        }
+        out.push(GpuInfo {
+            name: label
+            card_id: name.clone()
+            suspended: false
+            busy_pct: busy
+            temp_c
+            watts
+            vram_used_mb: vram_used
+            vram_total_mb: vram_total
+            gtt_used_mb: gtt_used
+        })
+    }
+    out
+}
+
+priv fn collect_disks(mut tc: TelemetryCollector, dt_sec: f64) -> Vec<DiskInfo> needs { std.sys.Fs } {
+    let out: Vec<DiskInfo> = []
+    let txt = read_file_trimmed("/proc/diskstats") ?? return out
+    for line in txt.lines() {
+        let p = split_ws(line)
+        if p.len() < 13 { continue }
+        let dev = p[2]
+        // Keep physical block devices (nvme0n1, sda, vda, mmcblk0), skip loop/ram/dm partitions
+        let keep = (dev.starts_with("nvme") && !dev.contains("p"))
+            || (dev.starts_with("sd") && dev.len() == 3)
+            || (dev.starts_with("vd") && dev.len() == 3)
+            || (dev.starts_with("mmcblk") && !dev.contains("p"))
+        if !keep { continue }
+        let raw = DiskRaw {
+            reads_completed: parse_u64_opt(p[3]) ?? 0
+            sectors_read: parse_u64_opt(p[5]) ?? 0
+            writes_completed: parse_u64_opt(p[7]) ?? 0
+            sectors_write: parse_u64_opt(p[9]) ?? 0
+            io_ms: parse_u64_opt(p[12]) ?? 0
+        }
+        let info = DiskInfo { device: dev.clone() }
+        if tc.prev_disks.lookup(dev) is .Some(prev) {
+            if dt_sec > 0.05 {
+                let dr = if raw.sectors_read >= prev.sectors_read { raw.sectors_read - prev.sectors_read } else { 0 }
+                let dw = if raw.sectors_write >= prev.sectors_write { raw.sectors_write - prev.sectors_write } else { 0 }
+                let diops = (if raw.reads_completed >= prev.reads_completed { raw.reads_completed - prev.reads_completed } else { 0 })
+                    + (if raw.writes_completed >= prev.writes_completed { raw.writes_completed - prev.writes_completed } else { 0 })
+                let dms = if raw.io_ms >= prev.io_ms { raw.io_ms - prev.io_ms } else { 0 }
+                info.read_mbs = (dr.to_f64() * 512.0) / (1048576.0 * dt_sec)
+                info.write_mbs = (dw.to_f64() * 512.0) / (1048576.0 * dt_sec)
+                info.iops = (diops.to_f64() / dt_sec).to_u64()
+                let act = (dms.to_f64() / (dt_sec * 1000.0)) * 100.0
+                info.active_pct = if act > 100.0 { 100.0 } else { act }
+            }
+        }
+        tc.prev_disks.insert(dev.clone(), raw)
+        out.push(move info)
+    }
+    out
+}
+
+priv fn collect_nets(mut tc: TelemetryCollector, dt_sec: f64) -> Vec<NetInfo> needs { std.sys.Fs } {
+    let out: Vec<NetInfo> = []
+    let txt = read_file_trimmed("/proc/net/dev") ?? return out
+    for line in txt.lines() {
+        let colon = try line.find(":")
+        let .Ok(cp) = colon else { continue }
+        let iface = line[0..cp].trim()
+        if iface == "lo" || iface.is_empty() { continue }
+        let nums = split_ws(line[(cp + 1)..line.len()].clone())
+        if nums.len() < 9 { continue }
+        let rx = parse_u64_opt(nums[0]) ?? 0
+        let tx = parse_u64_opt(nums[8]) ?? 0
+        let state = read_file_trimmed("/sys/class/net/$iface/operstate") ?? "unknown"
+        let info = NetInfo {
+            iface: iface.clone()
+            operstate: state
+            total_rx_mb: rx.to_f64() / 1048576.0
+            total_tx_mb: tx.to_f64() / 1048576.0
+        }
+        if tc.prev_nets.lookup(iface) is .Some(prev) {
+            if dt_sec > 0.05 {
+                let drx = if rx >= prev.rx_bytes { rx - prev.rx_bytes } else { 0 }
+                let dtx = if tx >= prev.tx_bytes { tx - prev.tx_bytes } else { 0 }
+                info.rx_mbs = drx.to_f64() / (1048576.0 * dt_sec)
+                info.tx_mbs = dtx.to_f64() / (1048576.0 * dt_sec)
+            }
+        }
+        tc.prev_nets.insert(iface.clone(), NetRaw { rx_bytes: rx, tx_bytes: tx })
+        out.push(move info)
+    }
+    out
+}
+
+/// Discover ALL batteries, AC/USB-C adapters, powercap RAPL domains, hwmon powers, and optional UPower devices.
+priv fn collect_power(
+    mut tc: TelemetryCollector,
+    dt_sec: f64,
+    hwmon_powers: [PowerDomain],
+) -> PowerSnapshot needs { std.sys.Fs, std.sys.Process } {
+    let snap = PowerSnapshot {}
+    snap.platform_profile = read_file_trimmed("/sys/firmware/acpi/platform_profile")
+
+    // 1. All /sys/class/power_supply/* entries
+    let ps_res = try std.sys.Fs.list("/sys/class/power_supply")
+    if ps_res is .Ok(entries) {
+        for entry in entries {
+            let dir = "/sys/class/power_supply/${entry.name}"
+            let kind = read_file_trimmed("$dir/type") ?? "Unknown"
+            let scope = read_file_trimmed("$dir/scope") ?? "System"
+            if kind == "Battery" && scope != "Device" {
+                let bat = BatteryInfo { name: entry.name.clone() }
+                bat.status = read_file_trimmed("$dir/status") ?? "Unknown"
+                bat.capacity_pct = read_u64_file("$dir/capacity") ?? 0
+                bat.voltage_now_v = match read_u64_file("$dir/voltage_now") {
+                    .Some(uv) => .Some(uv.to_f64() / 1000000.0)
+                    .None => .None
+                }
+                bat.voltage_min_v = match read_u64_file("$dir/voltage_min_design") {
+                    .Some(uv) => .Some(uv.to_f64() / 1000000.0)
+                    .None => .None
+                }
+                bat.voltage_max_v = match read_u64_file("$dir/voltage_max_design") {
+                    .Some(uv) => .Some(uv.to_f64() / 1000000.0)
+                    .None => .None
+                }
+                bat.current_now_a = match read_i64_file("$dir/current_now") {
+                    .Some(ua) => {
+                        let a = ua.to_f64() / 1000000.0
+                        .Some(if bat.status == "Discharging" && a > 0.0 { -a } else { a })
+                    }
+                    .None => .None
+                }
+                bat.energy_now_wh = match read_u64_file("$dir/energy_now") {
+                    .Some(uwh) => .Some(uwh.to_f64() / 1000000.0)
+                    .None => .None
+                }
+                bat.energy_full_wh = match read_u64_file("$dir/energy_full") {
+                    .Some(uwh) => .Some(uwh.to_f64() / 1000000.0)
+                    .None => .None
+                }
+                bat.energy_design_wh = match read_u64_file("$dir/energy_full_design") {
+                    .Some(uwh) => .Some(uwh.to_f64() / 1000000.0)
+                    .None => .None
+                }
+                bat.charge_now_ah = match read_u64_file("$dir/charge_now") {
+                    .Some(uah) => .Some(uah.to_f64() / 1000000.0)
+                    .None => .None
+                }
+                bat.charge_full_ah = match read_u64_file("$dir/charge_full") {
+                    .Some(uah) => .Some(uah.to_f64() / 1000000.0)
+                    .None => .None
+                }
+                // Fallback Wh from Ah * V when driver reports charge_* instead of energy_*
+                if bat.energy_now_wh.is_none() {
+                    if bat.charge_now_ah is .Some(ah) {
+                        if bat.voltage_now_v is .Some(v) { bat.energy_now_wh = .Some(ah * v) }
+                    }
+                }
+                if bat.energy_full_wh.is_none() {
+                    if bat.charge_full_ah is .Some(ah) {
+                        if bat.voltage_min_v is .Some(v) { bat.energy_full_wh = .Some(ah * v) }
+                        else if bat.voltage_now_v is .Some(v) { bat.energy_full_wh = .Some(ah * v) }
+                    }
+                }
+                if bat.energy_design_wh.is_none() {
+                    if read_u64_file("$dir/charge_full_design") is .Some(uah) {
+                        let ah = uah.to_f64() / 1000000.0
+                        if bat.voltage_min_v is .Some(v) { bat.energy_design_wh = .Some(ah * v) }
+                        else if bat.voltage_now_v is .Some(v) { bat.energy_design_wh = .Some(ah * v) }
+                    }
+                }
+                bat.power_now_w = match read_u64_file("$dir/power_now") {
+                    .Some(uw) => .Some(uw.to_f64() / 1000000.0)
+                    .None => {
+                        if bat.voltage_now_v is .Some(v) {
+                            if bat.current_now_a is .Some(a) {
+                                let abs_a = if a < 0.0 { -a } else { a }
+                                .Some(v * abs_a)
+                            } else { .None }
+                        } else { .None }
+                    }
+                }
+                bat.temp_c = match read_i64_file("$dir/temp") {
+                    .Some(t) => .Some(t.to_f64() / 10.0)
+                    .None => .None
+                }
+                bat.cycle_count = read_u64_file("$dir/cycle_count")
+                bat.start_threshold = read_u64_file("$dir/charge_control_start_threshold")
+                bat.end_threshold = read_u64_file("$dir/charge_control_end_threshold")
+                bat.charge_type = read_file_trimmed("$dir/charge_type")
+                bat.technology = read_file_trimmed("$dir/technology")
+                bat.manufacturer = read_file_trimmed("$dir/manufacturer")
+                bat.model_name = read_file_trimmed("$dir/model_name")
+
+                if bat.energy_full_wh is .Some(full) {
+                    if bat.energy_design_wh is .Some(des) {
+                        if des > 0.1 {
+                            bat.health_pct = .Some((full / des) * 100.0)
+                        }
+                    }
+                }
+                if bat.power_now_w is .Some(w) {
+                    if w > 0.2 {
+                        if bat.status == "Discharging" {
+                            if bat.energy_now_wh is .Some(en) {
+                                bat.time_remaining_min = .Some(((en / w) * 60.0).to_u64())
+                            }
+                        } else if bat.status == "Charging" {
+                            if bat.energy_now_wh is .Some(en) {
+                                if bat.energy_full_wh is .Some(full) {
+                                    if full > en {
+                                        bat.time_remaining_min = .Some((((full - en) / w) * 60.0).to_u64())
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                snap.batteries.push(move bat)
+            } else {
+                let online = (read_u64_file("$dir/online") ?? 0) == 1
+                let cap = read_u64_file("$dir/capacity")
+                let temp: Option<f64> = match read_i64_file("$dir/temp") {
+                    .Some(t) => .Some(t.to_f64() / 10.0)
+                    .None => .None
+                }
+                let vmax = read_u64_file("$dir/voltage_max")
+                let imax = read_u64_file("$dir/current_max")
+                let detail = if kind == "Mains" || kind == "USB" {
+                    let st = if online { "Conectado" } else { "Desconectado" }
+                    if vmax is .Some(v) {
+                        let vf = fmt_f1(v.to_f64() / 1000000.0)
+                        if imax is .Some(i) {
+                            let w = fmt_f1((v.to_f64() / 1000000.0) * (i.to_f64() / 1000000.0))
+                            "$st · ${w} W / ${vf} V"
+                        } else {
+                            "$st · ${vf} V"
+                        }
+                    } else {
+                        st
+                    }
+                } else {
+                    read_file_trimmed("$dir/status") ?? kind.clone()
+                }
+                snap.sources.push(PowerSourceInfo {
+                    name: read_file_trimmed("$dir/model_name") ?? entry.name.clone()
+                    kind
+                    online
+                    detail
+                    temp_c: temp
+                    capacity_pct: cap
+                    source_tag: "sysfs"
+                })
+            }
+        }
+    }
+
+    // 2. All readable /sys/class/powercap/intel-rapl* domains
+    let pc_res = try std.sys.Fs.list("/sys/class/powercap")
+    if pc_res is .Ok(entries) {
+        for entry in entries {
+            if !entry.name.starts_with("intel-rapl:") { continue }
+            let dir = "/sys/class/powercap/${entry.name}"
+            if read_u64_file("$dir/energy_uj") is .Some(uj) {
+                let dname = read_file_trimmed("$dir/name") ?? entry.name.clone()
+                if tc.prev_rapl_uj.lookup(entry.name) is .Some(prev_uj) {
+                    if dt_sec > 0.05 && uj >= prev_uj {
+                        let w = (uj - prev_uj).to_f64() / (1000000.0 * dt_sec)
+                        snap.domains.push(PowerDomain { name: dname, source: "RAPL", watts: w })
+                    }
+                }
+                tc.prev_rapl_uj.insert(entry.name.clone(), uj)
+            }
+        }
+    }
+
+    // 3. Merge hwmon power sensors
+    for hp in hwmon_powers {
+        snap.domains.push(hp.clone())
+    }
+
+    // 4. Optional UPower supplement (merges extra Bluetooth/wireless devices without duplicating sysfs)
+    let cmd = std.sys.command("upower")
+    cmd.args = ["-d"]
+    cmd.timeout_ns = 1500000000
+    let up_res: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    if up_res is .Some(out) {
+        let up_devs = parse_upower_devices(out.stdout)
+        for d in up_devs {
+            let exists = for s in snap.sources {
+                if s.name == d.name { break true }
+            } else { false }
+            if !exists {
+                snap.sources.push(d.clone())
+            }
+        }
+    }
+
+    // 5. Compute total system wattage
+    let bat_sum = 0.0
+    let has_bat_w = false
+    for b in snap.batteries {
+        if b.power_now_w is .Some(w) {
+            bat_sum += w
+            has_bat_w = true
+        }
+    }
+    if has_bat_w {
+        snap.total_watts = .Some(bat_sum)
+    } else if !snap.domains.is_empty() {
+        let sum = 0.0
+        for d in snap.domains { sum += d.watts }
+        snap.total_watts = .Some(sum)
+    }
+
+    snap
+}
+
+priv fn collect_procs(
+    mut tc: TelemetryCollector,
+    total_jiffies: u64,
+    core_count: u64,
+    dt_sec: f64,
+) -> Vec<ProcEntry> needs { std.sys.Fs } {
+    load_uid_map(mut tc)
+    let out: Vec<ProcEntry> = []
+    let entries = match try std.sys.Fs.list("/proc") {
+        .Ok(e) => e
+        .Err(_) => return out
+    }
+    let djiffies = if total_jiffies > tc.prev_total_jiffies { total_jiffies - tc.prev_total_jiffies } else { 0 }
+
+    for entry in entries {
+        let pid_opt = parse_u64_opt(entry.name)
+        let .Some(pid) = pid_opt else { continue }
+        let pdir = "/proc/$pid"
+        let stat_txt = read_file_trimmed("$pdir/stat") ?? continue
+        let parsed = parse_proc_pid_stat(stat_txt)
+        let .Some((comm, state, ppid, ticks, nice, threads)) = parsed else { continue }
+
+        let cpu_pct = if djiffies > 0 {
+            if tc.prev_proc_ticks.lookup(pid) is .Some(pt) {
+                if ticks >= pt {
+                    ((ticks - pt).to_f64() / djiffies.to_f64()) * 100.0 * core_count.to_f64()
+                } else { 0.0 }
+            } else { 0.0 }
+        } else { 0.0 }
+        tc.prev_proc_ticks.insert(pid, ticks)
+
+        let res_mb = 0.0
+        let virt_mb = 0.0
+        let shr_mb = 0.0
+        let user = "user"
+        if read_file_trimmed("$pdir/status") is .Some(st) {
+            for line in st.lines() {
+                let parts = split_ws(line)
+                if parts.len() < 2 { continue }
+                match parts[0] {
+                    "VmRSS:" => res_mb = (parse_u64_opt(parts[1]) ?? 0).to_f64() / 1024.0
+                    "VmSize:" => virt_mb = (parse_u64_opt(parts[1]) ?? 0).to_f64() / 1024.0
+                    "RssFile:" => shr_mb = (parse_u64_opt(parts[1]) ?? 0).to_f64() / 1024.0
+                    "Uid:" => {
+                        if parse_u64_opt(parts[1]) is .Some(uid) {
+                            user = tc.uid_cache.lookup(uid) ?? "$uid"
+                        }
+                    }
+                    _ => ()
+                }
+            }
+        }
+
+        let cmdline = match try std.sys.Fs.read("$pdir/cmdline") {
+            .Ok(bytes) => {
+                let clean: Vec<u8> = []
+                for b in bytes {
+                    clean.push(if b == 0 { 32 } else { b })
+                }
+                match try std.text.from_utf8(clean) {
+                    .Ok(s) => {
+                        let t = s.trim()
+                        if t.is_empty() { "[$comm]" } else { t }
+                    }
+                    .Err(_) => "[$comm]"
+                }
+            }
+            .Err(_) => "[$comm]"
+        }
+
+        let cgroup_app = match read_file_trimmed("$pdir/cgroup") {
+            .Some(cg) => parse_cgroup_app(cg, comm)
+            .None => comm.clone()
+        }
+
+        let io_mbs = 0.0
+        if read_file_trimmed("$pdir/io") is .Some(iot) {
+            let io_bytes: u64 = 0
+            for line in iot.lines() {
+                let parts = split_ws(line)
+                if parts.len() >= 2 && (parts[0] == "read_bytes:" || parts[0] == "write_bytes:") {
+                    io_bytes += parse_u64_opt(parts[1]) ?? 0
+                }
+            }
+            if tc.prev_proc_io.lookup(pid) is .Some(prev_io) {
+                if dt_sec > 0.05 && io_bytes >= prev_io {
+                    io_mbs = (io_bytes - prev_io).to_f64() / (1048576.0 * dt_sec)
+                }
+            }
+            tc.prev_proc_io.insert(pid, io_bytes)
+        }
+
+        out.push(ProcEntry {
+            pid
+            ppid
+            name: comm
+            cmdline
+            user
+            cgroup_app
+            state
+            cpu_pct
+            res_mb
+            virt_mb
+            shr_mb
+            nice
+            threads
+            io_mbs
+            cpu_ticks: ticks
+            proc_count: 1
+        })
+    }
+
+    tc.prev_total_jiffies = total_jiffies
+    out
+}
+
+/// Collect a complete live Linux snapshot.
+pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot needs { std.sys.Fs, std.sys.Process } {
+    let now_ns = std.perf.now_ns()
+    let dt_sec = if tc.last_poll_ns > 0 && now_ns > tc.last_poll_ns {
+        (now_ns - tc.last_poll_ns).to_f64() / 1000000000.0
+    } else {
+        1.0
+    }
+    tc.last_poll_ns = now_ns
+
+    if tc.hostname_cache.is_empty() {
+        tc.hostname_cache = read_file_trimmed("/etc/hostname") ?? "omarchy"
+    }
+
+    let uptime_secs: u64 = if read_file_trimmed("/proc/uptime") is .Some(up) {
+        let p = split_ws(up)
+        if p.len() > 0 { (parse_f64_opt(p[0]) ?? 0.0).to_u64() } else { 0 }
+    } else { 0 }
+
+    let (cpu, total_jiffies) = collect_cpu(mut tc)
+    let mem = match read_file_trimmed("/proc/meminfo") {
+        .Some(m) => parse_meminfo(m)
+        .None => MemorySnapshot {}
+    }
+    let (fans, temps, hwmon_powers) = collect_hwmon()
+    let gpus = collect_gpus()
+    let disks = collect_disks(mut tc, dt_sec)
+    let nets = collect_nets(mut tc, dt_sec)
+    let power = collect_power(mut tc, dt_sec, hwmon_powers.view_of())
+
+    // Populate CPU package temp & power from discovered hwmon / RAPL sensors
+    for t in temps {
+        let low = t.name
+        if cpu.temp_c.is_none() && (low.contains("Tctl") || low.contains("Package") || low.contains("CPU") || low.contains("coretemp") || low.contains("k10temp")) {
+            cpu.temp_c = .Some(t.temp_c)
+        }
+    }
+    for d in power.domains {
+        if cpu.watts.is_none() && (d.name.contains("package") || d.name.contains("CPU") || d.name.contains("PPT")) {
+            cpu.watts = .Some(d.watts)
+        }
+    }
+
+    let procs = collect_procs(mut tc, total_jiffies, cpu.core_count, dt_sec)
+    let apps = group_processes_by_app(procs.view_of())
+
+    SystemSnapshot {
+        hostname: tc.hostname_cache.clone()
+        uptime_secs
+        cpu
+        mem
+        gpus
+        disks
+        nets
+        fans
+        temps
+        power
+        procs
+        apps
+    }
+}

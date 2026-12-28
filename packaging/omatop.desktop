@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=OmaTop
+GenericName=System Monitor
+Comment=Modernized visual btop for Omarchy with educational tooltips
+Exec=omatop
+Icon=utilities-system-monitor
+Terminal=false
+Categories=System;Monitor;
+Keywords=btop;htop;monitor;system;cpu;ram;gpu;battery;omarchy;
+StartupWMClass=org.omarchy.omatop
+X-Omarchy-Titlebar-Icon=btop-logo

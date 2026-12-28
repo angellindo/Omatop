@@ -1,0 +1,137 @@
+/// Concise educational tooltips in plain Spanish for titles and technical labels.
+/// Explains only what each concept is, without repeating live values.
+namespace omatop
+
+@derive(Copy, Eq, Hash, Show)
+pub enum TipId {
+    BatteryHeader
+    WattageHeader
+    CpuTitle
+    HistoryMode
+    CpuTemp
+    CpuFreq
+    CpuWatts
+    LoadAvg
+    CpuUser
+    CpuSys
+    CpuIowait
+    CpuNice
+    CpuCores
+    RamTitle
+    RamAvailable
+    RamApps
+    RamCache
+    RamFree
+    SwapInfo
+    SubsysTitle
+    GpuTitle
+    GpuVram
+    GpuGtt
+    DiskTitle
+    DiskActive
+    DiskRead
+    DiskWrite
+    DiskIops
+    NetTitle
+    NetRx
+    NetTx
+    SensorsTitle
+    FansTitle
+    TempsTitle
+    ProcTitle
+    TabApps
+    TabTree
+    TabPids
+    ColPid
+    ColState
+    ColCpu
+    ColRes
+    ColVirt
+    ColShr
+    ColNice
+    ColActions
+    BatDrawerTitle
+    BatThreshold
+    BatHealth
+    BatCycles
+    BatProfile
+    BatChargeType
+    BatVoltage
+    BatCurrent
+    BatTempPack
+    BatTempIc
+    BatAcAdapter
+    BatPeripherals
+    PwrCpu
+    PwrGpu
+    PwrDram
+    PwrOther
+}
+
+/// Returns the concise plain-Spanish explanation ("qué es") for a title or technical label.
+pub fn tip_text(id: TipId) -> str {
+    match id {
+        .BatteryHeader => "Batería: nivel de carga restante y autonomía estimada. Haz clic para ver todas las mediciones y sensores de energía."
+        .WattageHeader => "Consumo (Watts): potencia eléctrica total que consume el equipo ahora mismo."
+        .CpuTitle => "Procesador (CPU): el cerebro del equipo que ejecuta tus apps y Linux repartiendo el trabajo entre sus núcleos."
+        .HistoryMode => "Historial de 10 minutos: permite retroceder en la gráfica para inspeccionar picos ocurridos recientemente."
+        .CpuTemp => "Temperatura de CPU: calor interno medido por los sensores térmicos del procesador."
+        .CpuFreq => "Frecuencia de reloj: velocidad instantánea del procesador; baja en reposo para ahorrar energía y sube bajo carga."
+        .CpuWatts => "Potencia de CPU: consumo eléctrico exclusivo del procesador medido en vatios (W)."
+        .LoadAvg => "Load Average (1/5/15 min): promedio de tareas ejecutándose o esperando turno en CPU o disco. Si iguala tu número de núcleos, está al 100%."
+        .CpuUser => "Apps (user): tiempo del procesador dedicado directamente a tus aplicaciones abiertas."
+        .CpuSys => "Sistema (sys): tiempo usado por el núcleo de Linux gestionando memoria, archivos, red y hardware."
+        .CpuIowait => "Espera de disco (iowait): tiempo en que la CPU queda frenada esperando a que el disco termine de leer o escribir."
+        .CpuNice => "Segundo plano (nice): tareas con prioridad reducida que ceden CPU automáticamente a tus apps activas."
+        .CpuCores => "Uso por núcleo: carga individual de cada núcleo; permite ver si una app usa uno o varios núcleos a la vez."
+        .RamTitle => "Memoria RAM y Swap: memoria ultrarrápida donde viven las apps abiertas y la caché de archivos de Linux."
+        .RamAvailable => "RAM Disponible: memoria lista para nuevas apps; suma la RAM vacía más la caché que Linux libera al instante."
+        .RamApps => "RAM de Apps: memoria ocupada activamente por tus aplicaciones y el entorno gráfico."
+        .RamCache => "Caché y Buffers: RAM sobrante que Linux usa para acelerar archivos recientes; se libera automáticamente cuando hace falta."
+        .RamFree => "RAM Libre: memoria completamente sin usar, ni siquiera como caché."
+        .SwapInfo => "Swap (zram): memoria de respaldo comprimida o en disco donde Linux aparta páginas inactivas para liberar RAM principal."
+        .SubsysTitle => "GPU, Disco y Red: resumen en vivo de gráficos, almacenamiento y conectividad de red."
+        .GpuTitle => "Tarjeta Gráfica (GPU): procesa el escritorio Wayland, videos, juegos y aceleración gráfica."
+        .GpuVram => "VRAM: memoria dedicada y rápida reservada para texturas, ventanas y video en la GPU."
+        .GpuGtt => "GTT (Graphics Translation Table): porción de RAM del sistema que la GPU puede usar como memoria compartida o de desborde."
+        .DiskTitle => "Disco / Almacenamiento: unidades donde viven el sistema operativo, aplicaciones y archivos."
+        .DiskActive => "Disco Activo: porcentaje del tiempo en que la unidad estuvo ocupada atendiendo lecturas o escrituras."
+        .DiskRead => "Lectura de disco: velocidad en MB/s a la que las apps leen datos desde la unidad."
+        .DiskWrite => "Escritura de disco: velocidad en MB/s a la que se guardan datos nuevos en la unidad."
+        .DiskIops => "IOPS: cantidad de operaciones independientes de lectura o escritura por segundo."
+        .NetTitle => "Interfaz de Red: tráfico entrante y saliente a través de tus conexiones activas."
+        .NetRx => "Descarga (RX): velocidad de datos recibidos desde internet o red local (Receive)."
+        .NetTx => "Subida (TX): velocidad de datos enviados desde tu equipo hacia la red (Transmit)."
+        .SensorsTitle => "Ventiladores y Sensores Térmicos: todas las lecturas de /sys/class/hwmon expuestas por el hardware."
+        .FansTitle => "Ventiladores (RPM): velocidad de giro en revoluciones por minuto de cada ventilador detectado."
+        .TempsTitle => "Sensores de temperatura: temperatura actual de cada componente físico con sonda térmica."
+        .ProcTitle => "Aplicaciones y Procesos: programas en ejecución. Haz clic en una fila para ver detalles en el panel lateral."
+        .TabApps => "Apps (cgroup): agrupa todos los subprocesos de una misma aplicación en una sola fila mediante systemd."
+        .TabTree => "Árbol (Parent): muestra la jerarquía padre -> hijo para ver qué proceso originó cada programa."
+        .TabPids => "Todos los PIDs: lista plana de cada proceso Linux individual con sus columnas técnicas."
+        .ColPid => "PID (Process ID): número identificador único que Linux asigna a cada proceso mientras está activo."
+        .ColState => "Estado: R = ejecutando, S = en espera, T = pausado, D = esperando disco/hardware, Z = zombie (ya terminó)."
+        .ColCpu => "Uso de CPU: porcentaje del procesador consumido por cada aplicación o proceso."
+        .ColRes => "RAM Real (RES): memoria física RAM que ocupa realmente la aplicación en este momento."
+        .ColVirt => "Memoria Virtual (VIRT): espacio total reservado en direcciones virtuales; no refleja RAM física real."
+        .ColShr => "Memoria Compartida (SHR): librerías compartidas en RAM entre varias apps sin duplicarse."
+        .ColNice => "Prioridad (Nice / NI): escala de -20 (máxima prioridad) a +19 (segundo plano). Menor número = más prioridad."
+        .ColActions => "Menú de acciones: permite ver detalles, cambiar prioridad (Nice), pausar, cerrar o forzar cierre."
+        .BatDrawerTitle => "Batería y Energía: todas las mediciones detectadas de power_supply, hwmon, powercap y UPower."
+        .BatThreshold => "Umbrales de carga: límites de inicio y fin configurados en firmware para proteger la vida útil de la batería."
+        .BatHealth => "Salud de celdas: porcentaje de capacidad original de fábrica que conserva la batería (energy_full / energy_full_design)."
+        .BatCycles => "Ciclos de carga: número acumulado de ciclos completos registrados por el chip BMS de la batería."
+        .BatProfile => "Perfil energético: modo activo en el firmware ACPI (ahorro, equilibrado o rendimiento)."
+        .BatChargeType => "Modo de carga: estrategia activa gestionada por el controlador de batería (Estándar, Rápida, Goteo)."
+        .BatVoltage => "Voltaje (voltage_now): tensión eléctrica instantánea en los terminales de la batería."
+        .BatCurrent => "Corriente (current_now): flujo eléctrico en amperios saliendo (descarga) o entrando (carga) a la batería."
+        .BatTempPack => "Temp. Paquete (T_BAT): temperatura interna medida por el termistor de la batería."
+        .BatTempIc => "Temp. IC Carga (T_JUNC): temperatura del chip controlador de carga / USB-C PD."
+        .BatAcAdapter => "AC / USB-C PD: estado del cargador conectado y potencia/voltaje negociado."
+        .BatPeripherals => "Periféricos y fuentes: otras baterías detectadas en power_supply o UPower (ratones, teclados, audífonos, UPS)."
+        .PwrCpu => "Potencia CPU / SoC: consumo del procesador leído de powercap RAPL o sensores SMU."
+        .PwrGpu => "Potencia GPU: consumo eléctrico de la tarjeta gráfica leído desde hwmon (power1_average)."
+        .PwrDram => "Potencia DRAM: consumo eléctrico de la memoria RAM si el dominio RAPL está expuesto."
+        .PwrOther => "Pantalla y resto: diferencia entre el consumo total y los componentes medidos (brillo, SSD, Wi-Fi, fans)."
+    }
+}

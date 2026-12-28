@@ -1,0 +1,142 @@
+/// OmaTop desktop entry point (Blood 0.0.25 + BloodHeroUI v0.2.0).
+/// Drives the native Vulkan/Wayland window loop while keeping UI `on()` pure and executing
+/// Linux `/proc`, `/sys`, `upower`, `kill`, and `renice` effects cleanly under `std.sys.Host`.
+namespace omatop
+
+impl ui.App<Msg> for Model {
+    fn draw(s: Model, mut v: ui.View<Msg>) {
+        draw_app(s, mut v)
+        if s.overlay == .None {
+            let root = ui.key("root")
+            let none_mods = ui.Mods {}
+            v.key(.Char(98), none_mods, .OpenOverlay { kind: .BatteryDrawer, owner: root }) // 'b' -> Battery drawer
+            v.key(.Char(104), none_mods, .SetHistoryMode { enabled: !s.history_mode }) // 'h' -> History 10m
+            v.key(.Char(44), none_mods, .OpenOverlay { kind: .Settings, owner: root }) // ',' -> Settings
+        }
+    }
+
+    fn on(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        update_model(mut s, msg.clone(), mut cmds)
+    }
+}
+
+priv fn drain_host_work(mut s: Model, mut collector: TelemetryCollector) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let changed = false
+
+    if s.needs_theme_reload {
+        s.needs_theme_reload = false
+        let res = load_theme(s.theme_choice)
+        s.theme = res.theme
+        s.theme_label = res.label
+        changed = true
+    }
+
+    if !s.pending_effects.is_empty() {
+        let queue = std.mem.take(mut s.pending_effects)
+        for eff in queue {
+            let res = match eff {
+                .SendSignal { pid, name, sig } => send_process_signal(pid, name, sig)
+                .SetPriority { pid, name, nice } => set_process_priority(pid, name, nice)
+            }
+            push_toast(mut s, res.title, res.detail, if res.ok { .Success } else { .Danger })
+        }
+        s.needs_poll = true
+        changed = true
+    }
+
+    if s.needs_poll {
+        s.needs_poll = false
+        let snap = collector.sample()
+        apply_snapshot(mut s, move snap)
+        // Re-check Omarchy theme file on each poll if in Auto mode
+        if s.theme_choice == .OmarchySync {
+            let res = load_theme(.OmarchySync)
+            if res.label != s.theme_label {
+                s.theme = res.theme
+                s.theme_label = res.label
+            }
+        }
+        changed = true
+    }
+
+    changed
+}
+
+/// Launch the native OmaTop desktop window on Linux/Omarchy.
+/// Pass `--demo` to preview all sensors, fans, battery telemetry, and process views with sample data.
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        let demo = for a in args {
+            if a == "--demo" { break true }
+        } else { false }
+        let collector = TelemetryCollector.new()
+        let s = if demo {
+            Model.new_demo()
+        } else {
+            let first_snap = collector.sample()
+            let resolved = load_theme(.OmarchySync)
+            Model.from_snapshot(move first_snap, move resolved, true)
+        }
+
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        let opened = false
+        let clean = true
+        let tick_armed = false
+        defer { if !clean { r.abort_turn() } }
+
+        while !r.should_exit() {
+            clean = false
+            r.sh.clear()
+            r.sh.window(ui.app.MAIN, "OmaTop", 1080.0, 760.0)
+            r.reconcile_windows()
+            if !opened {
+                if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }
+                opened = true
+            }
+            if !tick_armed {
+                tick_armed = true
+                let _ = r.send(mut s, ui.app.MAIN, .Tick) { mut m, move msg, mut c => update_model(mut m, move msg, mut c) }
+            }
+            let pump = r.begin_pre_shell()
+            loop {
+                match move pump {
+                    .Done => {
+                        if r.is_post_route() { break }
+                        if r.check_quit_after_step() { clean = true; return 0u8 }
+                        let qp = r.maybe_queue_quit()
+                        if !(qp is .Done) {
+                            pump = move qp
+                            continue
+                        }
+                        r.reconcile_wakes()
+                        r.begin_post_route()
+                        pump = r.poll_and_begin_route()
+                    }
+                    .Draw { slot } => {
+                        let leased = r.take_slot(slot)
+                        if move leased is .Some(lw) {
+                            defer r.restore_slot(slot, move lw)
+                            draw_app(s, mut lw.session.scene.draft)
+                        }
+                        pump = r.after_draw()
+                    }
+                    .On { slot, msg } => {
+                        let sink = r.begin_on_any(slot)
+                        update_model(mut s, move msg, mut sink)
+                        pump = r.end_on_any(slot, move sink)
+                        if drain_host_work(mut s, mut collector) {
+                            r.invalidate(ui.app.MAIN)
+                        }
+                    }
+                    .ShellChange { .. } => {
+                        pump = .Done
+                    }
+                }
+            }
+            clean = true
+        }
+        0u8
+    }
+}

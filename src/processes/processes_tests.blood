@@ -5,13 +5,14 @@ test "proc pid stat handles spaces and parentheses in comm" {
     let line = "4188 (Web Content (2)) R 4120 4120 4120 0 -1 4194304 10 0 0 0 150 45 0 0 20 5 18 0 1000"
     let parsed = parse_proc_pid_stat(line)
     assert(parsed.is_some())
-    if parsed is .Some((comm, state, ppid, ticks, nice, threads)) {
+    if parsed is .Some((comm, state, ppid, ticks, nice, threads, start_time)) {
         assert(comm == "Web Content (2)")
         assert(state == "R")
         assert(ppid == 4120)
         assert(ticks == 195)
         assert(nice == 5)
         assert(threads == 18)
+        assert(start_time == 1000)
     }
 }
 
@@ -86,4 +87,63 @@ test "process priority clamping and system-critical safety detection" {
     assert(is_system_critical(1084, "angel", "Hyprland"))
     assert(is_system_critical(1200, "angel", "quickshell"))
     assert(!is_system_critical(4120, "angel", "zen-bin"))
+}
+
+test "per-process /proc/<pid>/io, real user@1000 cgroup names, per-socket ss parsing, and Disk/Net sorting" {
+    // P0 #1: real systemd user@1000.service cgroup paths must resolve to the app unit, NEVER "user"
+    assert(parse_cgroup_app("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-ghostty-2904.scope", "ghostty") == "ghostty")
+    assert(parse_cgroup_app("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-spotify@autostart.service", "spotify") == "spotify")
+    assert(parse_cgroup_app("0::/user.slice/user-1000.slice/user@1000.service/app.slice/pipewire.service", "pipewire") == "pipewire")
+
+    let io_sample = "rchar: 99000\nwchar: 42000\nsyscr: 120\nsyscw: 45\nread_bytes: 2097152\nwrite_bytes: 1048576\n"
+    let (rb, wb, ops) = parse_proc_io_text(io_sample)
+    assert(rb == 2097152)
+    assert(wb == 1048576)
+    assert(ops == 165)
+
+    // P0 #3 + P1 #5, #6, #7: shared socket PIDs, LISTEN exclusion from active_conns, server port hint, and socket closure delta stability
+    let tcp_t1 = "ESTAB 0 0 192.168.1.42:51234 142.250.190.46:443 users:((\"zen-bin\",pid=4120,fd=64),(\"Web Content\",pid=4188,fd=70))\n\t cubic bytes_sent:500000 bytes_received:2000000\nESTAB 0 0 127.0.0.1:3780 127.0.0.1:49152 users:((\"zen-bin\",pid=4120,fd=65))\n\t cubic bytes_sent:100000 bytes_received:1000000\nLISTEN 0 128 127.0.0.1:5432 0.0.0.0:* users:((\"postgres\",pid=8821,fd=5))\n"
+    let udp_t1 = "UNCONN 0 0 0.0.0.0:41641 0.0.0.0:* users:((\"tailscaled\",pid=1412,fd=12))\n"
+    let socks_t1 = parse_ss_sockets(tcp_t1, udp_t1)
+    assert(socks_t1.len() == 4)
+    assert(socket_port_hint("TCP", "127.0.0.1:3780", "127.0.0.1:49152") == "TCP :3780")
+
+    let empty_rx: Map<str, u64> = Map.new()
+    let empty_tx: Map<str, u64> = Map.new()
+    let (agg1, prev_rx, prev_tx) = aggregate_sockets_by_pid(socks_t1.view_of(), empty_rx, empty_tx)
+    let pg_opt: Option<PidNetAgg> = try agg1.get(8821)
+    if pg_opt is .Some(pg) {
+        assert(pg.active_conns == 0)
+        assert(pg.listen_conns == 1)
+    }
+    // Shared FD bytes credited only once (to pid 4120, not duplicated on 4188)
+    let child_opt: Option<PidNetAgg> = try agg1.get(4188)
+    if child_opt is .Some(ch) {
+        assert(ch.active_conns == 1)
+        assert(!ch.has_bytes)
+    }
+
+    // Tick 2: large 2 MB socket closes while the :3780 socket receives +500 KB -> delta must stay +500 KB (NOT 0!)
+    let tcp_t2 = "ESTAB 0 0 127.0.0.1:3780 127.0.0.1:49152 users:((\"zen-bin\",pid=4120,fd=65))\n\t cubic bytes_sent:150000 bytes_received:1500000\n"
+    let socks_t2 = parse_ss_sockets(tcp_t2, "")
+    let (agg2, _, _) = aggregate_sockets_by_pid(socks_t2.view_of(), prev_rx, prev_tx)
+    let zen2_opt: Option<PidNetAgg> = try agg2.get(4120)
+    assert(zen2_opt.is_some())
+    if zen2_opt is .Some(z2) {
+        assert(z2.delta_rx_b == 500000)
+        assert(z2.delta_tx_b == 50000)
+        assert(z2.proto_hint == "TCP :3780")
+    }
+
+    // Verify Disk/Net sorting keeps unreadable ("—") rows LAST in both descending AND ascending order
+    let snap = sample_demo_snapshot()
+    let by_disk_desc = snap.apps.clone()
+    sort_procs(mut by_disk_desc, ProcSort { key: .DiskRead, desc: true })
+    assert(by_disk_desc[0].name == "Zen Browser")
+    assert(!by_disk_desc[by_disk_desc.len() - 1].disk_readable)
+
+    let by_disk_asc = snap.apps.clone()
+    sort_procs(mut by_disk_asc, ProcSort { key: .DiskRead, desc: false })
+    assert(by_disk_asc[0].disk_readable)
+    assert(!by_disk_asc[by_disk_asc.len() - 1].disk_readable)
 }

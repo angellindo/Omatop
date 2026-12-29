@@ -5,6 +5,14 @@ namespace omatop
 pub enum MainView {
     Summary
     Processes
+    Disk
+    Network
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ResourceProcMode {
+    Apps
+    Pids
 }
 
 @derive(Copy, Eq, Hash, Show)
@@ -52,8 +60,10 @@ pub enum PendingHostEffect {
 
 pub enum Msg {
     Tick
-    SelectMainView { nav: hero.Navigation }
+    SelectMainView { nav: hero.Navigation, is_split: bool }
     JumpToProcesses
+    JumpToDisk
+    JumpToNetwork
     SetHistoryMode { enabled: bool }
     SetRewindMin { minutes: f32 }
     ToggleInactiveNets
@@ -65,6 +75,16 @@ pub enum Msg {
     SelectProcTab { nav: hero.Navigation }
     ToggleTreeTab
     SortProcs { key: ProcSortKey }
+    SetDiskMode { nav: hero.Navigation }
+    ToggleDiskActiveOnly
+    SortDiskProcs { key: ProcSortKey }
+    ScrollDiskProcs { offset: f32 }
+    DiskChartEvent { event: hero.ChartEvent }
+    SetNetMode { nav: hero.Navigation }
+    ToggleNetActiveOnly
+    SortNetProcs { key: ProcSortKey }
+    ScrollNetProcs { offset: f32 }
+    NetChartEvent { event: hero.ChartEvent }
     OpenOriginMenu { rect: ui.Rect, owner: ui.Id }
     SetProcFilter { filter: ProcKindFilter }
     ClearProcFilters
@@ -74,6 +94,7 @@ pub enum Msg {
     SearchProc { query: str }
     ToggleTreeNode { pid: u64 }
     InspectPid { pid: u64 }
+    InspectApp { pid: u64, app: str }
     OpenRowMenu { pid: u64, rect: ui.Rect, owner: ui.Id }
     RowMenuAction { action: RowMenuActionKind }
     SetDraftNice { value: f32 }
@@ -106,8 +127,14 @@ pub struct Model {
     pub watt_spark_data: hero.ChartData
     pub disk_history: Vec<f64>
     pub disk_spark_data: hero.ChartData
+    pub disk_rw_history: Vec<(f64, f64)>
+    pub disk_rw_chart_data: hero.ChartData
+    pub disk_rw_chart_state: hero.ChartState
     pub net_history: Vec<f64>
     pub net_spark_data: hero.ChartData
+    pub net_rw_history: Vec<(f64, f64)>
+    pub net_rw_chart_data: hero.ChartData
+    pub net_rw_chart_state: hero.ChartState
     pub proc_cpu_hist: Map<u64, Vec<f64>>
     pub proc_spark_data: hero.ChartData
     pub proc_spark_samples: u64 = 0
@@ -118,9 +145,18 @@ pub struct Model {
     pub apps_scroll: f32 = 0.0
     pub tree_scroll: f32 = 0.0
     pub pids_scroll: f32 = 0.0
+    pub disk_tab_mode: ResourceProcMode = .Apps
+    pub disk_active_only: bool = true
+    pub disk_sort: ProcSort = ProcSort { key: .DiskRead, desc: true }
+    pub disk_scroll: f32 = 0.0
+    pub net_tab_mode: ResourceProcMode = .Apps
+    pub net_active_only: bool = true
+    pub net_sort: ProcSort = ProcSort { key: .NetRx, desc: true }
+    pub net_scroll: f32 = 0.0
     pub collapsed_tree: Set<u64>
     pub search_query: str = ""
     pub selected_pid: u64 = 0
+    pub selected_app: str = ""
 
     pub overlay: OverlayKind = .None
     pub overlay_state: hero.OverlayState = hero.OverlayState {}
@@ -199,8 +235,6 @@ priv fn build_cpu_chart_data(
         0
     }
     let end = if total > shift_samples { total - shift_samples } else { if total > 0 { 1 } else { 0 } }
-    // In 10m History mode at rewind 0, show the full buffered window (up to 300 samples = 10 min);
-    // in Live mode (or rewound slice), show a focused 60-sample window.
     let window: u64 = if history_mode && shift_samples == 0 { 300 } else { 60 }
     let start = if end > window { end - window } else { 0 }
 
@@ -242,8 +276,45 @@ priv fn build_cpu_chart_data(
         .with_colors(move colors)
 }
 
-/// Build sparkline data with safe vertical padding so flat readings render as a clean line
-/// rather than filling 100% of the chart area as a solid block.
+priv fn build_rw_chart_data(
+    hist: [(f64, f64)],
+    step_secs: u64,
+    lbl_a: str,
+    col_a: hero.core.RgbaColor,
+    lbl_b: str,
+    col_b: hero.core.RgbaColor,
+) -> hero.ChartData {
+    let cats: Vec<str> = []
+    let va: Vec<f64> = []
+    let vb: Vec<f64> = []
+    let total = hist.len()
+    let step = if step_secs == 0 { 2u64 } else { step_secs }
+    let max_v = 1.0
+    for i in 0..total {
+        let (a, b) = hist[i]
+        let ago = (total - 1 - i) * step
+        cats.push(fmt_history_tick(ago))
+        va.push(a)
+        vb.push(b)
+        if a > max_v { max_v = a }
+        if b > max_v { max_v = b }
+    }
+    if cats.is_empty() {
+        cats.push("Ahora")
+        va.push(0.0)
+        vb.push(0.0)
+    }
+    let series: Vec<hero.ChartSeries> = [
+        hero.ChartSeries { label: lbl_a.clone(), values: move va },
+        hero.ChartSeries { label: lbl_b.clone(), values: move vb }
+    ]
+    let colors: Vec<Option<hero.core.RgbaColor>> = [.Some(col_a), .Some(col_b)]
+    hero.ChartData.new(move cats, move series, .Fixed { places: 1 })
+        .with_unit("", " MB/s")
+        .with_range(.Some(0.0), .Some(max_v * 1.25))
+        .with_colors(move colors)
+}
+
 priv fn build_spark_data(label: str, values: [f64], unit: str) -> hero.ChartData {
     let cats: Vec<str> = []
     let pts: Vec<f64> = []
@@ -279,6 +350,18 @@ pub fn find_proc_by_pid(snap: SystemSnapshot, pid: u64) -> Option<ProcEntry> {
         if a.pid == pid { return .Some(a.clone()) }
     }
     .None
+}
+
+/// Resolve the currently inspected process or aggregated App (keeps App metrics consistent in the Drawer).
+pub fn find_selected_proc(s: Model) -> Option<ProcEntry> {
+    if !s.selected_app.is_empty() {
+        for a in s.snapshot.apps {
+            if a.cgroup_app == s.selected_app || a.name == s.selected_app {
+                return .Some(a.clone())
+            }
+        }
+    }
+    find_proc_by_pid(s.snapshot, s.selected_pid)
 }
 
 pub fn push_toast(mut s: Model, title: str, detail: str, color: hero.core.Color) {
@@ -334,20 +417,31 @@ pub fn update_proc_spark(mut s: Model, pid: u64) {
     }
 }
 
-priv fn disk_total_mbs(snap: SystemSnapshot) -> f64 {
-    let sum = 0.0
+priv fn disk_rw_totals(snap: SystemSnapshot) -> (f64, f64) {
+    let r = 0.0
+    let w = 0.0
     for d in snap.disks {
-        sum += d.read_mbs + d.write_mbs
+        r += d.read_mbs
+        w += d.write_mbs
     }
-    sum
+    (r, w)
 }
 
-priv fn net_total_mbs(snap: SystemSnapshot) -> f64 {
-    let sum = 0.0
+priv fn net_rxtx_totals(snap: SystemSnapshot) -> (f64, f64) {
+    let rx = 0.0
+    let tx = 0.0
     for n in snap.nets {
-        sum += n.rx_mbs + n.tx_mbs
+        rx += n.rx_mbs
+        tx += n.tx_mbs
     }
-    sum
+    (rx, tx)
+}
+
+priv fn rebuild_all_charts(mut s: Model) {
+    let step = s.refresh_ms / 1000
+    s.cpu_chart_data = build_cpu_chart_data(s.cpu_history.view_of(), step, s.history_mode, s.rewind_min, s.theme)
+    s.disk_rw_chart_data = build_rw_chart_data(s.disk_rw_history.view_of(), step, "Lectura", s.theme.accent, "Escritura", s.theme.warning)
+    s.net_rw_chart_data = build_rw_chart_data(s.net_rw_history.view_of(), step, "Descarga (RX)", s.theme.success, "Subida (TX)", s.theme.accent)
 }
 
 pub fn apply_snapshot(mut s: Model, move snap: SystemSnapshot) {
@@ -365,19 +459,30 @@ pub fn apply_snapshot(mut s: Model, move snap: SystemSnapshot) {
         }
         s.watt_spark_data = build_spark_data("Consumo", s.watt_history.view_of(), " W")
     }
-    let dm = disk_total_mbs(snap)
-    s.disk_history.push(dm)
+
+    let (dr, dw) = disk_rw_totals(snap)
+    s.disk_history.push(dr + dw)
     if s.disk_history.len() > 24 {
         s.disk_history = s.disk_history.slice(s.disk_history.len() - 24, s.disk_history.len())
     }
     s.disk_spark_data = build_spark_data("Disco", s.disk_history.view_of(), " MB/s")
+    s.disk_rw_history.push((dr, dw))
+    if s.disk_rw_history.len() > 30 {
+        s.disk_rw_history = s.disk_rw_history.slice(s.disk_rw_history.len() - 30, s.disk_rw_history.len())
+    }
+    s.disk_rw_chart_data = build_rw_chart_data(s.disk_rw_history.view_of(), s.refresh_ms / 1000, "Lectura", s.theme.accent, "Escritura", s.theme.warning)
 
-    let nm = net_total_mbs(snap)
-    s.net_history.push(nm)
+    let (nrx, ntx) = net_rxtx_totals(snap)
+    s.net_history.push(nrx + ntx)
     if s.net_history.len() > 24 {
         s.net_history = s.net_history.slice(s.net_history.len() - 24, s.net_history.len())
     }
     s.net_spark_data = build_spark_data("Red", s.net_history.view_of(), " MB/s")
+    s.net_rw_history.push((nrx, ntx))
+    if s.net_rw_history.len() > 30 {
+        s.net_rw_history = s.net_rw_history.slice(s.net_rw_history.len() - 30, s.net_rw_history.len())
+    }
+    s.net_rw_chart_data = build_rw_chart_data(s.net_rw_history.view_of(), s.refresh_ms / 1000, "Descarga (RX)", s.theme.success, "Subida (TX)", s.theme.accent)
 
     record_proc_history(mut s, snap.procs.view_of())
     s.snapshot = move snap
@@ -385,24 +490,26 @@ pub fn apply_snapshot(mut s: Model, move snap: SystemSnapshot) {
 }
 
 pub fn Model.from_snapshot(move snap: SystemSnapshot, move resolved: ThemeResolution, host_mode: bool) -> Model {
-    // Start cleanly from actual telemetry only (zero fabricated startup points)
     let cpu_hist: Vec<CpuSample> = [snap.cpu.usage]
     let w_now = snap.power.total_watts ?? 0.0
     let watt_hist: Vec<f64> = [w_now]
-    let d_now = disk_total_mbs(snap)
-    let disk_hist: Vec<f64> = [d_now]
-    let n_now = net_total_mbs(snap)
-    let net_hist: Vec<f64> = [n_now]
+    let (dr, dw) = disk_rw_totals(snap)
+    let disk_hist: Vec<f64> = [dr + dw]
+    let disk_rw_hist: Vec<(f64, f64)> = [(dr, dw)]
+    let (nrx, ntx) = net_rxtx_totals(snap)
+    let net_hist: Vec<f64> = [nrx + ntx]
+    let net_rw_hist: Vec<(f64, f64)> = [(nrx, ntx)]
     let cpu_chart = build_cpu_chart_data(cpu_hist.view_of(), 2, false, 0.0, resolved.theme)
     let watt_spark = build_spark_data("Consumo", watt_hist.view_of(), " W")
     let disk_spark = build_spark_data("Disco", disk_hist.view_of(), " MB/s")
+    let disk_rw_chart = build_rw_chart_data(disk_rw_hist.view_of(), 2, "Lectura", resolved.theme.accent, "Escritura", resolved.theme.warning)
     let net_spark = build_spark_data("Red", net_hist.view_of(), " MB/s")
+    let net_rw_chart = build_rw_chart_data(net_rw_hist.view_of(), 2, "Descarga (RX)", resolved.theme.success, "Subida (TX)", resolved.theme.accent)
     let proc_spark = build_spark_data("CPU proceso", [0.0], "%")
     let proc_hist: Map<u64, Vec<f64>> = Map.new()
     for p in snap.procs {
         let _ = proc_hist.insert(p.pid, [p.cpu_pct])
     }
-    // Collapse kthreadd (PID 2) by default so ~150 kernel threads do not bury user apps
     let initial_collapsed: Set<u64> = Set.new()
     let _ = initial_collapsed.insert(2)
     Model {
@@ -417,8 +524,14 @@ pub fn Model.from_snapshot(move snap: SystemSnapshot, move resolved: ThemeResolu
         watt_spark_data: move watt_spark
         disk_history: move disk_hist
         disk_spark_data: move disk_spark
+        disk_rw_history: move disk_rw_hist
+        disk_rw_chart_data: move disk_rw_chart
+        disk_rw_chart_state: hero.ChartState.new()
         net_history: move net_hist
         net_spark_data: move net_spark
+        net_rw_history: move net_rw_hist
+        net_rw_chart_data: move net_rw_chart
+        net_rw_chart_state: hero.ChartState.new()
         proc_cpu_hist: move proc_hist
         proc_spark_data: move proc_spark
         collapsed_tree: move initial_collapsed
@@ -430,7 +543,6 @@ pub fn Model.from_snapshot(move snap: SystemSnapshot, move resolved: ThemeResolu
 pub fn Model.new_demo() -> Model {
     let resolved = resolve_builtin_theme(.TokyoNight)
     let m = Model.from_snapshot(sample_demo_snapshot(), move resolved, false)
-    // Seed a realistic 6-sample trend ONLY for offline `--demo` preview
     let demo_cpu: Vec<CpuSample> = [
         CpuSample { total_pct: 19.0, user_pct: 15.0, sys_pct: 3.0, iowait_pct: 1.0, nice_pct: 0.0 },
         CpuSample { total_pct: 21.0, user_pct: 16.0, sys_pct: 4.0, iowait_pct: 1.0, nice_pct: 0.0 },
@@ -440,13 +552,15 @@ pub fn Model.new_demo() -> Model {
         m.snapshot.cpu.usage
     ]
     m.cpu_history = move demo_cpu
-    m.cpu_chart_data = build_cpu_chart_data(m.cpu_history.view_of(), 2, false, 0.0, m.theme)
     m.disk_history = [18.0, 24.0, 32.0, 29.0, 40.0]
     m.disk_spark_data = build_spark_data("Disco", m.disk_history.view_of(), " MB/s")
+    m.disk_rw_history = [(12.0, 6.0), (18.0, 8.0), (24.0, 10.0), (21.0, 9.0), (28.0, 12.0)]
     m.net_history = [1.8, 3.1, 4.4, 3.9, 4.8]
     m.net_spark_data = build_spark_data("Red", m.net_history.view_of(), " MB/s")
+    m.net_rw_history = [(1.4, 0.3), (2.5, 0.5), (3.8, 0.6), (3.2, 0.5), (4.2, 0.6)]
     m.watt_history = [13.9, 14.4, 15.2, 14.6, 14.8]
     m.watt_spark_data = build_spark_data("Consumo", m.watt_history.view_of(), " W")
+    rebuild_all_charts(mut m)
     m
 }
 
@@ -502,6 +616,18 @@ priv fn theme_choice_from_index(idx: u64) -> ThemeChoice {
     }
 }
 
+priv fn toggle_sort(cur: ProcSort, key: ProcSortKey) -> ProcSort {
+    if cur.key == key {
+        ProcSort { key, desc: !cur.desc }
+    } else {
+        let default_desc = match key {
+            .Name | .Origin | .Pid | .State | .Nice => false
+            _ => true
+        }
+        ProcSort { key, desc: default_desc }
+    }
+}
+
 /// Pure Elm-style state transition for all OmaTop messages.
 pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
@@ -511,18 +637,26 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 cmds.after(std.time.Duration { ns: s.refresh_ms.to_i64() * 1000000 }, .Tick)
             }
         }
-        .SelectMainView { nav } => {
-            s.main_view = if nav.index == 1 { .Processes } else { .Summary }
+        .SelectMainView { nav, is_split } => {
+            s.main_view = if is_split {
+                match nav.index { 1 => .Disk, 2 => .Network, _ => .Summary }
+            } else {
+                match nav.index { 1 => .Processes, 2 => .Disk, 3 => .Network, _ => .Summary }
+            }
             if nav.from_key { cmds.focus(nav.target) }
         }
-        .JumpToProcesses => {
-            s.main_view = .Processes
+        .JumpToProcesses => s.main_view = .Processes
+        .JumpToDisk => {
+            s.main_view = .Disk
+            s.disk_scroll = 0.0
+        }
+        .JumpToNetwork => {
+            s.main_view = .Network
+            s.net_scroll = 0.0
         }
         .SetHistoryMode { enabled } => {
             s.history_mode = enabled
-            if !enabled {
-                s.rewind_min = 0.0
-            }
+            if !enabled { s.rewind_min = 0.0 }
             s.cpu_chart_data = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms / 1000, s.history_mode, s.rewind_min, s.theme)
         }
         .SetRewindMin { minutes } => {
@@ -546,7 +680,7 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 let res = resolve_builtin_theme(choice)
                 s.theme = res.theme
                 s.theme_label = res.label
-                s.cpu_chart_data = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms / 1000, s.history_mode, s.rewind_min, s.theme)
+                rebuild_all_charts(mut s)
             }
         }
         .SelectThemeIndex { nav } => {
@@ -558,13 +692,11 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 let res = resolve_builtin_theme(choice)
                 s.theme = res.theme
                 s.theme_label = res.label
-                s.cpu_chart_data = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms / 1000, s.history_mode, s.rewind_min, s.theme)
+                rebuild_all_charts(mut s)
             }
             if nav.from_key { cmds.focus(nav.target) }
         }
-        .SetRefreshMs { ms } => {
-            s.refresh_ms = ms
-        }
+        .SetRefreshMs { ms } => s.refresh_ms = ms
         .SelectProcTab { nav } => {
             s.proc_tab = match nav.index { 1 => .Tree, 2 => .Pids, _ => .Apps }
             s.apps_scroll = 0.0
@@ -578,18 +710,40 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.tree_scroll = 0.0
         }
         .SortProcs { key } => {
-            if s.proc_sort.key == key {
-                s.proc_sort.desc = !s.proc_sort.desc
-            } else {
-                let default_desc = match key {
-                    .Name | .Origin | .Pid | .State | .Nice => false
-                    .Cpu | .Ram | .Virt => true
-                }
-                s.proc_sort = ProcSort { key, desc: default_desc }
-            }
+            s.proc_sort = toggle_sort(s.proc_sort, key)
             s.apps_scroll = 0.0
             s.pids_scroll = 0.0
         }
+        .SetDiskMode { nav } => {
+            s.disk_tab_mode = if nav.index == 1 { .Pids } else { .Apps }
+            s.disk_scroll = 0.0
+            if nav.from_key { cmds.focus(nav.target) }
+        }
+        .ToggleDiskActiveOnly => {
+            s.disk_active_only = !s.disk_active_only
+            s.disk_scroll = 0.0
+        }
+        .SortDiskProcs { key } => {
+            s.disk_sort = toggle_sort(s.disk_sort, key)
+            s.disk_scroll = 0.0
+        }
+        .ScrollDiskProcs { offset } => s.disk_scroll = offset
+        .DiskChartEvent { event } => s.disk_rw_chart_state.apply(event)
+        .SetNetMode { nav } => {
+            s.net_tab_mode = if nav.index == 1 { .Pids } else { .Apps }
+            s.net_scroll = 0.0
+            if nav.from_key { cmds.focus(nav.target) }
+        }
+        .ToggleNetActiveOnly => {
+            s.net_active_only = !s.net_active_only
+            s.net_scroll = 0.0
+        }
+        .SortNetProcs { key } => {
+            s.net_sort = toggle_sort(s.net_sort, key)
+            s.net_scroll = 0.0
+        }
+        .ScrollNetProcs { offset } => s.net_scroll = offset
+        .NetChartEvent { event } => s.net_rw_chart_state.apply(event)
         .OpenOriginMenu { rect, owner } => {
             if s.overlay == .OriginFilterMenu {
                 close_overlay(mut s, mut cmds)
@@ -605,6 +759,8 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.apps_scroll = 0.0
             s.tree_scroll = 0.0
             s.pids_scroll = 0.0
+            s.disk_scroll = 0.0
+            s.net_scroll = 0.0
             if s.overlay == .OriginFilterMenu {
                 close_overlay(mut s, mut cmds)
             }
@@ -612,9 +768,13 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ClearProcFilters => {
             s.proc_filter = .All
             s.search_query = ""
+            if s.main_view == .Disk { s.disk_active_only = false }
+            if s.main_view == .Network { s.net_active_only = false }
             s.apps_scroll = 0.0
             s.tree_scroll = 0.0
             s.pids_scroll = 0.0
+            s.disk_scroll = 0.0
+            s.net_scroll = 0.0
         }
         .ScrollApps { offset } => s.apps_scroll = offset
         .ScrollTree { offset } => s.tree_scroll = offset
@@ -624,6 +784,8 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.apps_scroll = 0.0
             s.tree_scroll = 0.0
             s.pids_scroll = 0.0
+            s.disk_scroll = 0.0
+            s.net_scroll = 0.0
         }
         .ToggleTreeNode { pid } => {
             if s.collapsed_tree.contains(pid) { let _ = s.collapsed_tree.remove(pid) }
@@ -631,6 +793,14 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .InspectPid { pid } => {
             s.selected_pid = pid
+            s.selected_app = ""
+            update_proc_spark(mut s, pid)
+            let owner = s.overlay_state.trigger
+            open_overlay(mut s, .ProcDrawer, owner, mut cmds)
+        }
+        .InspectApp { pid, app } => {
+            s.selected_pid = pid
+            s.selected_app = app
             update_proc_spark(mut s, pid)
             let owner = s.overlay_state.trigger
             open_overlay(mut s, .ProcDrawer, owner, mut cmds)
@@ -640,6 +810,7 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 close_overlay(mut s, mut cmds)
             } else {
                 s.selected_pid = pid
+                s.selected_app = ""
                 s.row_menu_pid = pid
                 if rect.w > 0.0 || rect.h > 0.0 {
                     s.row_menu_rect = rect

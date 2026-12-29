@@ -9,7 +9,7 @@ priv fn translate_fan_name(raw: str) -> str {
     raw.clone()
 }
 
-priv fn translate_net_state(st: str, iface: str) -> str {
+pub fn translate_net_state(st: str, iface: str) -> str {
     if st == "up" { return "Activa" }
     if st == "down" { return "Sin enlace" }
     if iface.starts_with("tailscale") || iface.starts_with("wg") || iface.starts_with("tun") {
@@ -120,9 +120,17 @@ pub fn draw_disk_card(s: Model, mut v: ui.View<Msg>) {
         v.row("disk_head", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
             hero.hero_icon(mut v, "ico", .HardDrive, 15.0, t.accent, "Disco")
             tip_text_label(s, mut v, "disk_t", "Disco", .DiskTitle, t, true)
-            v.spacer("sp", .Fill, .Hug)
             let cnt_lbl = if s.snapshot.disks.len() == 1 { "1 unidad" } else { "${s.snapshot.disks.len()} unidades" }
             hero.text(mut v, "cnt", cnt_lbl, t, hero.Text { size: t.font_xs, muted: true })
+            v.spacer("sp", .Fill, .Hug)
+            hero.button(
+                mut v,
+                "disk_go_procs",
+                "Ver procesos",
+                t,
+                hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.ArrowRight), trailing: true },
+                .JumpToDisk,
+            )
         }
 
         if s.snapshot.disks.is_empty() {
@@ -197,9 +205,17 @@ pub fn draw_network_card(s: Model, mut v: ui.View<Msg>) {
         v.row("net_head", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
             hero.hero_icon(mut v, "ico", .Wifi, 15.0, t.accent, "Red")
             tip_text_label(s, mut v, "net_t", "Red", .NetTitle, t, true)
-            v.spacer("sp", .Fill, .Hug)
             let cnt_lbl = if active_nets.len() == 1 { "1 activa" } else { "${active_nets.len()} activas" }
             hero.text(mut v, "cnt", cnt_lbl, t, hero.Text { size: t.font_xs, muted: true })
+            v.spacer("sp", .Fill, .Hug)
+            hero.button(
+                mut v,
+                "net_go_procs",
+                "Ver procesos",
+                t,
+                hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.ArrowRight), trailing: true },
+                .JumpToNetwork,
+            )
         }
 
         if active_nets.is_empty() {

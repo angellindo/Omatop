@@ -1,5 +1,5 @@
-/// Application shell: restrained Topbar with navigation tabs (<1400pt) + unified Energy pill,
-/// responsive 2-pane split (>=1400pt) or tabbed single-scroll workspace, and root overlay stack.
+/// Application shell: restrained Topbar with navigation tabs (`Resumen | Procesos | Disco | Red`),
+/// responsive 2-pane split (`>=1400pt`) or tabbed single-scroll workspace, and root overlay stack.
 namespace omatop
 
 priv fn energy_pill_label(s: Model) -> str {
@@ -26,7 +26,7 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let owner_base = v.scope_id()
     let is_split = v.width() >= 1400.0
-    let show_host = v.width() >= 740.0
+    let show_host = v.width() >= 840.0
     let bar_st = ui.Style {
         bg: .Some(hero.ink(t.surface_secondary))
         border: .Some(hero.ink(t.border))
@@ -56,13 +56,32 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
             )
         }
 
-        if !is_split {
-            let nav_idx: u64 = if s.main_view == .Processes { 1 } else { 0 }
-            let nav_items: [hero.Item; 2] = [
+        if is_split {
+            let nav_idx: u64 = match s.main_view {
+                .Disk => 1
+                .Network => 2
+                _ => 0
+            }
+            let nav_items: [hero.Item; 3] = [
                 hero.Item { key: "summary", label: "Resumen" },
-                hero.Item { key: "procs", label: "Procesos (${s.snapshot.procs.len()})" }
+                hero.Item { key: "disk", label: "Disco" },
+                hero.Item { key: "net", label: "Red" }
             ]
-            hero.tabs(mut v, "main_nav", nav_items, nav_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectMainView { nav } }
+            hero.tabs(mut v, "main_nav_split", nav_items, nav_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectMainView { nav, is_split: true } }
+        } else {
+            let nav_idx: u64 = match s.main_view {
+                .Summary => 0
+                .Processes => 1
+                .Disk => 2
+                .Network => 3
+            }
+            let nav_items: [hero.Item; 4] = [
+                hero.Item { key: "summary", label: "Resumen" },
+                hero.Item { key: "procs", label: "Procesos" },
+                hero.Item { key: "disk", label: "Disco" },
+                hero.Item { key: "net", label: "Red" }
+            ]
+            hero.tabs(mut v, "main_nav", nav_items, nav_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectMainView { nav, is_split: false } }
         }
 
         v.spacer("gap", .Fill, .Hug)
@@ -183,20 +202,34 @@ pub fn draw_app(s: Model, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(bg) }) { mut v =>
         v.col("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             draw_topbar(s, mut v)
-            if is_split {
-                let split_tr: [ui.GridTrack; 2] = [ui.GridTrack.Fixed { pt: 600.0 }, ui.GridTrack.Fr { n: 1.0 }]
-                v.grid("split_ws", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }, split_tr) { mut v =>
-                    draw_metrics_pane(s, mut v, false)
-                    v.col("procs_pane", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: 12.0, right: 12.0, bottom: 12.0, left: 0.0 } }) { mut v =>
-                        draw_processes_card(s, mut v, true)
+            match s.main_view {
+                .Disk => {
+                    v.col("disk_full", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0) }) { mut v =>
+                        draw_disk_tab_view(s, mut v)
                     }
                 }
-            } else if s.main_view == .Processes {
-                v.col("procs_full", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0) }) { mut v =>
-                    draw_processes_card(s, mut v, true)
+                .Network => {
+                    v.col("net_full", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0) }) { mut v =>
+                        draw_network_tab_view(s, mut v)
+                    }
                 }
-            } else {
-                draw_metrics_pane(s, mut v, true)
+                _ => {
+                    if is_split {
+                        let split_tr: [ui.GridTrack; 2] = [ui.GridTrack.Fixed { pt: 600.0 }, ui.GridTrack.Fr { n: 1.0 }]
+                        v.grid("split_ws", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }, split_tr) { mut v =>
+                            draw_metrics_pane(s, mut v, false)
+                            v.col("procs_pane", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: 12.0, right: 12.0, bottom: 12.0, left: 0.0 } }) { mut v =>
+                                draw_processes_card(s, mut v, true)
+                            }
+                        }
+                    } else if s.main_view == .Processes {
+                        v.col("procs_full", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0) }) { mut v =>
+                            draw_processes_card(s, mut v, true)
+                        }
+                    } else {
+                        draw_metrics_pane(s, mut v, true)
+                    }
+                }
             }
         }
         draw_overlay_stack(s, mut v)

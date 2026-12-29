@@ -1,4 +1,5 @@
-/// Processes collector slice: /proc/<pid>/*, systemd/cgroup v2 classification, cgroup grouping, and sorting.
+/// Processes collector slice: /proc/<pid>/*, systemd/cgroup v2 classification,
+/// per-process Disk I/O & per-socket Network telemetry, cgroup grouping, and multi-column sorting.
 namespace omatop
 
 @derive(Copy, Eq, Hash, Show)
@@ -31,6 +32,14 @@ pub enum ProcSortKey {
     Ram
     Virt
     Nice
+    DiskRead
+    DiskWrite
+    DiskTotal
+    DiskSyscalls
+    NetRx
+    NetTx
+    NetTotal
+    NetConns
 }
 
 @derive(Copy, Eq, Hash, Show)
@@ -58,13 +67,32 @@ pub struct ProcEntry {
     pub nice: i32
     pub threads: u64
     pub io_mbs: f64
+    pub disk_readable: bool = false
+    pub disk_read_mbs: f64 = 0.0
+    pub disk_write_mbs: f64 = 0.0
+    pub disk_total_mb: f64 = 0.0
+    pub disk_syscalls: u64 = 0
+    pub net_readable: bool = false
+    pub net_rx_mbs: f64 = 0.0
+    pub net_tx_mbs: f64 = 0.0
+    pub net_total_mb: f64 = 0.0
+    pub net_conns: u64 = 0
+    pub net_listen_conns: u64 = 0
+    pub net_proto: str = ""
+    pub net_sockets: Vec<ProcSocket> = []
     pub cpu_ticks: u64
     pub proc_count: u64 = 1
 }
 
 pub struct ProcTracker {
     pub prev_ticks: Map<u64, u64> = Map.new()
-    pub prev_io: Map<u64, u64> = Map.new()
+    pub prev_start_time: Map<u64, u64> = Map.new()
+    pub prev_disk_r: Map<u64, u64> = Map.new()
+    pub prev_disk_w: Map<u64, u64> = Map.new()
+    pub prev_disk_ops: Map<u64, u64> = Map.new()
+    pub prev_sock_rx: Map<str, u64> = Map.new()
+    pub prev_sock_tx: Map<str, u64> = Map.new()
+    pub cum_net_bytes: Map<u64, u64> = Map.new()
     pub prev_total_jiffies: u64 = 0
     pub uid_cache: Map<u64, str> = Map.new()
     pub uid_loaded: bool = false
@@ -118,11 +146,21 @@ pub fn proc_matches_query(p: ProcEntry, query: str) -> bool {
     let q = query.trim().lower()
     if q.is_empty() { return true }
     let pid_s = "${p.pid}"
-    p.name.lower().contains(q)
+    if p.name.lower().contains(q)
         || p.cgroup_app.lower().contains(q)
         || p.user.lower().contains(q)
+        || p.net_proto.lower().contains(q)
         || proc_kind_label(p.kind).lower().contains(q)
         || pid_s.contains(q)
+    {
+        return true
+    }
+    for sk in p.net_sockets {
+        if sk.peer.lower().contains(q) || sk.proto.lower().contains(q) {
+            return true
+        }
+    }
+    false
 }
 
 @derive(Copy)
@@ -136,12 +174,10 @@ pub struct ProcClassifyFlags {
 
 /// Pure classifier using Linux `/proc/<pid>/cgroup` (cgroup v2 + systemd/uwsm), UID, and kthread signals.
 pub fn classify_proc(cgroup_text: str, state: str, f: ProcClassifyFlags) -> ProcKind {
-    // 1. Kernel / core system threads (zombies also have empty cmdline, so exclude state "Z")
     if f.pid <= 2 || f.kthread || (f.cmdline_empty && state != "Z" && f.ppid <= 2) {
         return .System
     }
 
-    // Extract cgroup v2 path (`0::/...`)
     let cg_path = ""
     for line in cgroup_text.lines() {
         let tr = line.trim()
@@ -154,7 +190,6 @@ pub fn classify_proc(cgroup_text: str, state: str, f: ProcClassifyFlags) -> Proc
         }
     }
 
-    // 2. Containers & VMs (evaluate before .service so systemd inside containers stays Container)
     if cg_path.contains("docker-")
         || cg_path.contains("libpod-")
         || cg_path.contains("crio-")
@@ -165,12 +200,10 @@ pub fn classify_proc(cgroup_text: str, state: str, f: ProcClassifyFlags) -> Proc
         return .Container
     }
 
-    // 3. Flatpak / Snap sandboxes
     if cg_path.contains("app-flatpak-") || cg_path.contains("/snap.") {
         return .Flatpak
     }
 
-    // Find last systemd unit segment (`.service` or `.scope`)
     let last_unit = ""
     for seg in cg_path.split("/") {
         if seg.ends_with(".service") || seg.ends_with(".scope") {
@@ -178,7 +211,6 @@ pub fn classify_proc(cgroup_text: str, state: str, f: ProcClassifyFlags) -> Proc
         }
     }
 
-    // 4. User systemd manager (`user@<uid>.service/...`)
     if cg_path.contains("/user@") && cg_path.contains(".service/") {
         if last_unit == "init.scope" { return .UserService }
         if last_unit.starts_with("app-") || last_unit.ends_with(".scope") {
@@ -189,54 +221,76 @@ pub fn classify_proc(cgroup_text: str, state: str, f: ProcClassifyFlags) -> Proc
         }
     }
 
-    // 5. System slice (`system.slice/...`)
     if cg_path.starts_with("/system.slice/") || cg_path.contains("/system.slice/") {
         if last_unit.ends_with(".service") { return .SystemService }
         return .System
     }
 
-    // 6. Explicit root init.scope or root cgroup
     if cg_path == "/" || cg_path == "/init.scope" {
         return .System
     }
 
-    // 7. Interactive logind session scope (`session-N.scope`)
     if last_unit.starts_with("session-") && last_unit.ends_with(".scope") {
         return .App
     }
 
-    // 8. UID fallback
     if f.uid >= 1000 { .App } else { .System }
 }
 
-/// Extract human-readable application name from `/proc/<pid>/cgroup`.
+/// Strip trailing numeric instance ID (e.g. `-4120` in `zen-browser-4120`) from systemd app scopes.
+priv fn strip_scope_pid_suffix(name: str) -> str {
+    let idx = name.len()
+    while idx > 0 {
+        idx -= 1
+        let b = name.byte(idx)
+        if b == 45 { // '-'
+            if idx > 0 && idx + 1 < name.len() {
+                let tail = name[(idx + 1)..name.len()].clone()
+                if parse_u64_opt(tail).is_some() {
+                    return name[0..idx].clone()
+                }
+            }
+            break
+        }
+        if b < 48 || b > 57 { break }
+    }
+    name.clone()
+}
+
+/// Extract human-readable application name from the LAST meaningful systemd unit in `/proc/<pid>/cgroup`
+/// (never returning the enclosing `user@1000.service` manager!).
 pub fn parse_cgroup_app(cgroup_text: str, fallback_name: str) -> str {
+    let best = ""
     for line in cgroup_text.lines() {
         let trimmed = line.trim()
-        let segs = trimmed.split("/")
-        for seg in segs {
-            if seg.ends_with(".scope") || seg.ends_with(".service") {
-                let clean = if seg.starts_with("app-") {
-                    seg[4..seg.len()].clone()
-                } else {
-                    seg.clone()
-                }
-                let no_ext = clean.replace(".scope", "").replace(".service", "")
-                let base = match try no_ext.find("@") {
-                    .Ok(pos) => no_ext[0..pos].clone()
-                    .Err(_) => no_ext
-                }
-                if !base.is_empty() && !base.starts_with("init") && !base.starts_with("session-") {
-                    return base
-                }
+        let path = if trimmed.starts_with("0::") { trimmed[3..trimmed.len()].clone() } else { trimmed }
+        for seg in path.split("/") {
+            if !seg.ends_with(".scope") && !seg.ends_with(".service") { continue }
+            if seg.starts_with("user@") || seg == "init.scope" || seg.starts_with("session-") { continue }
+            let clean = if seg.starts_with("app-flatpak-") {
+                seg[12..seg.len()].clone()
+            } else if seg.starts_with("app-") {
+                seg[4..seg.len()].clone()
+            } else {
+                seg.clone()
+            }
+            let no_ext = clean.replace(".scope", "").replace(".service", "")
+            let base = match try no_ext.find("@") {
+                .Ok(pos) => no_ext[0..pos].clone()
+                .Err(_) => no_ext
+            }
+            let stripped = strip_scope_pid_suffix(base)
+            if !stripped.is_empty() {
+                best = move stripped
             }
         }
     }
-    fallback_name.clone()
+    if best.is_empty() { fallback_name.clone() } else { best }
 }
 
 /// Parse `/proc/<pid>/stat` safely even when `comm` contains spaces or parentheses.
-pub fn parse_proc_pid_stat(stat_text: str) -> Option<(str, str, u64, u64, i32, u64)> {
+/// Returns `(comm, state, ppid, ticks, nice, threads, start_time)`.
+pub fn parse_proc_pid_stat(stat_text: str) -> Option<(str, str, u64, u64, i32, u64, u64)> {
     let open = try stat_text.find("(")
     let .Ok(lp) = open else { return .None }
     let rp_opt: Option<u64> = .None
@@ -252,17 +306,19 @@ pub fn parse_proc_pid_stat(stat_text: str) -> Option<(str, str, u64, u64, i32, u
     let comm = stat_text[(lp + 1)..rp].clone()
     if rp + 2 >= stat_text.len() { return .None }
     let rest = split_ws(stat_text[(rp + 2)..stat_text.len()].clone())
-    if rest.len() < 18 { return .None }
+    if rest.len() < 20 { return .None }
     let state = rest[0].clone()
     let ppid = parse_u64_opt(rest[1]) ?? 0
     let utime = parse_u64_opt(rest[11]) ?? 0
     let stime = parse_u64_opt(rest[12]) ?? 0
     let nice_raw = parse_i64_opt(rest[16]) ?? 0
     let threads = parse_u64_opt(rest[17]) ?? 1
-    .Some((comm, state, ppid, utime + stime, nice_raw.to_i32(), threads))
+    let start_time = parse_u64_opt(rest[19]) ?? 0
+    .Some((comm, state, ppid, utime + stime, nice_raw.to_i32(), threads, start_time))
 }
 
-/// Group flat processes by their systemd cgroup application name, preserving origin classification.
+/// Group flat processes by their systemd cgroup application name, keeping stable lowest PID and
+/// aggregating CPU, RAM, Disk I/O, and Network cleanly without double-counting.
 pub fn group_processes_by_app(procs: [ProcEntry]) -> Vec<ProcEntry> {
     let by_app: Map<str, u64> = Map.new()
     let out: Vec<ProcEntry> = []
@@ -276,13 +332,34 @@ pub fn group_processes_by_app(procs: [ProcEntry]) -> Vec<ProcEntry> {
             cur.shr_mb += p.shr_mb
             cur.threads += p.threads
             cur.io_mbs += p.io_mbs
+            if p.disk_readable { cur.disk_readable = true }
+            cur.disk_read_mbs += p.disk_read_mbs
+            cur.disk_write_mbs += p.disk_write_mbs
+            cur.disk_total_mb += p.disk_total_mb
+            cur.disk_syscalls += p.disk_syscalls
+            if p.net_readable { cur.net_readable = true }
+            cur.net_rx_mbs += p.net_rx_mbs
+            cur.net_tx_mbs += p.net_tx_mbs
+            cur.net_total_mb += p.net_total_mb
+            cur.net_conns += p.net_conns
+            cur.net_listen_conns += p.net_listen_conns
+            if cur.net_proto.is_empty() && !p.net_proto.is_empty() {
+                cur.net_proto = p.net_proto.clone()
+            }
+            for sk in p.net_sockets {
+                if cur.net_sockets.len() >= 6 { break }
+                cur.net_sockets.push(sk.clone())
+            }
             cur.proc_count += 1
             if p.is_root { cur.is_root = true }
             if p.state == "R" || (p.state == "D" && cur.state != "R") {
                 cur.state = p.state.clone()
             }
-            if p.cpu_pct > 0.0 && p.pid < cur.pid {
+            // Stable representative PID (always the lowest PID in the app cgroup)
+            if p.pid < cur.pid {
                 cur.pid = p.pid
+                cur.ppid = p.ppid
+                cur.cmdline = p.cmdline.clone()
             }
             out[idx] = move cur
         } else {
@@ -307,6 +384,19 @@ pub fn group_processes_by_app(procs: [ProcEntry]) -> Vec<ProcEntry> {
                 nice: p.nice
                 threads: p.threads
                 io_mbs: p.io_mbs
+                disk_readable: p.disk_readable
+                disk_read_mbs: p.disk_read_mbs
+                disk_write_mbs: p.disk_write_mbs
+                disk_total_mb: p.disk_total_mb
+                disk_syscalls: p.disk_syscalls
+                net_readable: p.net_readable
+                net_rx_mbs: p.net_rx_mbs
+                net_tx_mbs: p.net_tx_mbs
+                net_total_mb: p.net_total_mb
+                net_conns: p.net_conns
+                net_listen_conns: p.net_listen_conns
+                net_proto: p.net_proto.clone()
+                net_sockets: p.net_sockets.clone()
                 cpu_ticks: p.cpu_ticks
                 proc_count: 1
             })
@@ -315,8 +405,18 @@ pub fn group_processes_by_app(procs: [ProcEntry]) -> Vec<ProcEntry> {
     out
 }
 
-/// Compare two process entries for sorting by any column, ascending or descending, with stable PID tie-break.
+/// Compare two process entries for sorting by any column.
+/// Unreadable (`—`) Disk/Network rows ALWAYS sort last regardless of ascending or descending order.
 pub fn proc_comes_before(a: ProcEntry, b: ProcEntry, sort: ProcSort) -> bool {
+    match sort.key {
+        .DiskRead | .DiskWrite | .DiskTotal | .DiskSyscalls => {
+            if a.disk_readable != b.disk_readable { return a.disk_readable }
+        }
+        .NetRx | .NetTx | .NetTotal => {
+            if a.net_readable != b.net_readable { return a.net_readable }
+        }
+        _ => ()
+    }
     let cmp: i32 = match sort.key {
         .Name => {
             let la = a.name.lower()
@@ -334,6 +434,14 @@ pub fn proc_comes_before(a: ProcEntry, b: ProcEntry, sort: ProcSort) -> bool {
         .Ram => if a.res_mb < b.res_mb - 0.05 { -1 } else if a.res_mb > b.res_mb + 0.05 { 1 } else { 0 }
         .Virt => if a.virt_mb < b.virt_mb - 0.05 { -1 } else if a.virt_mb > b.virt_mb + 0.05 { 1 } else { 0 }
         .Nice => if a.nice < b.nice { -1 } else if a.nice > b.nice { 1 } else { 0 }
+        .DiskRead => if a.disk_read_mbs < b.disk_read_mbs - 0.0001 { -1 } else if a.disk_read_mbs > b.disk_read_mbs + 0.0001 { 1 } else { 0 }
+        .DiskWrite => if a.disk_write_mbs < b.disk_write_mbs - 0.0001 { -1 } else if a.disk_write_mbs > b.disk_write_mbs + 0.0001 { 1 } else { 0 }
+        .DiskTotal => if a.disk_total_mb < b.disk_total_mb - 0.01 { -1 } else if a.disk_total_mb > b.disk_total_mb + 0.01 { 1 } else { 0 }
+        .DiskSyscalls => if a.disk_syscalls < b.disk_syscalls { -1 } else if a.disk_syscalls > b.disk_syscalls { 1 } else { 0 }
+        .NetRx => if a.net_rx_mbs < b.net_rx_mbs - 0.0001 { -1 } else if a.net_rx_mbs > b.net_rx_mbs + 0.0001 { 1 } else { 0 }
+        .NetTx => if a.net_tx_mbs < b.net_tx_mbs - 0.0001 { -1 } else if a.net_tx_mbs > b.net_tx_mbs + 0.0001 { 1 } else { 0 }
+        .NetTotal => if a.net_total_mb < b.net_total_mb - 0.01 { -1 } else if a.net_total_mb > b.net_total_mb + 0.01 { 1 } else { 0 }
+        .NetConns => if a.net_conns < b.net_conns { -1 } else if a.net_conns > b.net_conns { 1 } else { 0 }
     }
     if cmp != 0 {
         return if sort.desc { cmp > 0 } else { cmp < 0 }
@@ -377,19 +485,114 @@ priv fn load_uid_map(mut tr: ProcTracker) needs { std.sys.Fs } {
     }
 }
 
+priv struct PidNetAgg {
+    pub delta_rx_b: u64 = 0
+    pub delta_tx_b: u64 = 0
+    pub init_bytes: u64 = 0
+    pub has_bytes: bool = false
+    pub active_conns: u64 = 0
+    pub listen_conns: u64 = 0
+    pub proto_hint: str = ""
+    pub sockets: Vec<ProcSocket> = []
+}
+
+/// Aggregate parsed sockets per PID with per-socket byte deltas (immune to sibling socket closure!)
+/// and single-owner byte attribution (immune to shared-FD double counting!).
+pub fn aggregate_sockets_by_pid(
+    sockets: [ParsedSocket],
+    prev_sock_rx: Map<str, u64>,
+    prev_sock_tx: Map<str, u64>,
+) -> (Map<u64, PidNetAgg>, Map<str, u64>, Map<str, u64>) {
+    let by_pid: Map<u64, PidNetAgg> = Map.new()
+    let next_rx: Map<str, u64> = Map.new()
+    let next_tx: Map<str, u64> = Map.new()
+
+    for sk in sockets {
+        if sk.pids.is_empty() { continue }
+        let drx: u64 = 0
+        let dtx: u64 = 0
+        let is_new_sock = true
+        if sk.has_bytes {
+            let prx_opt: Option<u64> = try prev_sock_rx.get(sk.key)
+            if prx_opt is .Some(prx) {
+                is_new_sock = false
+                if sk.rx_bytes >= prx { drx = sk.rx_bytes - prx }
+            }
+            let ptx_opt: Option<u64> = try prev_sock_tx.get(sk.key)
+            if ptx_opt is .Some(ptx) {
+                is_new_sock = false
+                if sk.tx_bytes >= ptx { dtx = sk.tx_bytes - ptx }
+            }
+            let _ = next_rx.insert(sk.key.clone(), sk.rx_bytes)
+            let _ = next_tx.insert(sk.key.clone(), sk.tx_bytes)
+        }
+
+        let is_listen = sk.state == "LISTEN"
+        let hint = socket_port_hint(sk.proto, sk.local_addr, sk.peer_addr)
+        let disp_peer = socket_display_peer(sk.local_addr, sk.peer_addr)
+
+        for idx in 0..sk.pids.len() {
+            let pid = sk.pids[idx]
+            let prev_agg: Option<PidNetAgg> = try by_pid.get(pid)
+            let agg = match prev_agg {
+                .Some(a) => a.clone()
+                .None => PidNetAgg {}
+            }
+            if is_listen { agg.listen_conns += 1 } else { agg.active_conns += 1 }
+            // Credit bytes only to the primary owning PID so shared FDs never double-count in App grouping
+            if idx == 0 && sk.has_bytes {
+                agg.has_bytes = true
+                agg.delta_rx_b += drx
+                agg.delta_tx_b += dtx
+                if is_new_sock {
+                    agg.init_bytes += sk.rx_bytes + sk.tx_bytes
+                }
+            }
+            if agg.proto_hint.is_empty() || (!is_listen && agg.active_conns == 1) {
+                agg.proto_hint = hint.clone()
+            }
+            if agg.sockets.len() < 6 {
+                agg.sockets.push(ProcSocket {
+                    proto: sk.proto.clone()
+                    peer: disp_peer.clone()
+                    state: sk.state.clone()
+                    rx_mb: sk.rx_bytes.to_f64() / 1048576.0
+                    tx_mb: sk.tx_bytes.to_f64() / 1048576.0
+                })
+            }
+            let _ = by_pid.insert(pid, move agg)
+        }
+    }
+
+    (by_pid, next_rx, next_tx)
+}
+
 pub fn collect_procs_snapshot(
     mut tr: ProcTracker,
     total_jiffies: u64,
     core_count: u64,
     dt_sec: f64,
-) -> Vec<ProcEntry> needs { std.sys.Fs } {
+) -> (Vec<ProcEntry>, bool) needs { std.sys.Fs, std.sys.Process } {
     load_uid_map(mut tr)
     let out: Vec<ProcEntry> = []
     let entries = match try std.sys.Fs.list("/proc") {
         .Ok(e) => e
-        .Err(_) => return out
+        .Err(_) => return (out, false)
     }
+    let (raw_sockets, ss_available) = collect_proc_sockets()
+    let (net_by_pid, next_sock_rx, next_sock_tx) = aggregate_sockets_by_pid(
+        raw_sockets.view_of(),
+        tr.prev_sock_rx,
+        tr.prev_sock_tx,
+    )
     let djiffies = if total_jiffies > tr.prev_total_jiffies { total_jiffies - tr.prev_total_jiffies } else { 0 }
+
+    let next_ticks: Map<u64, u64> = Map.new()
+    let next_start: Map<u64, u64> = Map.new()
+    let next_disk_r: Map<u64, u64> = Map.new()
+    let next_disk_w: Map<u64, u64> = Map.new()
+    let next_disk_ops: Map<u64, u64> = Map.new()
+    let next_cum_net: Map<u64, u64> = Map.new()
 
     for entry in entries {
         let pid_opt = parse_u64_opt(entry.name)
@@ -397,16 +600,23 @@ pub fn collect_procs_snapshot(
         let pdir = "/proc/$pid"
         let stat_txt = read_file_trimmed("$pdir/stat") ?? continue
         let parsed = parse_proc_pid_stat(stat_txt)
-        let .Some((comm, state, ppid, ticks, nice, threads)) = parsed else { continue }
+        let .Some((comm, state, ppid, ticks, nice, threads, start_time)) = parsed else { continue }
 
-        let cpu_pct = if djiffies > 0 {
+        // Detect PID reuse via start_time so reused PIDs never emit bogus delta spikes
+        let same_proc = match tr.prev_start_time.lookup(pid) {
+            .Some(prev_st) => prev_st == start_time
+            .None => false
+        }
+        let _ = next_start.insert(pid, start_time)
+
+        let cpu_pct = if same_proc && djiffies > 0 {
             if tr.prev_ticks.lookup(pid) is .Some(pt) {
                 if ticks >= pt {
                     ((ticks - pt).to_f64() / djiffies.to_f64()) * 100.0 * core_count.to_f64()
                 } else { 0.0 }
             } else { 0.0 }
         } else { 0.0 }
-        tr.prev_ticks.insert(pid, ticks)
+        let _ = next_ticks.insert(pid, ticks)
 
         let res_mb = 0.0
         let virt_mb = 0.0
@@ -463,21 +673,67 @@ pub fn collect_procs_snapshot(
         let cgroup_app = if cg_raw.is_empty() { comm.clone() } else { parse_cgroup_app(cg_raw, comm) }
         let kind = classify_proc(cg_raw, state, ProcClassifyFlags { uid, pid, ppid, kthread, cmdline_empty })
 
-        let io_mbs = 0.0
+        // Per-process physical Disk I/O (`/proc/<pid>/io`)
+        let disk_readable = false
+        let disk_read_mbs = 0.0
+        let disk_write_mbs = 0.0
+        let disk_total_mb = 0.0
+        let disk_syscalls: u64 = 0
         if read_file_trimmed("$pdir/io") is .Some(iot) {
-            let io_bytes: u64 = 0
-            for line in iot.lines() {
-                let parts = split_ws(line)
-                if parts.len() >= 2 && (parts[0] == "read_bytes:" || parts[0] == "write_bytes:") {
-                    io_bytes += parse_u64_opt(parts[1]) ?? 0
+            disk_readable = true
+            let (rb, wb, ops) = parse_proc_io_text(iot)
+            disk_total_mb = (rb + wb).to_f64() / 1048576.0
+            if same_proc && dt_sec > 0.05 {
+                if tr.prev_disk_r.lookup(pid) is .Some(pr) {
+                    if rb >= pr { disk_read_mbs = (rb - pr).to_f64() / (1048576.0 * dt_sec) }
+                }
+                if tr.prev_disk_w.lookup(pid) is .Some(pw) {
+                    if wb >= pw { disk_write_mbs = (wb - pw).to_f64() / (1048576.0 * dt_sec) }
+                }
+                if tr.prev_disk_ops.lookup(pid) is .Some(po) {
+                    if ops >= po { disk_syscalls = ((ops - po).to_f64() / dt_sec + 0.5).to_u64() }
                 }
             }
-            if tr.prev_io.lookup(pid) is .Some(prev_io) {
-                if dt_sec > 0.05 && io_bytes >= prev_io {
-                    io_mbs = (io_bytes - prev_io).to_f64() / (1048576.0 * dt_sec)
+            let _ = next_disk_r.insert(pid, rb)
+            let _ = next_disk_w.insert(pid, wb)
+            let _ = next_disk_ops.insert(pid, ops)
+        }
+        let io_mbs = disk_read_mbs + disk_write_mbs
+
+        // Per-process Network telemetry (monotonic session total + per-socket rate deltas)
+        let net_readable = false
+        let net_rx_mbs = 0.0
+        let net_tx_mbs = 0.0
+        let net_total_mb = 0.0
+        let net_conns: u64 = 0
+        let net_listen_conns: u64 = 0
+        let net_proto = ""
+        let net_sockets: Vec<ProcSocket> = []
+        let prev_cum: u64 = if same_proc { tr.cum_net_bytes.lookup(pid) ?? 0 } else { 0 }
+        let agg_opt: Option<PidNetAgg> = try net_by_pid.get(pid)
+        if agg_opt is .Some(agg) {
+            net_conns = agg.active_conns
+            net_listen_conns = agg.listen_conns
+            net_proto = agg.proto_hint.clone()
+            net_sockets = agg.sockets.clone()
+            if agg.has_bytes {
+                net_readable = true
+                let new_cum = prev_cum + agg.init_bytes + agg.delta_rx_b + agg.delta_tx_b
+                let _ = next_cum_net.insert(pid, new_cum)
+                net_total_mb = new_cum.to_f64() / 1048576.0
+                if dt_sec > 0.05 {
+                    net_rx_mbs = agg.delta_rx_b.to_f64() / (1048576.0 * dt_sec)
+                    net_tx_mbs = agg.delta_tx_b.to_f64() / (1048576.0 * dt_sec)
                 }
+            } else if prev_cum > 0 {
+                net_readable = true
+                let _ = next_cum_net.insert(pid, prev_cum)
+                net_total_mb = prev_cum.to_f64() / 1048576.0
             }
-            tr.prev_io.insert(pid, io_bytes)
+        } else if prev_cum > 0 {
+            net_readable = true
+            let _ = next_cum_net.insert(pid, prev_cum)
+            net_total_mb = prev_cum.to_f64() / 1048576.0
         }
 
         out.push(ProcEntry {
@@ -485,10 +741,20 @@ pub fn collect_procs_snapshot(
             is_root: uid == 0
             kthread, kind, cgroup_app, state,
             cpu_pct, res_mb, virt_mb, shr_mb, nice, threads, io_mbs,
+            disk_readable, disk_read_mbs, disk_write_mbs, disk_total_mb, disk_syscalls,
+            net_readable, net_rx_mbs, net_tx_mbs, net_total_mb, net_conns, net_listen_conns, net_proto, net_sockets,
             cpu_ticks: ticks, proc_count: 1
         })
     }
 
+    tr.prev_ticks = move next_ticks
+    tr.prev_start_time = move next_start
+    tr.prev_disk_r = move next_disk_r
+    tr.prev_disk_w = move next_disk_w
+    tr.prev_disk_ops = move next_disk_ops
+    tr.prev_sock_rx = move next_sock_rx
+    tr.prev_sock_tx = move next_sock_tx
+    tr.cum_net_bytes = move next_cum_net
     tr.prev_total_jiffies = total_jiffies
-    out
+    (out, ss_available)
 }

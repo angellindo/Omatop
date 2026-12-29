@@ -10,6 +10,18 @@ test "app state transitions: views, drawers, priority modal, confirmation dialog
 
     update_model(mut m, .JumpToProcesses, mut cmds)
     assert(m.main_view == .Processes)
+    update_model(mut m, .JumpToDisk, mut cmds)
+    assert(m.main_view == .Disk)
+    update_model(mut m, .ToggleDiskActiveOnly, mut cmds)
+    assert(!m.disk_active_only)
+    update_model(mut m, .SortDiskProcs { key: .DiskWrite }, mut cmds)
+    assert(m.disk_sort.key == .DiskWrite)
+    update_model(mut m, .JumpToNetwork, mut cmds)
+    assert(m.main_view == .Network)
+    update_model(mut m, .ToggleNetActiveOnly, mut cmds)
+    assert(!m.net_active_only)
+    update_model(mut m, .SortNetProcs { key: .NetConns }, mut cmds)
+    assert(m.net_sort.key == .NetConns)
 
     update_model(mut m, .OpenOverlay { kind: .BatteryDrawer, owner: ui.Id.none() }, mut cmds)
     assert(m.overlay == .BatteryDrawer)
@@ -17,9 +29,16 @@ test "app state transitions: views, drawers, priority modal, confirmation dialog
     update_model(mut m, .OpenOverlay { kind: .SensorsDrawer, owner: ui.Id.none() }, mut cmds)
     assert(m.overlay == .SensorsDrawer)
 
+    update_model(mut m, .InspectApp { pid: 4120, app: "Zen Browser" }, mut cmds)
+    assert(m.overlay == .ProcDrawer)
+    if find_selected_proc(m) is .Some(zen) {
+        assert(zen.proc_count == 2)
+        assert(zen.disk_read_mbs > 14.0)
+    }
     update_model(mut m, .InspectPid { pid: 4120 }, mut cmds)
     assert(m.overlay == .ProcDrawer)
     assert(m.selected_pid == 4120)
+    assert(m.selected_app.is_empty())
 
     update_model(mut m, .InspectPid { pid: 1084 }, mut cmds)
     assert(m.selected_pid == 1084)
@@ -75,4 +94,11 @@ test "native UI harness renders responsive split, Processes tab, Tree view, Popo
     update_model(mut h.model, .OpenOverlay { kind: .SensorsDrawer, owner: ui.Id.none() }, mut cmds)
     h.redraw()
     assert(h.model.overlay == .SensorsDrawer)
+    update_model(mut h.model, .CloseOverlay, mut cmds)
+    update_model(mut h.model, .JumpToDisk, mut cmds)
+    h.redraw()
+    assert(h.model.main_view == .Disk)
+    update_model(mut h.model, .JumpToNetwork, mut cmds)
+    h.redraw()
+    assert(h.model.main_view == .Network)
 }

@@ -57,7 +57,7 @@ All `.blood` files under `src/` share `namespace omatop` without child `package.
     ├── memory/                 # /proc/meminfo + Memory/Swap card + memory_tests
     ├── hardware/               # Suspend-safe DRM GPUs, Disks, Network, HWMON fans & thermal sensors + views
     ├── battery/                # ALL power_supply, powercap RAPL, platform_profile, UPower + Battery `hero.drawer` + battery_tests
-    ├── processes/              # /proc/<pid>/*, cgroup grouper, parent->child tree, POSIX control, table, overlays + processes_tests
+    ├── processes/              # /proc/<pid>/*, net_io (`ss`), cgroup grouper, tree, control, table, disk_view, net_view, overlays + processes_tests
     └── shared/                 # Used by 3+ slices only: format, fs_helpers, theme (+ theme_tests), tooltips
 ```
 

@@ -72,17 +72,20 @@ pub fn draw_row_menu_trigger(
     }
 }
 
-priv fn draw_sort_header(
+/// Reusable sortable column header used across `Procesos`, `Disco`, and `Red`.
+pub fn draw_sortable_header(
     s: Model,
     mut v: ui.View<Msg>,
     key: str,
     label: str,
+    sort: ProcSort,
     col_key: ProcSortKey,
     tip: TipId,
     right_align: bool,
     t: hero.theme.Theme,
+    move click_msg: Msg,
 ) {
-    let active = s.proc_sort.key == col_key
+    let active = sort.key == col_key
     let hov_st = ui.Style { hover_bg: .Some(hero.ink(t.fill)), radius: 4.0 }
 
     v.row(key, ui.Box {
@@ -94,21 +97,34 @@ priv fn draw_sort_header(
         style: v.style(hov_st)
     }) { mut v =>
         if right_align && active {
-            let ico: hero.theme.IconName = if s.proc_sort.desc { .ArrowDown } else { .ArrowUp }
+            let ico: hero.theme.IconName = if sort.desc { .ArrowDown } else { .ArrowUp }
             hero.hero_icon(mut v, "sico", ico, 12.0, t.accent, "")
         }
         tip_text_label(s, mut v, "lbl", label, tip, t, active)
         if !right_align && active {
-            let ico: hero.theme.IconName = if s.proc_sort.desc { .ArrowDown } else { .ArrowUp }
+            let ico: hero.theme.IconName = if sort.desc { .ArrowDown } else { .ArrowUp }
             hero.hero_icon(mut v, "sico", ico, 12.0, t.accent, "")
         }
     }
     v.on_input { move e =>
         match e.kind {
-            .Down { button: .Left, .. } => .Send(.SortProcs { key: col_key })
+            .Down { button: .Left, .. } => .Send(click_msg.clone())
             _ => .Pass
         }
     }
+}
+
+priv fn draw_sort_header(
+    s: Model,
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    col_key: ProcSortKey,
+    tip: TipId,
+    right_align: bool,
+    t: hero.theme.Theme,
+) {
+    draw_sortable_header(s, mut v, key, label, s.proc_sort, col_key, tip, right_align, t, .SortProcs { key: col_key })
 }
 
 priv fn draw_static_header(
@@ -251,7 +267,7 @@ priv fn draw_table_header_row(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme
     }
 }
 
-priv fn row_surface_style(t: hero.theme.Theme, selected: bool) -> ui.Style {
+pub fn row_surface_style(t: hero.theme.Theme, selected: bool) -> ui.Style {
     let bg_col = if selected { rgba_with_alpha(t.accent, 0.14) } else { t.surface_secondary }
     ui.Style {
         bg: .Some(hero.ink(bg_col))
@@ -272,7 +288,7 @@ priv fn filtered_sorted_list(raw: [ProcEntry], s: Model) -> Vec<ProcEntry> {
     out
 }
 
-priv fn flat_list_at(total: u64, raw_offset: f32, view_h: f32) -> (ui.ListAt, f32) {
+pub fn flat_list_at(total: u64, raw_offset: f32, view_h: f32) -> (ui.ListAt, f32) {
     let stride = table_row_stride()
     let max_off = std.f32.max(0.0, total.to_f32() * stride - view_h)
     let offset = std.f32.clamp(raw_offset, 0.0, max_off)
@@ -291,15 +307,20 @@ priv fn flat_list_at(total: u64, raw_offset: f32, view_h: f32) -> (ui.ListAt, f3
     (at, max_off)
 }
 
-priv fn draw_empty_procs(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme) {
-    let has_filter = s.proc_filter != .All || !s.search_query.trim().is_empty()
+pub fn draw_empty_procs(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme) {
+    let active_toggle_on = (s.main_view == .Disk && s.disk_active_only) || (s.main_view == .Network && s.net_active_only)
+    let has_filter = s.proc_filter != .All || !s.search_query.trim().is_empty() || active_toggle_on
     hero.empty_state(
         mut v,
         "empty_procs",
         t,
         hero.EmptyState {
             title: "Sin coincidencias"
-            description: "Ningún proceso coincide con el filtro actual."
+            description: if active_toggle_on {
+                "No hay procesos con actividad en este intervalo. Desactiva el filtro o limpia la búsqueda."
+            } else {
+                "Ningún proceso coincide con el filtro actual."
+            }
             icon: .Some(.Search)
         },
     ) { mut v =>
@@ -354,7 +375,7 @@ priv fn draw_virtual_apps_rows(
                         ]
                         v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tr) { mut v =>
                             v.row("nc", ui.Box { w: .Fill, h: .Fill, gap: 5.0, align: .Center }) { mut v =>
-                                hero.link(mut v, "nm", p.name, .Default, false, t, .InspectPid { pid: p.pid })
+                                hero.link(mut v, "nm", p.name, .Default, false, t, .InspectApp { pid: p.pid, app: p.cgroup_app.clone() })
                                 if !count_tag.is_empty() {
                                     hero.text(mut v, "cnt", count_tag, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                                 }
@@ -382,7 +403,7 @@ priv fn draw_virtual_apps_rows(
                         ]
                         v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tr) { mut v =>
                             v.row("nc", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
-                                hero.link(mut v, "nm", p.name, .Default, false, t, .InspectPid { pid: p.pid })
+                                hero.link(mut v, "nm", p.name, .Default, false, t, .InspectApp { pid: p.pid, app: p.cgroup_app.clone() })
                                 if !count_tag.is_empty() {
                                     hero.text(mut v, "cnt", count_tag, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                                 }
@@ -531,15 +552,22 @@ priv fn proc_filter_label(f: ProcKindFilter) -> str {
     }
 }
 
-priv fn count_by_filter(procs: [ProcEntry], f: ProcKindFilter) -> u64 {
+priv fn count_by_filter(procs: [ProcEntry], s: Model, f: ProcKindFilter) -> u64 {
     let n: u64 = 0
     for p in procs {
-        if proc_matches_filter(p, f) { n += 1 }
+        if !proc_matches_filter(p, f) || !proc_matches_query(p, s.search_query) { continue }
+        if s.main_view == .Disk && s.disk_active_only {
+            if !p.disk_readable || p.disk_read_mbs + p.disk_write_mbs <= 0.0005 { continue }
+        }
+        if s.main_view == .Network && s.net_active_only {
+            if p.net_conns == 0 && (!p.net_readable || p.net_rx_mbs + p.net_tx_mbs <= 0.0005) { continue }
+        }
+        n += 1
     }
     n
 }
 
-priv fn draw_origin_selector_trigger(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme) {
+pub fn draw_origin_selector_trigger(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme) {
     let open = s.overlay == .OriginFilterMenu
     let owner = v.scope_id().child("orig_sel").child("action")
     hero.button_with_target(
@@ -568,7 +596,12 @@ priv fn draw_origin_selector_trigger(s: Model, mut v: ui.View<Msg>, t: hero.them
 /// Root-mounted viewport-clamped Origin filter popover with live counts and checkmarks (zero clipping).
 pub fn draw_origin_filter_popover(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
-    let src = if s.proc_tab == .Apps { s.snapshot.apps.view_of() } else { s.snapshot.procs.view_of() }
+    let use_apps = match s.main_view {
+        .Disk => s.disk_tab_mode == .Apps
+        .Network => s.net_tab_mode == .Apps
+        _ => s.proc_tab == .Apps
+    }
+    let src = if use_apps { s.snapshot.apps.view_of() } else { s.snapshot.procs.view_of() }
     let mw = std.f32.min(228.0, std.f32.max(180.0, v.width() - 24.0))
     hero.popover(
         mut v,
@@ -597,7 +630,7 @@ pub fn draw_origin_filter_popover(s: Model, mut v: ui.View<Msg>) {
                 mut v,
                 "fo_$i",
                 proc_filter_label(f),
-                "${count_by_filter(src, f)}",
+                "${count_by_filter(src, s, f)}",
                 ico,
                 tone,
                 t,

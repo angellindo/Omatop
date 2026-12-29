@@ -49,12 +49,13 @@ pub fn draw_row_action_menu(s: Model, mut v: ui.View<Msg>) {
 
 pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
-    let proc_opt = find_proc_by_pid(s.snapshot, s.selected_pid)
+    let proc_opt = find_selected_proc(s)
     let .Some(p) = proc_opt else { return }
     let parent_opt = find_proc_by_pid(s.snapshot, p.ppid)
     let dw = std.f32.min(400.0, std.f32.max(290.0, v.width() - 32.0))
     let owner = s.overlay_state.trigger
     let paused = p.state == "T"
+    let is_app_agg = !s.selected_app.is_empty() && p.proc_count > 1
 
     hero.drawer(
         mut v,
@@ -69,7 +70,12 @@ pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
             v.row("badges", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                 hero.chip(mut v, "org", proc_kind_label(p.kind), t, hero.Chip { color: proc_kind_tone(p.kind), size: .Sm })
                 hero.chip(mut v, "st", state_chip_label(p.state), t, hero.Chip { color: state_tone(p.state), size: .Sm })
-                hero.text(mut v, "usr", "${p.user} · PID ${p.pid}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                let id_lbl = if is_app_agg {
+                    "${p.user} · PID principal ${p.pid} (${p.proc_count} proc.)"
+                } else {
+                    "${p.user} · PID ${p.pid}"
+                }
+                hero.text(mut v, "usr", id_lbl, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
             }
 
             v.col("spark_box", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
@@ -104,9 +110,45 @@ pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
                     hero.text(mut v, "v", nice_description(p.nice), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                 }
                 v.row("r3", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                    hero.text(mut v, "l", "Hilos · Disco E/S", t, hero.Text { size: t.font_xs, muted: true })
+                    tip_text_label(s, mut v, "l", "Disco (Lect. · Escr.)", .ColDiskRead, t, false)
                     v.spacer("sp", .Fill, .Hug)
-                    hero.text(mut v, "v", "${p.threads} · ${fmt_rate_mbs(p.io_mbs)}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+                    let io_s = if p.disk_readable {
+                        "${fmt_rate_mbs(p.disk_read_mbs)} · ${fmt_rate_mbs(p.disk_write_mbs)}"
+                    } else { "—" }
+                    hero.text(mut v, "v", io_s, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+                }
+                v.row("r3b", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    tip_text_label(s, mut v, "l", "Disco total · Syscalls", .ColDiskTotal, t, false)
+                    v.spacer("sp", .Fill, .Hug)
+                    let tot_io_s = if p.disk_readable {
+                        "${fmt_mb(p.disk_total_mb)} · ${p.disk_syscalls}/s"
+                    } else { "—" }
+                    hero.text(mut v, "v", tot_io_s, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+                }
+                v.row("r3c", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    tip_text_label(s, mut v, "l", "Red (Desc. · Sub.)", .ColNetRx, t, false)
+                    v.spacer("sp", .Fill, .Hug)
+                    let net_unknown = !p.net_readable && (p.is_root || !s.snapshot.ss_available)
+                    let net_s = if p.net_readable {
+                        "${fmt_rate_mbs(p.net_rx_mbs)} · ${fmt_rate_mbs(p.net_tx_mbs)}"
+                    } else if net_unknown {
+                        "—"
+                    } else if p.net_conns > 0 {
+                        "${p.net_conns} sockets"
+                    } else { "0 B/s" }
+                    hero.text(mut v, "v", net_s, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+                }
+                v.row("r3d", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    tip_text_label(s, mut v, "l", "Hilos · Sockets", .ColNetConns, t, false)
+                    v.spacer("sp", .Fill, .Hug)
+                    let socks_lbl = if !p.net_readable && (p.is_root || !s.snapshot.ss_available) && p.net_conns == 0 && p.net_listen_conns == 0 {
+                        "${p.threads} hilos · —"
+                    } else if p.net_listen_conns > 0 {
+                        "${p.threads} hilos · ${p.net_conns} act. / ${p.net_listen_conns} listen"
+                    } else {
+                        "${p.threads} hilos · ${p.net_conns} conex."
+                    }
+                    hero.text(mut v, "v", socks_lbl, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                 }
                 v.row("r4", ui.Box { w: .Fill, align: .Center }) { mut v =>
                     hero.text(mut v, "l", "Proceso padre", t, hero.Text { size: t.font_xs, muted: true })
@@ -114,6 +156,29 @@ pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
                     match parent_opt {
                         .Some(par) => hero.link(mut v, "par_lnk", "${par.name} (${par.pid})", .Accent, false, t, .InspectPid { pid: par.pid })
                         .None => hero.text(mut v, "par_root", "Raíz (${p.ppid})", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                    }
+                }
+            }
+
+            if !p.net_sockets.is_empty() {
+                let total_socks = p.net_conns + p.net_listen_conns
+                v.col("socks_box", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
+                    hero.text(mut v, "st", "Conexiones (${total_socks})", t, hero.Text { size: t.font_xs, muted: true })
+                    for i in 0..p.net_sockets.len() {
+                        let sk = p.net_sockets[i]
+                        let bytes_s = if sk.rx_mb + sk.tx_mb >= 0.05 {
+                            "↓${fmt_mb(sk.rx_mb)} ↑${fmt_mb(sk.tx_mb)} · ${sk.state}"
+                        } else {
+                            sk.state.clone()
+                        }
+                        v.row_ix(i, ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                            hero.text(mut v, "sp", "${sk.proto} ${sk.peer}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+                            v.spacer("spg", .Fill, .Hug)
+                            hero.text(mut v, "ss", bytes_s, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                        }
+                    }
+                    if total_socks > p.net_sockets.len() {
+                        hero.text(mut v, "smore", "+${total_socks - p.net_sockets.len()} conexiones más", t, hero.Text { size: t.font_xs, muted: true })
                     }
                 }
             }

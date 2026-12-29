@@ -51,6 +51,18 @@ pub enum TipId {
     ColShr
     ColNice
     ColActions
+    TabDisk
+    TabNet
+    ColDiskRead
+    ColDiskWrite
+    ColDiskTotal
+    ColDiskSyscalls
+    ColNetRx
+    ColNetTx
+    ColNetTotal
+    ColNetConns
+    DiskActiveOnly
+    NetActiveOnly
     BatDrawerTitle
     BatThreshold
     BatHealth
@@ -119,6 +131,18 @@ pub fn tip_text(id: TipId) -> str {
         .ColShr => "Memoria Compartida (SHR): librerías compartidas en RAM entre varias apps sin duplicarse."
         .ColNice => "Prioridad (Nice / NI): escala de -20 (máxima prioridad) a +19 (segundo plano). Menor número = más prioridad."
         .ColActions => "Menú de acciones: permite ver detalles, cambiar prioridad (Nice), pausar, cerrar o forzar cierre."
+        .TabDisk => "Disco y E/S por proceso: muestra qué aplicaciones y procesos leen o escriben activamente en tus unidades."
+        .TabNet => "Red y tráfico por proceso: muestra el ancho de banda y las conexiones TCP/UDP abiertas por cada aplicación."
+        .ColDiskRead => "Lectura/s: datos leídos físicamente desde el disco por segundo por este proceso."
+        .ColDiskWrite => "Escritura/s: datos escritos físicamente en el disco por segundo por este proceso."
+        .ColDiskTotal => "Total E/S: volumen acumulado de lecturas y escrituras físicas realizadas por el proceso."
+        .ColDiskSyscalls => "Syscalls E/S: llamadas de lectura/escritura por segundo (incluye caché y tuberías; las columnas de MB/s solo miden disco físico)."
+        .ColNetRx => "Descarga (RX): velocidad de datos recibidos por segundo en los sockets TCP de este proceso."
+        .ColNetTx => "Subida (TX): velocidad de datos enviados por segundo en los sockets TCP de este proceso."
+        .ColNetTotal => "Total Red: volumen acumulado de datos recibidos y enviados por los sockets activos del proceso."
+        .ColNetConns => "Conexiones: cantidad de sockets TCP y UDP abiertos actualmente por el proceso."
+        .DiskActiveOnly => "Filtra la tabla para mostrar únicamente procesos con actividad real de lectura o escritura en disco."
+        .NetActiveOnly => "Filtra la tabla para mostrar únicamente procesos con tráfico de red o sockets activos."
         .BatDrawerTitle => "Batería y Energía: todas las mediciones detectadas de power_supply, hwmon, powercap y UPower."
         .BatThreshold => "Umbrales de carga: límites de inicio y fin configurados en firmware para proteger la vida útil de la batería."
         .BatHealth => "Salud de celdas: porcentaje de capacidad original de fábrica que conserva la batería (energy_full / energy_full_design)."

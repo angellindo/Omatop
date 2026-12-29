@@ -1,0 +1,243 @@
+/// Pure parsers and host collector for per-process Disk I/O (`/proc/<pid>/io`) and
+/// per-process Network sockets/traffic (`ss -tinpaH` + `ss -unpaH`).
+namespace omatop
+
+pub struct ProcSocket {
+    pub proto: str
+    pub peer: str
+    pub state: str
+    pub rx_mb: f64 = 0.0
+    pub tx_mb: f64 = 0.0
+}
+
+pub struct ParsedSocket {
+    pub key: str
+    pub proto: str
+    pub state: str
+    pub local_addr: str
+    pub peer_addr: str
+    pub rx_bytes: u64 = 0
+    pub tx_bytes: u64 = 0
+    pub has_bytes: bool = false
+    pub pids: Vec<u64> = []
+}
+
+/// Pure parser for Linux `/proc/<pid>/io` text.
+/// Returns `(read_bytes, write_bytes, syscr + syscw)`.
+pub fn parse_proc_io_text(text: str) -> (u64, u64, u64) {
+    let rbytes: u64 = 0
+    let wbytes: u64 = 0
+    let ops: u64 = 0
+    for line in text.lines() {
+        let parts = split_ws(line)
+        if parts.len() < 2 { continue }
+        match parts[0] {
+            "read_bytes:" => rbytes = parse_u64_opt(parts[1]) ?? 0
+            "write_bytes:" => wbytes = parse_u64_opt(parts[1]) ?? 0
+            "syscr:" => ops += parse_u64_opt(parts[1]) ?? 0
+            "syscw:" => ops += parse_u64_opt(parts[1]) ?? 0
+            _ => ()
+        }
+    }
+    (rbytes, wbytes, ops)
+}
+
+/// Extract ALL deduplicated `pid=<N>` entries from an `ss -p` users token.
+pub fn extract_all_ss_pids(line: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let seen: Set<u64> = Set.new()
+    let cursor: u64 = 0
+    while cursor + 4 < line.len() {
+        let slice = line[cursor..line.len()].clone()
+        let pos_res = try slice.find("pid=")
+        let .Ok(rel) = pos_res else { break }
+        let start = cursor + rel + 4
+        let end = start
+        while end < line.len() {
+            let b = line.byte(end)
+            if b < 48 || b > 57 { break }
+            end += 1
+        }
+        if end > start {
+            if parse_u64_opt(line[start..end].clone()) is .Some(pid) {
+                if !seen.contains(pid) {
+                    let _ = seen.insert(pid)
+                    out.push(pid)
+                }
+            }
+        }
+        cursor = if end > start { end } else { start }
+    }
+    out
+}
+
+/// Extract a numeric field like `bytes_sent:12345` or `bytes_received:67890` from an `ss -i` detail line.
+priv fn extract_ss_metric(line: str, prefix: str) -> Option<u64> {
+    let pos_res = try line.find(prefix)
+    let .Ok(pos) = pos_res else { return .None }
+    let start = pos + prefix.len()
+    let end = start
+    while end < line.len() {
+        let b = line.byte(end)
+        if b < 48 || b > 57 { break }
+        end += 1
+    }
+    if end <= start { return .None }
+    parse_u64_opt(line[start..end].clone())
+}
+
+priv fn parse_addr_port(addr: str) -> Option<u64> {
+    let idx = addr.len()
+    while idx > 0 {
+        idx -= 1
+        if addr.byte(idx) == 58 { // ':'
+            let port_s = addr[(idx + 1)..addr.len()].clone()
+            return parse_u64_opt(port_s)
+        }
+    }
+    .None
+}
+
+/// Pick the meaningful service port: prefer local server port (< 32768) when peer is ephemeral (>= 32768).
+pub fn socket_port_hint(proto: str, local_addr: str, peer_addr: str) -> str {
+    let lp = parse_addr_port(local_addr)
+    let pp = parse_addr_port(peer_addr)
+    match (lp, pp) {
+        (.Some(l), .Some(p)) => {
+            if l < 32768 && p >= 32768 { "$proto :$l" }
+            else if p < 32768 { "$proto :$p" }
+            else { "$proto :$p" }
+        }
+        (.Some(l), .None) => "$proto :$l"
+        (.None, .Some(p)) => "$proto :$p"
+        (.None, .None) => proto.clone()
+    }
+}
+
+pub fn socket_display_peer(local_addr: str, peer_addr: str) -> str {
+    if peer_addr == "*:*" || peer_addr == "0.0.0.0:*" || peer_addr == "[::]:*" || peer_addr.is_empty() {
+        local_addr.clone()
+    } else {
+        peer_addr.clone()
+    }
+}
+
+/// Pure parser for Linux `ss -tinpaH` (TCP with tcp_info + LISTEN) and `ss -unpaH` (UDP) outputs.
+/// Returns a deduplicated list of per-socket records so rates can be delta-tracked per socket without
+/// dropping when sibling sockets close or double-counting shared FDs across processes.
+pub fn parse_ss_sockets(tcp_text: str, udp_text: str) -> Vec<ParsedSocket> {
+    let out: Vec<ParsedSocket> = []
+    let has_pending = false
+    let p_pids: Vec<u64> = []
+    let p_state = ""
+    let p_local = ""
+    let p_peer = ""
+
+    for raw_line in tcp_text.lines() {
+        if raw_line.is_empty() { continue }
+        let first_b = raw_line.byte(0)
+        let is_detail = first_b == 32 || first_b == 9
+        if is_detail {
+            if has_pending {
+                let rx_opt = extract_ss_metric(raw_line, "bytes_received:")
+                let tx_opt: Option<u64> = match extract_ss_metric(raw_line, "bytes_sent:") {
+                    .Some(v) => .Some(v)
+                    .None => extract_ss_metric(raw_line, "bytes_acked:")
+                }
+                let has_b = rx_opt.is_some() || tx_opt.is_some()
+                out.push(ParsedSocket {
+                    key: "TCP|${p_local}|${p_peer}"
+                    proto: "TCP"
+                    state: p_state.clone()
+                    local_addr: p_local.clone()
+                    peer_addr: p_peer.clone()
+                    rx_bytes: rx_opt ?? 0
+                    tx_bytes: tx_opt ?? 0
+                    has_bytes: has_b
+                    pids: p_pids.clone()
+                })
+                has_pending = false
+            }
+            continue
+        }
+
+        if has_pending {
+            out.push(ParsedSocket {
+                key: "TCP|${p_local}|${p_peer}"
+                proto: "TCP"
+                state: p_state.clone()
+                local_addr: p_local.clone()
+                peer_addr: p_peer.clone()
+                pids: p_pids.clone()
+            })
+            has_pending = false
+        }
+
+        let parts = split_ws(raw_line)
+        if parts.len() >= 5 {
+            let pids = extract_all_ss_pids(raw_line)
+            if !pids.is_empty() {
+                has_pending = true
+                p_pids = move pids
+                p_state = parts[0].clone()
+                p_local = parts[3].clone()
+                p_peer = parts[4].clone()
+            }
+        }
+    }
+    if has_pending {
+        out.push(ParsedSocket {
+            key: "TCP|${p_local}|${p_peer}"
+            proto: "TCP"
+            state: p_state.clone()
+            local_addr: p_local.clone()
+            peer_addr: p_peer.clone()
+            pids: p_pids.clone()
+        })
+    }
+
+    for raw_line in udp_text.lines() {
+        let tr = raw_line.trim()
+        if tr.is_empty() { continue }
+        let parts = split_ws(tr)
+        if parts.len() >= 5 {
+            let pids = extract_all_ss_pids(tr)
+            if !pids.is_empty() {
+                let loc = parts[3].clone()
+                let peer = parts[4].clone()
+                out.push(ParsedSocket {
+                    key: "UDP|${loc}|${peer}"
+                    proto: "UDP"
+                    state: parts[0].clone()
+                    local_addr: loc
+                    peer_addr: peer
+                    pids: move pids
+                })
+            }
+        }
+    }
+
+    out
+}
+
+priv fn run_ss_query(flag: str) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("ss")
+    cmd.args = [flag.clone()]
+    cmd.timeout_ns = 1200000000
+    let out: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    match out {
+        .Some(o) => .Some(o.stdout.clone())
+        .None => .None
+    }
+}
+
+/// Collect live per-socket records across TCP (including LISTEN) and UDP via `ss`.
+/// Returns `(sockets, ss_available)`.
+pub fn collect_proc_sockets() -> (Vec<ParsedSocket>, bool) needs { std.sys.Process } {
+    let tcp_opt = run_ss_query("-tinpaH")
+    let udp_opt = run_ss_query("-unpaH")
+    let ok = tcp_opt.is_some() || udp_opt.is_some()
+    let tcp_txt = tcp_opt ?? ""
+    let udp_txt = udp_opt ?? ""
+    (parse_ss_sockets(tcp_txt, udp_txt), ok)
+}

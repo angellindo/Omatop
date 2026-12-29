@@ -1,0 +1,336 @@
+/// Dedicated `Disco` tab: physical drive summary + live R/W chart + virtualized per-process Disk I/O table.
+namespace omatop
+
+priv fn disk_row_stride() -> f32 { 36.0 }
+
+priv fn filter_disk_procs(raw: [ProcEntry], s: Model) -> Vec<ProcEntry> {
+    let out: Vec<ProcEntry> = []
+    for p in raw {
+        if !proc_matches_filter(p, s.proc_filter) { continue }
+        if !proc_matches_query(p, s.search_query) { continue }
+        // Activity defined strictly by physical disk bytes (never syscalls on pipes/sockets/TTYs)
+        if s.disk_active_only {
+            if !p.disk_readable || p.disk_read_mbs + p.disk_write_mbs <= 0.0005 { continue }
+        }
+        out.push(p.clone())
+    }
+    sort_procs(mut out, s.disk_sort)
+    out
+}
+
+priv fn draw_disk_hero_left(
+    s: Model,
+    mut v: ui.View<Msg>,
+    total_r: f64,
+    total_w: f64,
+    total_iops: u64,
+    max_act: f64,
+    active_procs: u64,
+    t: hero.theme.Theme,
+) {
+    v.col("dh_left", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        let two: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]
+        v.grid("dkpis", ui.Box { w: .Fill, gap: 8.0 }, two) { mut v =>
+            metric_tile(s, mut v, "kr", "Lectura total", fmt_rate_mbs(total_r), .DiskRead, .Some(t.accent), t)
+            metric_tile(s, mut v, "kw", "Escritura total", fmt_rate_mbs(total_w), .DiskWrite, .Some(t.warning), t)
+            metric_tile(s, mut v, "kio", "IOPS / Activo", "$total_iops · ${fmt_f1(max_act)}%", .DiskIops, .None, t)
+            metric_tile(s, mut v, "kp", "Procesos activos", "$active_procs con E/S", .TabDisk, .None, t)
+        }
+        if !s.snapshot.disks.is_empty() {
+            let d0 = s.snapshot.disks[0]
+            if d0.used_gb is .Some(ugb) {
+                if d0.total_gb is .Some(tgb) {
+                    let frac = if tgb > 0.1 { (ugb / tgb).to_f32() } else { 0.0 }
+                    v.col("cap_box", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets { top: 6.0, bottom: 6.0, left: 10.0, right: 10.0 }, style: v.style(inset_style(t)) }) { mut v =>
+                        v.row("ch", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                            hero.text(mut v, "l", "Partición raíz (/)", t, hero.Text { size: t.font_xs, muted: true })
+                            v.spacer("sp", .Fill, .Hug)
+                            hero.text(mut v, "v", "${fmt_f1(frac.to_f64() * 100.0)}% usado", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+                        }
+                        fluid_bar(mut v, "bar", frac, 6.0, if frac > 0.90 { .Danger } else if frac > 0.78 { .Warning } else { .Accent }, t)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_disk_hero_chart(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme) {
+    v.col("dh_chart", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
+        hero.area_chart(
+            mut v,
+            "disk_rw_area",
+            "Actividad en vivo",
+            s.disk_rw_chart_data,
+            s.disk_rw_chart_state,
+            t,
+            hero.Chart { stretch: true, height: 112.0, legend: true, axes: true, grid: true, tooltip: true, ticks: .Some(3u8), animate: false, ground: .Some(t.surface_secondary) },
+        ) { e => .DiskChartEvent { event: e } }
+    }
+}
+
+/// Dedicated `Disco` tab view with responsive hero, 2-row narrow toolbar, and virtualized process table.
+pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let src = if s.disk_tab_mode == .Apps { s.snapshot.apps.view_of() } else { s.snapshot.procs.view_of() }
+    let items = filter_disk_procs(src, s)
+
+    let total_r = 0.0
+    let total_w = 0.0
+    let total_iops: u64 = 0
+    let max_act = 0.0
+    for d in s.snapshot.disks {
+        total_r += d.read_mbs
+        total_w += d.write_mbs
+        total_iops += d.iops
+        if d.active_pct > max_act { max_act = d.active_pct }
+    }
+    let active_procs: u64 = 0
+    let max_r = 1.0
+    let max_w = 1.0
+    for p in src {
+        if p.disk_readable && p.disk_read_mbs + p.disk_write_mbs > 0.0005 {
+            active_procs += 1
+        }
+        if p.disk_readable && p.disk_read_mbs > max_r { max_r = p.disk_read_mbs }
+        if p.disk_readable && p.disk_write_mbs > max_w { max_w = p.disk_write_mbs }
+    }
+
+    let wide_tb = v.width() >= 920.0
+    let wide_tbl = v.width() >= 780.0
+    let wide_hero = v.width() >= 720.0
+    let mode_idx: u64 = if s.disk_tab_mode == .Pids { 1 } else { 0 }
+    let mode_items: [hero.Item; 2] = [
+        hero.Item { key: "apps", label: "Por App" },
+        hero.Item { key: "pids", label: "Por PID" }
+    ]
+    let chrome_h: f32 = if !wide_hero { 540.0 } else if !wide_tb { 462.0 } else { 422.0 }
+    let list_h = std.f32.max(200.0, v.height() - chrome_h)
+
+    v.scroll("disk_tab_scroll", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+        hero.card(mut v, "disk_hero", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
+            v.row("dh_hd", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                hero.hero_icon(mut v, "ico", .HardDrive, 15.0, t.accent, "Disco")
+                tip_text_label(s, mut v, "dt", "Disco y E/S por proceso", .TabDisk, t, true)
+                if !s.snapshot.disks.is_empty() {
+                    let d0 = s.snapshot.disks[0]
+                    let dev_lbl = if s.snapshot.disks.len() > 1 {
+                        "${d0.device} (+${s.snapshot.disks.len() - 1})"
+                    } else { d0.device.clone() }
+                    hero.chip(mut v, "dev", dev_lbl, t, hero.Chip { color: .Default, size: .Sm })
+                    v.spacer("sp", .Fill, .Hug)
+                    if d0.used_gb is .Some(ugb) {
+                        if d0.total_gb is .Some(tgb) {
+                            let free_gb = if tgb > ugb { tgb - ugb } else { 0.0 }
+                            hero.text(mut v, "cap", "${(ugb + 0.5).to_u64()} / ${(tgb + 0.5).to_u64()} GB · ${(free_gb + 0.5).to_u64()} GB libres", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                        }
+                    }
+                }
+            }
+
+            if wide_hero {
+                let hero_split: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.35 }]
+                v.grid("dh_body", ui.Box { w: .Fill, gap: 10.0 }, hero_split) { mut v =>
+                    draw_disk_hero_left(s, mut v, total_r, total_w, total_iops, max_act, active_procs, t)
+                    draw_disk_hero_chart(s, mut v, t)
+                }
+            } else {
+                v.col("dh_body_col", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                    draw_disk_hero_left(s, mut v, total_r, total_w, total_iops, max_act, active_procs, t)
+                    draw_disk_hero_chart(s, mut v, t)
+                }
+            }
+        }
+
+        hero.card(mut v, "disk_tbl_card", t, hero.Card { padding: 12.0, gap: 8.0 }) { mut v =>
+            if wide_tb {
+                v.row("dt_tb", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    tip_text_label(s, mut v, "dt_t", "Consumo de disco por proceso", .TabDisk, t, true)
+                    hero.text(mut v, "dt_cnt", "${items.len()} de ${src.len()}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                    hero.tabs(mut v, "dt_mode", mode_items, mode_idx, t, hero.Tabs { size: .Sm }) { nav => .SetDiskMode { nav } }
+                    hero.toggle_button(mut v, "dt_act", "Solo activos", s.disk_active_only, t, hero.Button { size: .Sm }, .ToggleDiskActiveOnly)
+                    hero.hover_target(mut v, s.active_tip == .Some(.DiskActiveOnly)) { e => .HoverTip { tip: .DiskActiveOnly, event: e } }
+                    v.spacer("sp", .Fill, .Hug)
+                    draw_origin_selector_trigger(s, mut v, t)
+                    hero.search_field(mut v, "dt_search", "Filtrar proceso o PID...", s.search_query, t, hero.Input { width: .Fixed(176.0), size: .Sm }) { move q => .SearchProc { query: move q } }
+                }
+            } else {
+                v.col("dt_tb_sm", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    v.row("r1", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        tip_text_label(s, mut v, "dt_t", "Disco por proceso", .TabDisk, t, true)
+                        hero.text(mut v, "dt_cnt", "${items.len()} de ${src.len()}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                        v.spacer("sp", .Fill, .Hug)
+                        draw_origin_selector_trigger(s, mut v, t)
+                        hero.search_field(mut v, "dt_search", "Filtrar...", s.search_query, t, hero.Input { width: .Fixed(148.0), size: .Sm }) { move q => .SearchProc { query: move q } }
+                    }
+                    v.row("r2", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        hero.tabs(mut v, "dt_mode", mode_items, mode_idx, t, hero.Tabs { size: .Sm }) { nav => .SetDiskMode { nav } }
+                        hero.toggle_button(mut v, "dt_act", "Solo activos", s.disk_active_only, t, hero.Button { size: .Sm }, .ToggleDiskActiveOnly)
+                    }
+                }
+            }
+
+            let frame_st = ui.Style { bg: .Some(hero.ink(t.surface_secondary)), border: .Some(hero.ink(t.border)), border_w: 1.0, radius: t.radius, clip_children: true }
+            let head_st = ui.Style { bg: .Some(hero.ink(t.surface)), border: .Some(hero.ink(t.border)), border_w: 1.0 }
+            v.col("disk_frame", ui.Box { w: .Fill, style: v.style(frame_st) }) { mut v =>
+                if wide_tbl {
+                    let tr: [ui.GridTrack; 8] = [
+                        ui.GridTrack.Fr { n: 2.0 },
+                        ui.GridTrack.Fixed { pt: 112.0 },
+                        ui.GridTrack.Fixed { pt: 86.0 },
+                        ui.GridTrack.Fixed { pt: 86.0 },
+                        ui.GridTrack.Fixed { pt: 76.0 },
+                        ui.GridTrack.Fixed { pt: 64.0 },
+                        ui.GridTrack.Fixed { pt: 84.0 },
+                        ui.GridTrack.Fixed { pt: 34.0 }
+                    ]
+                    v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
+                        let nm_lbl = if s.disk_tab_mode == .Apps { "Aplicación" } else { "Proceso" }
+                        draw_sortable_header(s, mut v, "h_nm", nm_lbl, s.disk_sort, .Name, .TabApps, false, t, .SortDiskProcs { key: .Name })
+                        draw_sortable_header(s, mut v, "h_og", "Origen", s.disk_sort, .Origin, .ColOrigin, false, t, .SortDiskProcs { key: .Origin })
+                        draw_sortable_header(s, mut v, "h_rd", "Lectura/s", s.disk_sort, .DiskRead, .ColDiskRead, true, t, .SortDiskProcs { key: .DiskRead })
+                        draw_sortable_header(s, mut v, "h_wr", "Escritura/s", s.disk_sort, .DiskWrite, .ColDiskWrite, true, t, .SortDiskProcs { key: .DiskWrite })
+                        draw_sortable_header(s, mut v, "h_tt", "Total E/S", s.disk_sort, .DiskTotal, .ColDiskTotal, true, t, .SortDiskProcs { key: .DiskTotal })
+                        draw_sortable_header(s, mut v, "h_io", "Syscalls", s.disk_sort, .DiskSyscalls, .ColDiskSyscalls, true, t, .SortDiskProcs { key: .DiskSyscalls })
+                        draw_sortable_header(s, mut v, "h_st", "Estado", s.disk_sort, .State, .ColState, false, t, .SortDiskProcs { key: .State })
+                        v.spacer("h_act", .Fill, .Hug)
+                    }
+                } else {
+                    let tr: [ui.GridTrack; 6] = [
+                        ui.GridTrack.Fr { n: 1.9 },
+                        ui.GridTrack.Fixed { pt: 96.0 },
+                        ui.GridTrack.Fixed { pt: 78.0 },
+                        ui.GridTrack.Fixed { pt: 78.0 },
+                        ui.GridTrack.Fixed { pt: 68.0 },
+                        ui.GridTrack.Fixed { pt: 34.0 }
+                    ]
+                    v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
+                        let nm_lbl = if s.disk_tab_mode == .Apps { "Aplicación" } else { "Proceso" }
+                        draw_sortable_header(s, mut v, "h_nm", nm_lbl, s.disk_sort, .Name, .TabApps, false, t, .SortDiskProcs { key: .Name })
+                        draw_sortable_header(s, mut v, "h_og", "Origen", s.disk_sort, .Origin, .ColOrigin, false, t, .SortDiskProcs { key: .Origin })
+                        draw_sortable_header(s, mut v, "h_rd", "Lectura/s", s.disk_sort, .DiskRead, .ColDiskRead, true, t, .SortDiskProcs { key: .DiskRead })
+                        draw_sortable_header(s, mut v, "h_wr", "Escritura/s", s.disk_sort, .DiskWrite, .ColDiskWrite, true, t, .SortDiskProcs { key: .DiskWrite })
+                        draw_sortable_header(s, mut v, "h_tt", "Total E/S", s.disk_sort, .DiskTotal, .ColDiskTotal, true, t, .SortDiskProcs { key: .DiskTotal })
+                        v.spacer("h_act", .Fill, .Hug)
+                    }
+                }
+
+                draw_virtual_disk_rows(s, mut v, items.view_of(), list_h, max_r, max_w, t, wide_tbl)
+            }
+
+            hero.text(
+                mut v,
+                "disk_note",
+                "Lectura/escritura física vía /proc/<pid>/io. Procesos root muestran — sin CAP_SYS_PTRACE.",
+                t,
+                hero.Text { size: t.font_xs, muted: true },
+            )
+        }
+    }
+}
+
+priv fn draw_virtual_disk_rows(
+    s: Model,
+    mut v: ui.View<Msg>,
+    items: [ProcEntry],
+    list_h: f32,
+    max_r: f64,
+    max_w: f64,
+    t: hero.theme.Theme,
+    wide: bool,
+) {
+    let total = items.len()
+    if total == 0 {
+        draw_empty_procs(s, mut v, t)
+        return
+    }
+    let stride = disk_row_stride()
+    let (at, max_off) = flat_list_at(total, s.disk_scroll, list_h)
+    let cur_off = std.f32.clamp(s.disk_scroll, 0.0, max_off)
+    let r_col = rgba_with_alpha(t.accent, 0.22)
+    let w_col = rgba_with_alpha(t.warning, 0.22)
+    let list_st = ui.Style { clip_children: true }
+
+    v.stack("disk_vp", ui.Box { w: .Fill, h: .Fixed(list_h) }) { mut v =>
+        v.list("disk_list", ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
+            for i in at.first..at.end {
+                let p = items[i]
+                let selected = s.selected_pid == p.pid
+                let st = row_surface_style(t, selected)
+                let count_tag = if s.disk_tab_mode == .Apps && p.proc_count > 1 { " (${p.proc_count})" } else { "" }
+                let inspect_msg: Msg = if s.disk_tab_mode == .Apps {
+                    .InspectApp { pid: p.pid, app: p.cgroup_app.clone() }
+                } else {
+                    .InspectPid { pid: p.pid }
+                }
+                let r_txt = if p.disk_readable { fmt_rate_mbs(p.disk_read_mbs) } else { "—" }
+                let w_txt = if p.disk_readable { fmt_rate_mbs(p.disk_write_mbs) } else { "—" }
+                let t_txt = if p.disk_readable { fmt_mb(p.disk_total_mb) } else { "—" }
+                let io_txt = if p.disk_readable { "${p.disk_syscalls}" } else { "—" }
+                let r_frac = if p.disk_readable { (p.disk_read_mbs / max_r).to_f32() } else { 0.0 }
+                let w_frac = if p.disk_readable { (p.disk_write_mbs / max_w).to_f32() } else { 0.0 }
+
+                v.col_ix(p.pid, ui.Box { w: .Fill, h: .Fixed(stride), style: v.style(st) }) { mut v =>
+                    if wide {
+                        let tr: [ui.GridTrack; 8] = [
+                            ui.GridTrack.Fr { n: 2.0 },
+                            ui.GridTrack.Fixed { pt: 112.0 },
+                            ui.GridTrack.Fixed { pt: 86.0 },
+                            ui.GridTrack.Fixed { pt: 86.0 },
+                            ui.GridTrack.Fixed { pt: 76.0 },
+                            ui.GridTrack.Fixed { pt: 64.0 },
+                            ui.GridTrack.Fixed { pt: 84.0 },
+                            ui.GridTrack.Fixed { pt: 34.0 }
+                        ]
+                        v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tr) { mut v =>
+                            v.row("nc", ui.Box { w: .Fill, h: .Fill, gap: 5.0, align: .Center }) { mut v =>
+                                hero.link(mut v, "nm", p.name, .Default, false, t, inspect_msg.clone())
+                                if !count_tag.is_empty() {
+                                    hero.text(mut v, "cnt", count_tag, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                                }
+                            }
+                            draw_origin_cell(mut v, p, t)
+                            v.row("rc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => num_with_bar(mut v, "rd", r_txt, r_frac, r_col, t) }
+                            v.row("wc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => num_with_bar(mut v, "wr", w_txt, w_frac, w_col, t) }
+                            v.row("tc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "tt", t_txt, !p.disk_readable, t) }
+                            v.row("ic", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "io", io_txt, true, t) }
+                            draw_state_cell(mut v, p.state, t)
+                            draw_row_menu_trigger(s, mut v, p.pid, t)
+                        }
+                    } else {
+                        let tr: [ui.GridTrack; 6] = [
+                            ui.GridTrack.Fr { n: 1.9 },
+                            ui.GridTrack.Fixed { pt: 96.0 },
+                            ui.GridTrack.Fixed { pt: 78.0 },
+                            ui.GridTrack.Fixed { pt: 78.0 },
+                            ui.GridTrack.Fixed { pt: 68.0 },
+                            ui.GridTrack.Fixed { pt: 34.0 }
+                        ]
+                        v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tr) { mut v =>
+                            v.row("nc", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                                hero.link(mut v, "nm", p.name, .Default, false, t, inspect_msg.clone())
+                                if !count_tag.is_empty() {
+                                    hero.text(mut v, "cnt", count_tag, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                                }
+                            }
+                            draw_origin_cell(mut v, p, t)
+                            v.row("rc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => num_with_bar(mut v, "rd", r_txt, r_frac, r_col, t) }
+                            v.row("wc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => num_with_bar(mut v, "wr", w_txt, w_frac, w_col, t) }
+                            v.row("tc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "tt", t_txt, !p.disk_readable, t) }
+                            draw_row_menu_trigger(s, mut v, p.pid, t)
+                        }
+                    }
+                }
+                v.on_input { move e =>
+                    if e.kind is .Wheel { dy, .. } {
+                        let next = std.f32.clamp(cur_off + dy, 0.0, max_off)
+                        if next != cur_off { .Send(.ScrollDiskProcs { offset: next }) } else { .Pass }
+                    } else { .Pass }
+                }
+            }
+        }
+        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fixed(list_h), justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            draw_list_scrollbar(mut v, "disk_sb", cur_off, max_off, list_h, t)
+        }
+    }
+}

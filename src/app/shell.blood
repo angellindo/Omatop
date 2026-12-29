@@ -80,30 +80,6 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn draw_footer(s: Model, mut v: ui.View<Msg>) {
-    let t = s.theme
-    hero.surface(
-        mut v,
-        "footer",
-        t,
-        .Secondary,
-        ui.Box { w: .Fill, pad: ui.Insets { top: 6.0, left: 16.0, right: 16.0, bottom: 6.0 } },
-    ) { mut v =>
-        v.row("foot_row", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
-            hero.kbd(mut v, "k_ent", "Enter", t)
-            hero.text(mut v, "l_ent", "Detalles", t, hero.Text { size: t.font_xs, muted: true })
-            hero.kbd(mut v, "k_t", "T", t)
-            hero.text(mut v, "l_t", "Árbol", t, hero.Text { size: t.font_xs, muted: true })
-            hero.kbd(mut v, "k_b", "B", t)
-            hero.text(mut v, "l_b", "Batería", t, hero.Text { size: t.font_xs, muted: true })
-            hero.kbd(mut v, "k_h", "H", t)
-            hero.text(mut v, "l_h", "Historial", t, hero.Text { size: t.font_xs, muted: true })
-            v.spacer("sp", .Fill, .Hug)
-            hero.text(mut v, "th_lbl", s.theme_label, t, hero.Text { size: t.font_xs, muted: true })
-        }
-    }
-}
-
 priv fn draw_overlay_stack(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     match s.overlay {
@@ -113,6 +89,7 @@ priv fn draw_overlay_stack(s: Model, mut v: ui.View<Msg>) {
         .ConfirmDialog => draw_confirm_dialog(s, mut v)
         .Settings => draw_settings_modal(s, mut v)
         .RowMenu => draw_row_action_menu(s, mut v)
+        .OriginFilterMenu => draw_origin_filter_popover(s, mut v)
         .None => ()
     }
     if s.active_tip is .Some(tip_id) {
@@ -147,7 +124,6 @@ pub fn draw_app(s: Model, mut v: ui.View<Msg>) {
                 draw_sensors_card(s, mut v)
                 draw_processes_card(s, mut v)
             }
-            draw_footer(s, mut v)
         }
         draw_overlay_stack(s, mut v)
     }

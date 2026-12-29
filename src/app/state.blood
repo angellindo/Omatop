@@ -17,6 +17,7 @@ pub enum OverlayKind {
     PriorityModal
     ConfirmDialog
     RowMenu
+    OriginFilterMenu
 }
 
 @derive(Copy, Eq, Hash, Show)
@@ -53,6 +54,7 @@ pub enum Msg {
     SelectProcTab { nav: hero.Navigation }
     ToggleTreeTab
     SortProcs { key: ProcSortKey }
+    OpenOriginMenu { rect: ui.Rect, owner: ui.Id }
     SetProcFilter { filter: ProcKindFilter }
     ScrollTree { offset: f32 }
     SearchProc { query: str }
@@ -99,6 +101,7 @@ pub struct Model {
     pub overlay_state: hero.OverlayState = hero.OverlayState {}
     pub row_menu_pid: u64 = 0
     pub row_menu_rect: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    pub origin_menu_rect: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
 
     pub confirm_kind: ConfirmKind = .Close
     pub confirm_pid: u64 = 0
@@ -307,6 +310,7 @@ priv fn open_overlay(mut s: Model, kind: OverlayKind, owner: ui.Id, mut cmds: ui
         .PriorityModal => root.child("prio_modal").child("place").child("panel").child("title").child("close").child("action")
         .Settings => root.child("settings_modal").child("place").child("panel").child("title").child("close").child("action")
         .RowMenu => root.child("row_menu").child("place").child("panel").child("m_det").child("action")
+        .OriginFilterMenu => root.child("origin_menu").child("place").child("panel").child("f_all").child("action")
         _ => owner
     }
     s.overlay_state.show(owner, target, mut cmds)
@@ -400,9 +404,22 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             s.tree_scroll = 0.0
         }
+        .OpenOriginMenu { rect, owner } => {
+            if s.overlay == .OriginFilterMenu {
+                close_overlay(mut s, mut cmds)
+            } else {
+                if rect.w > 0.0 || rect.h > 0.0 {
+                    s.origin_menu_rect = rect
+                }
+                open_overlay(mut s, .OriginFilterMenu, owner, mut cmds)
+            }
+        }
         .SetProcFilter { filter } => {
             s.proc_filter = filter
             s.tree_scroll = 0.0
+            if s.overlay == .OriginFilterMenu {
+                close_overlay(mut s, mut cmds)
+            }
         }
         .ScrollTree { offset } => s.tree_scroll = offset
         .SearchProc { query } => {

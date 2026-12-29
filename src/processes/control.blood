@@ -38,7 +38,7 @@ pub fn is_system_critical(pid: u64, user: str, name: str) -> bool {
     if pid <= 2 { return true }
     if user == "root" { return true }
     let low = name.trim()
-    low == "Hyprland" || low == "systemd" || low == "omarchy-shell" || low == "quickshell" || low == "dbus-daemon"
+    low == "Hyprland" || low == "systemd" || low == "omarchy-shell" || low == "quickshell" || low == "Xwayland" || low == "dbus-daemon"
 }
 
 pub fn send_process_signal(pid: u64, name: str, sig: ProcessSignal) -> ControlResult needs { std.sys.Process } {

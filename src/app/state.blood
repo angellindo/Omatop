@@ -52,6 +52,9 @@ pub enum Msg {
     SetRefreshMs { ms: u64 }
     SelectProcTab { nav: hero.Navigation }
     ToggleTreeTab
+    SortProcs { key: ProcSortKey }
+    SetProcFilter { filter: ProcKindFilter }
+    ScrollTree { offset: f32 }
     SearchProc { query: str }
     ToggleTreeNode { pid: u64 }
     InspectPid { pid: u64 }
@@ -85,6 +88,9 @@ pub struct Model {
     pub proc_spark_data: hero.ChartData
 
     pub proc_tab: ProcTab = .Apps
+    pub proc_sort: ProcSort = ProcSort {}
+    pub proc_filter: ProcKindFilter = .All
+    pub tree_scroll: f32 = 0.0
     pub collapsed_tree: Set<u64>
     pub search_query: str = ""
     pub selected_pid: u64 = 0
@@ -263,6 +269,9 @@ pub fn Model.from_snapshot(move snap: SystemSnapshot, move resolved: ThemeResolu
     let watt_spark = build_spark_data("Consumo", watt_hist.view_of(), " W")
     let proc_spark = build_spark_data("CPU proceso", [0.0, 0.0], "%")
     let first_pid = if !snap.apps.is_empty() { snap.apps[0].pid } else { 0 }
+    // Collapse kthreadd (PID 2) by default so ~150 kernel threads do not bury user apps
+    let initial_collapsed: Set<u64> = Set.new()
+    let _ = initial_collapsed.insert(2)
     let model = Model {
         theme: resolved.theme
         theme_choice: .OmarchySync
@@ -274,7 +283,7 @@ pub fn Model.from_snapshot(move snap: SystemSnapshot, move resolved: ThemeResolu
         watt_history: move watt_hist
         watt_spark_data: move watt_spark
         proc_spark_data: move proc_spark
-        collapsed_tree: Set.new()
+        collapsed_tree: move initial_collapsed
         selected_pid: first_pid
         host_mode
     }
@@ -372,12 +381,34 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .SelectProcTab { nav } => {
             s.proc_tab = match nav.index { 1 => .Tree, 2 => .Pids, _ => .Apps }
+            s.tree_scroll = 0.0
             if nav.from_key { cmds.focus(nav.target) }
         }
         .ToggleTreeTab => {
             s.proc_tab = if s.proc_tab == .Tree { .Apps } else { .Tree }
+            s.tree_scroll = 0.0
         }
-        .SearchProc { query } => s.search_query = query.clone()
+        .SortProcs { key } => {
+            if s.proc_sort.key == key {
+                s.proc_sort.desc = !s.proc_sort.desc
+            } else {
+                let default_desc = match key {
+                    .Name | .Origin | .Pid | .State | .Nice => false
+                    .Cpu | .Ram | .Virt => true
+                }
+                s.proc_sort = ProcSort { key, desc: default_desc }
+            }
+            s.tree_scroll = 0.0
+        }
+        .SetProcFilter { filter } => {
+            s.proc_filter = filter
+            s.tree_scroll = 0.0
+        }
+        .ScrollTree { offset } => s.tree_scroll = offset
+        .SearchProc { query } => {
+            s.search_query = query.clone()
+            s.tree_scroll = 0.0
+        }
         .ToggleTreeNode { pid } => {
             if s.collapsed_tree.contains(pid) { let _ = s.collapsed_tree.remove(pid) }
             else { let _ = s.collapsed_tree.insert(pid) }

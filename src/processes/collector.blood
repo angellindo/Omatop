@@ -1,5 +1,43 @@
-/// Processes collector slice: /proc/<pid>/*, cgroup app grouping, and parent -> child tree.
+/// Processes collector slice: /proc/<pid>/*, systemd/cgroup v2 classification, cgroup grouping, and sorting.
 namespace omatop
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ProcKind {
+    App
+    UserService
+    SystemService
+    Container
+    Flatpak
+    System
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ProcKindFilter {
+    All
+    Apps
+    UserServices
+    SystemServices
+    Containers
+    System
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ProcSortKey {
+    Name
+    Origin
+    Pid
+    State
+    Cpu
+    Ram
+    Virt
+    Nice
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub struct ProcSort {
+    pub key: ProcSortKey = .Cpu
+    pub desc: bool = true
+}
 
 pub struct ProcEntry {
     pub pid: u64
@@ -7,6 +45,10 @@ pub struct ProcEntry {
     pub name: str
     pub cmdline: str
     pub user: str
+    pub uid: u64 = 1000
+    pub is_root: bool = false
+    pub kthread: bool = false
+    pub kind: ProcKind = .App
     pub cgroup_app: str
     pub state: str
     pub cpu_pct: f64
@@ -20,21 +62,151 @@ pub struct ProcEntry {
     pub proc_count: u64 = 1
 }
 
-@derive(Copy)
-pub struct TreeRow {
-    pub proc_index: u64
-    pub depth: u64
-    pub has_children: bool
-    pub child_count: u64
-    pub collapsed: bool
-}
-
 pub struct ProcTracker {
     pub prev_ticks: Map<u64, u64> = Map.new()
     pub prev_io: Map<u64, u64> = Map.new()
     pub prev_total_jiffies: u64 = 0
     pub uid_cache: Map<u64, str> = Map.new()
     pub uid_loaded: bool = false
+}
+
+pub fn proc_kind_label(k: ProcKind) -> str {
+    match k {
+        .App => "App"
+        .UserService => "Serv. usuario"
+        .SystemService => "Serv. sistema"
+        .Container => "Contenedor"
+        .Flatpak => "Flatpak"
+        .System => "Sistema"
+    }
+}
+
+pub fn proc_kind_rank(k: ProcKind) -> u64 {
+    match k {
+        .App => 0
+        .Flatpak => 1
+        .Container => 2
+        .UserService => 3
+        .SystemService => 4
+        .System => 5
+    }
+}
+
+pub fn proc_kind_tone(k: ProcKind) -> hero.core.Color {
+    match k {
+        .App => .Accent
+        .Flatpak => .Success
+        .Container => .Success
+        .UserService => .Default
+        .SystemService => .Warning
+        .System => .Default
+    }
+}
+
+pub fn proc_matches_filter(p: ProcEntry, filter: ProcKindFilter) -> bool {
+    match filter {
+        .All => true
+        .Apps => p.kind == .App || p.kind == .Flatpak
+        .UserServices => p.kind == .UserService
+        .SystemServices => p.kind == .SystemService
+        .Containers => p.kind == .Container || p.kind == .Flatpak
+        .System => p.kind == .System
+    }
+}
+
+pub fn proc_matches_query(p: ProcEntry, query: str) -> bool {
+    let q = query.trim().lower()
+    if q.is_empty() { return true }
+    let pid_s = "${p.pid}"
+    p.name.lower().contains(q)
+        || p.cgroup_app.lower().contains(q)
+        || p.user.lower().contains(q)
+        || proc_kind_label(p.kind).lower().contains(q)
+        || pid_s.contains(q)
+}
+
+@derive(Copy)
+pub struct ProcClassifyFlags {
+    pub uid: u64 = 1000
+    pub pid: u64 = 0
+    pub ppid: u64 = 0
+    pub kthread: bool = false
+    pub cmdline_empty: bool = false
+}
+
+/// Pure classifier using Linux `/proc/<pid>/cgroup` (cgroup v2 + systemd/uwsm), UID, and kthread signals.
+pub fn classify_proc(cgroup_text: str, state: str, f: ProcClassifyFlags) -> ProcKind {
+    // 1. Kernel / core system threads (zombies also have empty cmdline, so exclude state "Z")
+    if f.pid <= 2 || f.kthread || (f.cmdline_empty && state != "Z" && f.ppid <= 2) {
+        return .System
+    }
+
+    // Extract cgroup v2 path (`0::/...`)
+    let cg_path = ""
+    for line in cgroup_text.lines() {
+        let tr = line.trim()
+        if tr.starts_with("0::") {
+            cg_path = tr[3..tr.len()].clone()
+            break
+        }
+        if cg_path.is_empty() && !tr.is_empty() {
+            cg_path = tr
+        }
+    }
+
+    // 2. Containers & VMs (evaluate before .service so systemd inside containers stays Container)
+    if cg_path.contains("docker-")
+        || cg_path.contains("libpod-")
+        || cg_path.contains("crio-")
+        || cg_path.contains("containerd")
+        || cg_path.contains("machine-qemu")
+        || cg_path.contains("/machine.slice/")
+    {
+        return .Container
+    }
+
+    // 3. Flatpak / Snap sandboxes
+    if cg_path.contains("app-flatpak-") || cg_path.contains("/snap.") {
+        return .Flatpak
+    }
+
+    // Find last systemd unit segment (`.service` or `.scope`)
+    let last_unit = ""
+    for seg in cg_path.split("/") {
+        if seg.ends_with(".service") || seg.ends_with(".scope") {
+            last_unit = seg.clone()
+        }
+    }
+
+    // 4. User systemd manager (`user@<uid>.service/...`)
+    if cg_path.contains("/user@") && cg_path.contains(".service/") {
+        if last_unit == "init.scope" { return .UserService }
+        if last_unit.starts_with("app-") || last_unit.ends_with(".scope") {
+            return .App
+        }
+        if last_unit.ends_with(".service") {
+            return .UserService
+        }
+    }
+
+    // 5. System slice (`system.slice/...`)
+    if cg_path.starts_with("/system.slice/") || cg_path.contains("/system.slice/") {
+        if last_unit.ends_with(".service") { return .SystemService }
+        return .System
+    }
+
+    // 6. Explicit root init.scope or root cgroup
+    if cg_path == "/" || cg_path == "/init.scope" {
+        return .System
+    }
+
+    // 7. Interactive logind session scope (`session-N.scope`)
+    if last_unit.starts_with("session-") && last_unit.ends_with(".scope") {
+        return .App
+    }
+
+    // 8. UID fallback
+    if f.uid >= 1000 { .App } else { .System }
 }
 
 /// Extract human-readable application name from `/proc/<pid>/cgroup`.
@@ -90,7 +262,7 @@ pub fn parse_proc_pid_stat(stat_text: str) -> Option<(str, str, u64, u64, i32, u
     .Some((comm, state, ppid, utime + stime, nice_raw.to_i32(), threads))
 }
 
-/// Group flat processes by their systemd cgroup application name.
+/// Group flat processes by their systemd cgroup application name, preserving origin classification.
 pub fn group_processes_by_app(procs: [ProcEntry]) -> Vec<ProcEntry> {
     let by_app: Map<str, u64> = Map.new()
     let out: Vec<ProcEntry> = []
@@ -105,6 +277,7 @@ pub fn group_processes_by_app(procs: [ProcEntry]) -> Vec<ProcEntry> {
             cur.threads += p.threads
             cur.io_mbs += p.io_mbs
             cur.proc_count += 1
+            if p.is_root { cur.is_root = true }
             if p.state == "R" || (p.state == "D" && cur.state != "R") {
                 cur.state = p.state.clone()
             }
@@ -121,6 +294,10 @@ pub fn group_processes_by_app(procs: [ProcEntry]) -> Vec<ProcEntry> {
                 name: key.clone()
                 cmdline: p.cmdline.clone()
                 user: p.user.clone()
+                uid: p.uid
+                is_root: p.is_root
+                kthread: p.kthread
+                kind: p.kind
                 cgroup_app: key
                 state: p.state.clone()
                 cpu_pct: p.cpu_pct
@@ -138,18 +315,41 @@ pub fn group_processes_by_app(procs: [ProcEntry]) -> Vec<ProcEntry> {
     out
 }
 
-/// Sort process entries in-place descending by CPU usage, breaking ties by resident RAM.
-pub fn sort_procs_by_usage(mut list: Vec<ProcEntry>) {
+/// Compare two process entries for sorting by any column, ascending or descending, with stable PID tie-break.
+pub fn proc_comes_before(a: ProcEntry, b: ProcEntry, sort: ProcSort) -> bool {
+    let cmp: i32 = match sort.key {
+        .Name => {
+            let la = a.name.lower()
+            let lb = b.name.lower()
+            if la < lb { -1 } else if la > lb { 1 } else { 0 }
+        }
+        .Origin => {
+            let ra = proc_kind_rank(a.kind)
+            let rb = proc_kind_rank(b.kind)
+            if ra < rb { -1 } else if ra > rb { 1 } else { 0 }
+        }
+        .Pid => if a.pid < b.pid { -1 } else if a.pid > b.pid { 1 } else { 0 }
+        .State => if a.state < b.state { -1 } else if a.state > b.state { 1 } else { 0 }
+        .Cpu => if a.cpu_pct < b.cpu_pct - 0.01 { -1 } else if a.cpu_pct > b.cpu_pct + 0.01 { 1 } else { 0 }
+        .Ram => if a.res_mb < b.res_mb - 0.05 { -1 } else if a.res_mb > b.res_mb + 0.05 { 1 } else { 0 }
+        .Virt => if a.virt_mb < b.virt_mb - 0.05 { -1 } else if a.virt_mb > b.virt_mb + 0.05 { 1 } else { 0 }
+        .Nice => if a.nice < b.nice { -1 } else if a.nice > b.nice { 1 } else { 0 }
+    }
+    if cmp != 0 {
+        return if sort.desc { cmp > 0 } else { cmp < 0 }
+    }
+    a.pid < b.pid
+}
+
+/// Sort process entries in-place by any `ProcSort` column and direction.
+pub fn sort_procs(mut list: Vec<ProcEntry>, sort: ProcSort) {
     let n = list.len()
     let i: u64 = 1
     while i < n {
         let key = list[i].clone()
         let j = i
         while j > 0 {
-            let prev = list[j - 1]
-            let better = (key.cpu_pct > prev.cpu_pct + 0.05)
-                || (std.f64.abs(key.cpu_pct - prev.cpu_pct) <= 0.05 && key.res_mb > prev.res_mb)
-            if !better { break }
+            if !proc_comes_before(key, list[j - 1], sort) { break }
             list[j] = list[j - 1].clone()
             j -= 1
         }
@@ -158,53 +358,9 @@ pub fn sort_procs_by_usage(mut list: Vec<ProcEntry>) {
     }
 }
 
-/// Build a hierarchical parent -> child process tree with numeric depth and child counts.
-pub fn build_process_tree(procs: [ProcEntry], collapsed: Set<u64>) -> Vec<TreeRow> {
-    let pid_set: Set<u64> = Set.new()
-    for p in procs { let _ = pid_set.insert(p.pid) }
-
-    let children: Map<u64, Vec<u64>> = Map.new()
-    let roots: Vec<u64> = []
-    for i in 0..procs.len() {
-        let p = procs[i]
-        if p.ppid == 0 || p.ppid == p.pid || !pid_set.contains(p.ppid) {
-            roots.push(i)
-        } else {
-            let kids = children.lookup(p.ppid) ?? []
-            kids.push(i)
-            children.insert(p.ppid, move kids)
-        }
-    }
-
-    let out: Vec<TreeRow> = []
-    tree_walk(procs, children, collapsed, roots.view_of(), 0, mut out)
-    out
-}
-
-priv fn tree_walk(
-    procs: [ProcEntry],
-    children: Map<u64, Vec<u64>>,
-    collapsed: Set<u64>,
-    indices: [u64],
-    depth: u64,
-    mut out: Vec<TreeRow>,
-) {
-    for idx in indices {
-        let p = procs[idx]
-        let kids = children.lookup(p.pid) ?? []
-        let has_kids = !kids.is_empty()
-        let is_collapsed = collapsed.contains(p.pid)
-        out.push(TreeRow {
-            proc_index: idx
-            depth
-            has_children: has_kids
-            child_count: kids.len()
-            collapsed: is_collapsed
-        })
-        if has_kids && !is_collapsed {
-            tree_walk(procs, children, collapsed, kids.view_of(), depth + 1, mut out)
-        }
-    }
+/// Default usage sort (CPU descending, then RAM descending).
+pub fn sort_procs_by_usage(mut list: Vec<ProcEntry>) {
+    sort_procs(mut list, ProcSort { key: .Cpu, desc: true })
 }
 
 priv fn load_uid_map(mut tr: ProcTracker) needs { std.sys.Fs } {
@@ -256,6 +412,8 @@ pub fn collect_procs_snapshot(
         let virt_mb = 0.0
         let shr_mb = 0.0
         let user = "user"
+        let uid: u64 = 1000
+        let kthread = false
         if read_file_trimmed("$pdir/status") is .Some(st) {
             for line in st.lines() {
                 let parts = split_ws(line)
@@ -264,9 +422,11 @@ pub fn collect_procs_snapshot(
                     "VmRSS:" => res_mb = (parse_u64_opt(parts[1]) ?? 0).to_f64() / 1024.0
                     "VmSize:" => virt_mb = (parse_u64_opt(parts[1]) ?? 0).to_f64() / 1024.0
                     "RssFile:" => shr_mb = (parse_u64_opt(parts[1]) ?? 0).to_f64() / 1024.0
+                    "Kthread:" => kthread = parts[1] == "1"
                     "Uid:" => {
-                        if parse_u64_opt(parts[1]) is .Some(uid) {
-                            user = tr.uid_cache.lookup(uid) ?? "$uid"
+                        if parse_u64_opt(parts[1]) is .Some(u) {
+                            uid = u
+                            user = tr.uid_cache.lookup(u) ?? "$u"
                         }
                     }
                     _ => ()
@@ -274,6 +434,7 @@ pub fn collect_procs_snapshot(
             }
         }
 
+        let cmdline_empty = false
         let cmdline = match try std.sys.Fs.read("$pdir/cmdline") {
             .Ok(bytes) => {
                 let clean: Vec<u8> = []
@@ -281,18 +442,26 @@ pub fn collect_procs_snapshot(
                 match try std.text.from_utf8(clean) {
                     .Ok(s) => {
                         let t = s.trim()
-                        if t.is_empty() { "[$comm]" } else { t }
+                        if t.is_empty() {
+                            cmdline_empty = true
+                            "[$comm]"
+                        } else { t }
                     }
-                    .Err(_) => "[$comm]"
+                    .Err(_) => {
+                        cmdline_empty = true
+                        "[$comm]"
+                    }
                 }
             }
-            .Err(_) => "[$comm]"
+            .Err(_) => {
+                cmdline_empty = true
+                "[$comm]"
+            }
         }
 
-        let cgroup_app = match read_file_trimmed("$pdir/cgroup") {
-            .Some(cg) => parse_cgroup_app(cg, comm)
-            .None => comm.clone()
-        }
+        let cg_raw = read_file_trimmed("$pdir/cgroup") ?? ""
+        let cgroup_app = if cg_raw.is_empty() { comm.clone() } else { parse_cgroup_app(cg_raw, comm) }
+        let kind = classify_proc(cg_raw, state, ProcClassifyFlags { uid, pid, ppid, kthread, cmdline_empty })
 
         let io_mbs = 0.0
         if read_file_trimmed("$pdir/io") is .Some(iot) {
@@ -312,7 +481,9 @@ pub fn collect_procs_snapshot(
         }
 
         out.push(ProcEntry {
-            pid, ppid, name: comm, cmdline, user, cgroup_app, state,
+            pid, ppid, name: comm, cmdline, user, uid,
+            is_root: uid == 0
+            kthread, kind, cgroup_app, state,
             cpu_pct, res_mb, virt_mb, shr_mb, nice, threads, io_mbs,
             cpu_ticks: ticks, proc_count: 1
         })

@@ -43,6 +43,7 @@ pub enum TipId {
     TabTree
     TabPids
     ColPid
+    ColOrigin
     ColState
     ColCpu
     ColRes
@@ -76,7 +77,7 @@ pub fn tip_text(id: TipId) -> str {
         .CpuTitle => "Procesador (CPU): el cerebro del equipo que ejecuta tus apps y Linux repartiendo el trabajo entre sus núcleos."
         .HistoryMode => "Historial de 10 minutos: permite retroceder en la gráfica para inspeccionar picos ocurridos recientemente."
         .CpuTemp => "Temperatura de CPU: calor interno medido por los sensores térmicos del procesador."
-        .CpuFreq => "Frecuencia de reloj: velocidad instantánea del procesador; baja en reposo para ahorrar energía y sube bajo carga."
+        .CpuFreq => "Frecuencia y uso: velocidad instantánea de reloj del procesador y porcentaje combinado de carga total en todos los núcleos."
         .CpuWatts => "Potencia de CPU: consumo eléctrico exclusivo del procesador medido en vatios (W)."
         .LoadAvg => "Load Average (1/5/15 min): promedio de tareas ejecutándose o esperando turno en CPU o disco. Si iguala tu número de núcleos, está al 100%."
         .CpuUser => "Apps (user): tiempo del procesador dedicado directamente a tus aplicaciones abiertas."
@@ -110,6 +111,7 @@ pub fn tip_text(id: TipId) -> str {
         .TabTree => "Árbol (Parent): muestra la jerarquía padre -> hijo para ver qué proceso originó cada programa."
         .TabPids => "Todos los PIDs: lista plana de cada proceso Linux individual con sus columnas técnicas."
         .ColPid => "PID (Process ID): número identificador único que Linux asigna a cada proceso mientras está activo."
+        .ColOrigin => "Origen del proceso según systemd/cgroup: App de usuario, Servicio de usuario, Servicio de sistema, Contenedor, Flatpak o Sistema/Kernel."
         .ColState => "Estado: R = ejecutando, S = en espera, T = pausado, D = esperando disco/hardware, Z = zombie (ya terminó)."
         .ColCpu => "Uso de CPU: porcentaje del procesador consumido por cada aplicación o proceso."
         .ColRes => "RAM Real (RES): memoria física RAM que ocupa realmente la aplicación en este momento."

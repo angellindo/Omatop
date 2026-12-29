@@ -89,6 +89,7 @@ pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
         .CloseOverlay,
     ) { mut v =>
         v.row("badges", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            hero.chip(mut v, "org", proc_kind_label(p.kind), t, hero.Chip { color: proc_kind_tone(p.kind), size: .Sm })
             hero.chip(mut v, "st", state_chip_label(p.state), t, hero.Chip { color: state_tone(p.state), size: .Sm })
             hero.chip(mut v, "usr", "usuario: ${p.user}", t, hero.Chip { color: if is_system_critical(p.pid, p.user, p.name) { .Warning } else { .Accent }, size: .Sm })
             hero.text(mut v, "pid", "PID ${p.pid}", t, hero.Text { size: t.font_xs, muted: true })
@@ -141,8 +142,8 @@ pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
             )
         }
         v.row("acts2", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-            hero.button(mut v, "b_close", "Cerrar", t, hero.Button { variant: .Outline, size: .Sm, full_width: true }, .RequestAction { kind: .Close, pid: p.pid })
-            hero.button(mut v, "b_force", "Forzar cierre", t, hero.Button { variant: .Danger, color: .Danger, size: .Sm, full_width: true }, .RequestAction { kind: .Force, pid: p.pid })
+            hero.button(mut v, "b_close", "Cerrar", t, hero.Button { variant: .Outline, size: .Sm, icon: .Some(.X), full_width: true }, .RequestAction { kind: .Close, pid: p.pid })
+            hero.button(mut v, "b_force", "Forzar cierre", t, hero.Button { variant: .Danger, color: .Danger, size: .Sm, icon: .Some(.CircleAlert), full_width: true }, .RequestAction { kind: .Force, pid: p.pid })
         }
     }
 }

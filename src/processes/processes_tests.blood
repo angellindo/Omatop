@@ -1,4 +1,4 @@
-/// Co-located tests for the Processes slice (stat parser, cgroups, tree builder, signals & nice).
+/// Co-located tests for the Processes slice (stat parser, classification, sorting, tree view, signals & nice).
 namespace omatop
 
 test "proc pid stat handles spaces and parentheses in comm" {
@@ -15,7 +15,22 @@ test "proc pid stat handles spaces and parentheses in comm" {
     }
 }
 
-test "cgroup app grouping and hierarchical process tree" {
+test "classify_proc distinguishes apps, user services, system services, containers, flatpak, and kernel" {
+    assert(classify_proc("0::/init.scope", "S", ProcClassifyFlags { uid: 0, pid: 1, ppid: 0 }) == .System)
+    assert(classify_proc("0::/", "S", ProcClassifyFlags { uid: 0, pid: 2, ppid: 0, kthread: true, cmdline_empty: true }) == .System)
+    assert(classify_proc("0::/system.slice/NetworkManager.service", "S", ProcClassifyFlags { uid: 0, pid: 640, ppid: 1 }) == .SystemService)
+    assert(classify_proc("0::/user.slice/user-1000.slice/user@1000.service/app.slice/pipewire.service", "S", ProcClassifyFlags { uid: 1000, pid: 1100, ppid: 1001 }) == .UserService)
+    assert(classify_proc("0::/user.slice/user-1000.slice/user@1000.service/session.slice/wayland-wm@Hyprland.service", "S", ProcClassifyFlags { uid: 1000, pid: 1084, ppid: 1001 }) == .UserService)
+    assert(classify_proc("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-zen-browser-4120.scope", "R", ProcClassifyFlags { uid: 1000, pid: 4120, ppid: 1084 }) == .App)
+    assert(classify_proc("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-spotify@autostart.service", "S", ProcClassifyFlags { uid: 1000, pid: 6102, ppid: 1084 }) == .App)
+    assert(classify_proc("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-flatpak-org.mozilla.firefox-123.scope", "S", ProcClassifyFlags { uid: 1000, pid: 5000, ppid: 1084 }) == .Flatpak)
+    assert(classify_proc("0::/system.slice/docker-abc123.scope/system.slice/postgres.service", "S", ProcClassifyFlags { uid: 0, pid: 8821, ppid: 1 }) == .Container)
+    assert(classify_proc("0::/machine.slice/libpod-deadbeef.scope", "S", ProcClassifyFlags { uid: 0, pid: 9001, ppid: 1 }) == .Container)
+    // Zombie with empty cmdline in user app scope must remain App, not System
+    assert(classify_proc("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-ghostty-1.scope", "Z", ProcClassifyFlags { uid: 1000, pid: 7821, ppid: 1084, cmdline_empty: true }) == .App)
+}
+
+test "cgroup app grouping, column sorting, and hierarchical tree view with roll-up and search ancestors" {
     let app = parse_cgroup_app("0::/user.slice/user-1000.slice/app-zen-browser@123.scope", "zen-bin")
     assert(app == "zen-browser")
 
@@ -29,13 +44,38 @@ test "cgroup app grouping and hierarchical process tree" {
     } else { false }
     assert(found_zen)
 
+    // Verify ascending/descending column sorting
+    let sorted = snap.procs.clone()
+    sort_procs(mut sorted, ProcSort { key: .Pid, desc: false })
+    assert(sorted[0].pid == 1)
+    sort_procs(mut sorted, ProcSort { key: .Pid, desc: true })
+    assert(sorted[0].pid == 8821)
+
+    // Verify full tree & collapse roll-up
     let collapsed: Set<u64> = Set.new()
-    let full_tree = build_process_tree(snap.procs.view_of(), collapsed)
+    let default_sort = ProcSort { key: .Cpu, desc: true }
+    let full_tree = build_tree_view(snap.procs.view_of(), collapsed, "", .All, default_sort)
     assert(full_tree.len() == snap.procs.len())
 
     let _ = collapsed.insert(4120)
-    let folded_tree = build_process_tree(snap.procs.view_of(), collapsed)
+    let folded_tree = build_tree_view(snap.procs.view_of(), collapsed, "", .All, default_sort)
     assert(folded_tree.len() == snap.procs.len() - 1)
+    let zen_rolled = for r in folded_tree {
+        if snap.procs[r.proc_index].pid == 4120 {
+            assert(r.collapsed)
+            assert(r.subtree_procs == 2)
+            assert(r.subtree_cpu_pct > 18.0)
+            break true
+        }
+    } else { false }
+    assert(zen_rolled)
+
+    // Verify search preserves ancestor chain (Web Content -> zen-bin -> Hyprland -> systemd)
+    let searched = build_tree_view(snap.procs.view_of(), collapsed, "Web Content", .All, ProcSort { key: .Cpu, desc: true })
+    assert(searched.len() == 4)
+    assert(searched[0].context_only)
+    assert(!searched[3].context_only)
+    assert(snap.procs[searched[3].proc_index].pid == 4188)
 }
 
 test "process priority clamping and system-critical safety detection" {
@@ -44,5 +84,6 @@ test "process priority clamping and system-critical safety detection" {
     assert(clamp_nice(0) == 0)
     assert(is_system_critical(1, "root", "systemd"))
     assert(is_system_critical(1084, "angel", "Hyprland"))
+    assert(is_system_critical(1200, "angel", "quickshell"))
     assert(!is_system_critical(4120, "angel", "zen-bin"))
 }

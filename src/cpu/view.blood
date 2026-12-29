@@ -16,7 +16,6 @@ pub fn draw_cpu_card(s: Model, mut v: ui.View<Msg>) {
         v.col("cpu_head_wrap", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
             v.row("cpu_head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                 tip_text_label(s, mut v, "cpu_title", "Procesador (CPU)", .CpuTitle, t, true)
-                hero.chip(mut v, "cpu_pct", "${fmt_f1(cpu.usage.total_pct)}%", t, hero.Chip { color: pct_tone, size: .Sm })
                 v.spacer("sp", .Fill, .Hug)
                 hero.toggle_button(mut v, "mode_live", "En vivo", !s.history_mode, t, hero.Button { size: .Sm }, .SetHistoryMode { enabled: false })
                 hero.toggle_button(mut v, "mode_hist", "Historial 10m", s.history_mode, t, hero.Button { size: .Sm, icon: .Some(.History) }, .SetHistoryMode { enabled: true })
@@ -47,8 +46,17 @@ pub fn draw_cpu_card(s: Model, mut v: ui.View<Msg>) {
             if cpu.temp_c is .Some(tc) {
                 metric_tile(s, mut v, "chip_temp", "Temperatura", "${fmt_f1(tc)}°C", .CpuTemp, t)
             }
-            if cpu.freq_ghz > 0.0 {
-                metric_tile(s, mut v, "chip_freq", "Frecuencia", "${fmt_f2(cpu.freq_ghz)} GHz", .CpuFreq, t)
+            v.col("chip_freq", ui.Box { w: .Fill, gap: 3.0, pad: ui.Insets { top: 6.0, left: 8.0, right: 8.0, bottom: 6.0 }, style: v.style(inset_style(t)) }) { mut v =>
+                tip_text_label(s, mut v, "lbl", "Frecuencia y uso", .CpuFreq, t, false)
+                v.row("fv", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    if cpu.freq_ghz > 0.0 {
+                        hero.text(mut v, "ghz", "${fmt_f2(cpu.freq_ghz)} GHz", t, hero.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD })
+                    } else {
+                        hero.text(mut v, "ghz", "Uso total", t, hero.Text { size: t.font_xs, muted: true })
+                    }
+                    v.spacer("sp", .Fill, .Hug)
+                    hero.chip(mut v, "cpu_pct", "${fmt_f1(cpu.usage.total_pct)}%", t, hero.Chip { color: pct_tone, size: .Sm })
+                }
             }
             if cpu.watts is .Some(w) {
                 metric_tile(s, mut v, "chip_watts", "Potencia CPU", "${fmt_f1(w)} W", .CpuWatts, t)

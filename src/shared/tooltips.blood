@@ -124,7 +124,7 @@ pub fn tip_text(id: TipId) -> str {
         .TabPids => "Todos los PIDs: lista plana de cada proceso Linux individual con sus columnas técnicas."
         .ColPid => "PID (Process ID): número identificador único que Linux asigna a cada proceso mientras está activo."
         .ColOrigin => "Origen del proceso según systemd/cgroup: App de usuario, Servicio de usuario, Servicio de sistema, Contenedor, Flatpak o Sistema/Kernel."
-        .ColState => "Estado: R = ejecutando, S = en espera, T = pausado, D = esperando disco/hardware, Z = zombie (ya terminó)."
+        .ColState => "Estado: R = ejecutando, S = en espera, I = inactivo (kernel), T = pausado, D = esperando disco/hardware, Z = zombie."
         .ColCpu => "Uso de CPU: porcentaje del procesador consumido por cada aplicación o proceso."
         .ColRes => "RAM Real (RES): memoria física RAM que ocupa realmente la aplicación en este momento."
         .ColVirt => "Memoria Virtual (VIRT): espacio total reservado en direcciones virtuales; no refleja RAM física real."

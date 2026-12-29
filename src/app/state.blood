@@ -189,9 +189,12 @@ pub fn state_chip_label(s: str) -> str {
     match s {
         "R" => "R · Activo"
         "S" => "Espera"
+        "I" => "Inactivo"
         "T" => "T · Pausado"
+        "t" => "t · Depurando"
         "D" => "D · Disco"
         "Z" => "Z · Zombie"
+        "X" => "X · Finalizado"
         _ => s.clone()
     }
 }

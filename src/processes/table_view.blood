@@ -26,12 +26,12 @@ pub fn draw_origin_cell(mut v: ui.View<Msg>, p: ProcEntry, t: hero.theme.Theme) 
     }
 }
 
-/// Clean State cell: quiet muted dot for sleeping (`S`); semantic chip ONLY for active/abnormal states.
+/// Clean State cell: quiet muted dot for sleeping (`S`) and idle kernel (`I`); semantic chip ONLY for active/abnormal states.
 pub fn draw_state_cell(mut v: ui.View<Msg>, state: str, t: hero.theme.Theme) {
     v.row("st_cell", ui.Box { w: .Fill, h: .Fill, gap: 5.0, align: .Center }) { mut v =>
-        if state == "S" {
+        if state == "S" || state == "I" {
             swatch_dot(mut v, "sd", rgba_with_alpha(t.muted, 0.65), 6.0, true)
-            hero.text(mut v, "sl", "Espera", t, hero.Text { size: t.font_xs, muted: true })
+            hero.text(mut v, "sl", state_chip_label(state), t, hero.Text { size: t.font_xs, muted: true })
         } else {
             hero.chip(mut v, "sc", state_chip_label(state), t, hero.Chip { color: state_tone(state), size: .Sm })
         }

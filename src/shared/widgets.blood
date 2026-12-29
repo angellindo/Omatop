@@ -1,5 +1,6 @@
 /// Shared responsive UI primitives used across 4+ slices (CPU, Memory, Hardware, Battery, Processes).
-/// Avoids fixed-pixel `hero.Progress` tracks so bars and sub-panels stretch cleanly at any window width.
+/// Follows the 2-container rule (borderless inset panels inside bordered cards), fluid bars,
+/// tabular right-aligned numbers, swatches, left-aligned menu rows, and virtual list scrollbars.
 namespace omatop
 
 pub fn tone_rgba(t: hero.theme.Theme, c: hero.core.Color) -> hero.core.RgbaColor {
@@ -12,14 +13,25 @@ pub fn tone_rgba(t: hero.theme.Theme, c: hero.core.Color) -> hero.core.RgbaColor
     }
 }
 
-/// Subtle inset sub-panel (`--bg-darker` equivalent) framing grouped metrics, charts, and hardware rows.
+pub fn rgba_with_alpha(c: hero.core.RgbaColor, a: f32) -> hero.core.RgbaColor {
+    hero.core.RgbaColor { r: c.r, g: c.g, b: c.b, a }
+}
+
+/// Borderless inset sub-panel (2-container rule: eliminates nested wireframe borders).
 pub fn inset_style(t: hero.theme.Theme) -> ui.Style {
     ui.Style {
         bg: .Some(hero.ink(t.surface_secondary))
-        border: .Some(hero.ink(t.border))
-        border_w: 1.0
         radius: t.radius
     }
+}
+
+/// Small solid color swatch square or dot for legends, origin indicators, and quiet statuses.
+pub fn swatch_dot<Msg>(mut v: ui.View<Msg>, key: str, color: hero.core.RgbaColor, size: f32, circle: bool) {
+    let st = ui.Style {
+        bg: .Some(hero.ink(color))
+        radius: if circle { size * 0.5 } else { 2.0 }
+    }
+    v.rect(key, ui.Box { w: .Fixed(size), h: .Fixed(size), style: v.style(st) })
 }
 
 /// Responsive 100%-width horizontal progress bar built from fractional `v.grid` tracks.
@@ -34,7 +46,7 @@ pub fn fluid_bar<Msg>(
     let clamped = std.f32.clamp(frac, 0.0, 1.0)
     let r = height * 0.5
     let track_st = ui.Style {
-        bg: .Some(hero.ink(t.fill))
+        bg: .Some(hero.ink(t.surface_tertiary))
         radius: r
         clip_children: true
     }
@@ -55,14 +67,14 @@ pub fn fluid_bar<Msg>(
     }
 }
 
-/// Responsive 100%-width 3-segment stacked bar (e.g., RAM: Apps + Cache + Free).
-pub fn stacked_bar_3<Msg>(
+/// Responsive 100%-width 3-segment stacked bar using explicit RGBA colors (e.g., RAM: Accent + Soft Accent + Neutral).
+pub fn stacked_bar_rgba<Msg>(
     mut v: ui.View<Msg>,
     key: str,
     f1: f32,
-    c1: hero.core.Color,
+    c1: hero.core.RgbaColor,
     f2: f32,
-    c2: hero.core.Color,
+    c2: hero.core.RgbaColor,
     height: f32,
     t: hero.theme.Theme,
 ) {
@@ -70,12 +82,12 @@ pub fn stacked_bar_3<Msg>(
     let b = std.f32.clamp(f2, 0.0, 1.0 - a)
     let rest = std.f32.max(0.0, 1.0 - a - b)
     let track_st = ui.Style {
-        bg: .Some(hero.ink(t.fill))
+        bg: .Some(hero.ink(t.surface_tertiary))
         radius: height * 0.5
         clip_children: true
     }
-    let s1 = ui.Style { bg: .Some(hero.ink(tone_rgba(t, c1))) }
-    let s2 = ui.Style { bg: .Some(hero.ink(tone_rgba(t, c2))) }
+    let s1 = ui.Style { bg: .Some(hero.ink(c1)) }
+    let s2 = ui.Style { bg: .Some(hero.ink(c2)) }
     let a_tr = if a > 0.005 { a } else { 0.001 }
     let b_tr = if b > 0.005 { b } else { 0.001 }
     let r_tr = if rest > 0.005 { rest } else { 0.001 }
@@ -91,7 +103,7 @@ pub fn stacked_bar_3<Msg>(
     }
 }
 
-/// Compact grouped metric tile with hover tooltip strictly on the concept label (never the value).
+/// Compact borderless metric tile with tabular mono value and hover tooltip strictly on the label.
 pub fn metric_tile(
     s: Model,
     mut v: ui.View<Msg>,
@@ -99,10 +111,148 @@ pub fn metric_tile(
     label: str,
     value: str,
     tip: TipId,
+    val_color: Option<hero.core.RgbaColor>,
     t: hero.theme.Theme,
 ) {
-    v.col(key, ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets { top: 6.0, left: 8.0, right: 8.0, bottom: 6.0 }, style: v.style(inset_style(t)) }) { mut v =>
+    v.col(key, ui.Box { w: .Fill, gap: 3.0, pad: ui.Insets { top: 7.0, left: 10.0, right: 10.0, bottom: 7.0 }, style: v.style(inset_style(t)) }) { mut v =>
         tip_text_label(s, mut v, "lbl", label, tip, t, false)
-        hero.text(mut v, "val", value, t, hero.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD })
+        hero.text(mut v, "val", value, t, hero.Text { size: t.font_sm, face: ui.FACE_TABULAR_MONO, color: val_color })
+    }
+}
+
+/// Right-aligned tabular monospaced numeric text for tables and counters.
+pub fn tabular_num<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    text: str,
+    muted: bool,
+    t: hero.theme.Theme,
+) {
+    hero.text(
+        mut v,
+        key,
+        text,
+        t,
+        hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted, width: .Fill, align: .Right },
+    )
+}
+
+/// Right-aligned numeric cell with a subtle inline background mini-bar for fast CPU/RAM scanning.
+pub fn num_with_bar<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    text: str,
+    frac: f32,
+    bar_rgba: hero.core.RgbaColor,
+    t: hero.theme.Theme,
+) {
+    let clamped = std.f32.clamp(frac, 0.0, 1.0)
+    let fill_st = ui.Style { bg: .Some(hero.ink(bar_rgba)), radius: 4.0 }
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed(24.0) }) { mut v =>
+        if clamped > 0.02 {
+            let rem = std.f32.max(0.001, 1.0 - clamped)
+            let tracks: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: rem }, ui.GridTrack.Fr { n: clamped }]
+            v.grid("bg", ui.Box { w: .Fill, h: .Fill }, tracks) { mut v =>
+                v.spacer("l", .Fill, .Fill)
+                v.rect("r", ui.Box { w: .Fill, h: .Fill, style: v.style(fill_st) })
+            }
+        }
+        v.row("fg", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 4.0, right: 4.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            hero.text(
+                mut v,
+                "v",
+                text,
+                t,
+                hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, width: .Fill, align: .Right },
+            )
+        }
+    }
+}
+
+/// Visible slim vertical scrollbar indicator drawn with GPU `canvas_static` for virtualized `v.list`.
+pub fn draw_list_scrollbar<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    offset: f32,
+    max_off: f32,
+    view_h: f32,
+    t: hero.theme.Theme,
+) {
+    if max_off <= 1.0 { return }
+    let thumb_frac = std.f32.clamp(view_h / (view_h + max_off), 0.12, 0.85)
+    let thumb_h = std.f32.max(24.0, view_h * thumb_frac)
+    let travel = std.f32.max(1.0, view_h - thumb_h - 8.0)
+    let pos_frac = std.f32.clamp(offset / max_off, 0.0, 1.0)
+    let y0 = 4.0 + travel * pos_frac
+    let ink = hero.ink(t.scrollbar)
+    let st = ui.canvas.StrokeStyle {
+        width: 4.0
+        caps: ui.CAP_ROUND
+        ink: ink
+        ..ui.canvas.StrokeStyle.plain(ink)
+    }
+    v.canvas_static(key, ui.Size { w: 8.0, h: view_h }) { mut ctx =>
+        ctx.line(ui.canvas.Pt.new(4.0, y0), ui.canvas.Pt.new(4.0, y0 + thumb_h), st)
+    }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum MenuRowTone {
+    Normal
+    Active
+    Danger
+}
+
+/// Left-aligned popover menu row with optional leading Lucide icon, trailing hint/count, and tone.
+pub fn left_menu_row(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    hint: str,
+    icon: Option<hero.theme.IconName>,
+    tone: MenuRowTone,
+    t: hero.theme.Theme,
+    move press: Msg,
+) {
+    let fg_col = match tone {
+        .Danger => t.danger
+        .Active => t.accent
+        .Normal => t.foreground
+    }
+    let bg_col = match tone {
+        .Active => rgba_with_alpha(t.accent, 0.16)
+        _ => hero.core.RgbaColor { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+    }
+    let hov_col = match tone {
+        .Danger => rgba_with_alpha(t.danger, 0.16)
+        _ => t.fill_hover
+    }
+    let st = ui.Style {
+        bg: .Some(hero.ink(bg_col))
+        hover_bg: .Some(hero.ink(hov_col))
+        radius: 5.0
+    }
+    v.row(key, ui.Box {
+        w: .Fill
+        h: .Fixed(30.0)
+        gap: 8.0
+        align: .Center
+        pad: ui.Insets { left: 8.0, right: 8.0, top: 0.0, bottom: 0.0 }
+        style: v.style(st)
+    }) { mut v =>
+        if icon is .Some(ico) {
+            hero.hero_icon(mut v, "ico", ico, 14.0, fg_col, "")
+        }
+        hero.text(mut v, "lbl", label, t, hero.Text { size: t.font_xs, face: if tone == .Active { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, color: .Some(fg_col) })
+        v.spacer("sp", .Fill, .Hug)
+        if !hint.is_empty() {
+            hero.text(mut v, "hnt", hint, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+        }
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Down { button: .Left, .. } => .Send(press.clone())
+            _ => .Pass
+        }
     }
 }

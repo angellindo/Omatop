@@ -19,6 +19,8 @@ pub struct DiskInfo {
     pub write_mbs: f64 = 0.0
     pub iops: u64 = 0
     pub active_pct: f64 = 0.0
+    pub used_gb: Option<f64> = .None
+    pub total_gb: Option<f64> = .None
 }
 
 pub struct NetInfo {
@@ -48,6 +50,9 @@ pub struct NetRaw {
 pub struct HardwareTracker {
     pub prev_disks: Map<str, DiskRaw> = Map.new()
     pub prev_nets: Map<str, NetRaw> = Map.new()
+    pub root_used_gb: Option<f64> = .None
+    pub root_total_gb: Option<f64> = .None
+    pub df_polls: u64 = 0
 }
 
 /// Laptop-safe GPU discovery: never wakes suspended discrete GPUs.
@@ -129,9 +134,40 @@ pub fn collect_gpus() -> Vec<GpuInfo> needs { std.sys.Fs } {
     out
 }
 
-pub fn collect_disks(mut hw: HardwareTracker, dt_sec: f64) -> Vec<DiskInfo> needs { std.sys.Fs } {
+priv fn refresh_root_fs_capacity(mut hw: HardwareTracker) needs { std.sys.Process } {
+    if hw.df_polls > 0 && (hw.df_polls % 15) != 0 {
+        hw.df_polls += 1
+        return
+    }
+    hw.df_polls += 1
+    let cmd = std.sys.command("df")
+    cmd.args = ["-k", "/"]
+    cmd.timeout_ns = 800000000
+    let res: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    if res is .Some(out) {
+        let idx: u64 = 0
+        for line in out.stdout.lines() {
+            idx += 1
+            if idx < 2 { continue }
+            let cols = split_ws(line)
+            if cols.len() >= 4 {
+                let tot_kb = parse_u64_opt(cols[1]) ?? 0
+                let used_kb = parse_u64_opt(cols[2]) ?? 0
+                if tot_kb > 0 {
+                    hw.root_total_gb = .Some(tot_kb.to_f64() / 1048576.0)
+                    hw.root_used_gb = .Some(used_kb.to_f64() / 1048576.0)
+                }
+                break
+            }
+        }
+    }
+}
+
+pub fn collect_disks(mut hw: HardwareTracker, dt_sec: f64) -> Vec<DiskInfo> needs { std.sys.Fs, std.sys.Process } {
+    refresh_root_fs_capacity(mut hw)
     let out: Vec<DiskInfo> = []
     let txt = read_file_trimmed("/proc/diskstats") ?? return out
+    let first = true
     for line in txt.lines() {
         let p = split_ws(line)
         if p.len() < 13 { continue }
@@ -148,7 +184,12 @@ pub fn collect_disks(mut hw: HardwareTracker, dt_sec: f64) -> Vec<DiskInfo> need
             sectors_write: parse_u64_opt(p[9]) ?? 0
             io_ms: parse_u64_opt(p[12]) ?? 0
         }
-        let info = DiskInfo { device: dev.clone() }
+        let info = DiskInfo {
+            device: dev.clone()
+            used_gb: if first { hw.root_used_gb } else { .None }
+            total_gb: if first { hw.root_total_gb } else { .None }
+        }
+        first = false
         if hw.prev_disks.lookup(dev) is .Some(prev) {
             if dt_sec > 0.05 {
                 let dr = if raw.sectors_read >= prev.sectors_read { raw.sectors_read - prev.sectors_read } else { 0 }

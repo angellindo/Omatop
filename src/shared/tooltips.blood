@@ -154,7 +154,7 @@ pub fn tip_text_label(
         face: if bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
         muted: !bold
     }
-    v.row(key, ui.Box { align: .Center }) { mut v =>
+    v.row(key, ui.Box { w: .Hug, align: .Center }) { mut v =>
         hero.text(mut v, "lbl", label, t, spec)
     }
     hero.hover_target(mut v, open) { e => .HoverTip { tip, event: e } }

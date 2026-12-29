@@ -45,6 +45,8 @@ pub struct PowerSnapshot {
     pub sources: Vec<PowerSourceInfo> = []
     pub platform_profile: Option<str> = .None
     pub total_watts: Option<f64> = .None
+    pub partial_watts: bool = false
+    pub on_ac: bool = false
 }
 
 pub struct PowerTracker {
@@ -164,22 +166,25 @@ pub fn collect_power_snapshot(
                     .Some(uah) => .Some(uah.to_f64() / 1000000.0)
                     .None => .None
                 }
+                // Use a single consistent voltage base (voltage_min_v -> voltage_now_v) so Wh_now never exceeds Wh_full
+                let v_ref: Option<f64> = match bat.voltage_min_v {
+                    .Some(vm) => .Some(vm)
+                    .None => bat.voltage_now_v
+                }
                 if bat.energy_now_wh.is_none() {
                     if bat.charge_now_ah is .Some(ah) {
-                        if bat.voltage_now_v is .Some(v) { bat.energy_now_wh = .Some(ah * v) }
+                        if v_ref is .Some(v) { bat.energy_now_wh = .Some(ah * v) }
                     }
                 }
                 if bat.energy_full_wh.is_none() {
                     if bat.charge_full_ah is .Some(ah) {
-                        if bat.voltage_min_v is .Some(v) { bat.energy_full_wh = .Some(ah * v) }
-                        else if bat.voltage_now_v is .Some(v) { bat.energy_full_wh = .Some(ah * v) }
+                        if v_ref is .Some(v) { bat.energy_full_wh = .Some(ah * v) }
                     }
                 }
                 if bat.energy_design_wh.is_none() {
                     if read_u64_file("$dir/charge_full_design") is .Some(uah) {
                         let ah = uah.to_f64() / 1000000.0
-                        if bat.voltage_min_v is .Some(v) { bat.energy_design_wh = .Some(ah * v) }
-                        else if bat.voltage_now_v is .Some(v) { bat.energy_design_wh = .Some(ah * v) }
+                        if v_ref is .Some(v) { bat.energy_design_wh = .Some(ah * v) }
                     }
                 }
                 bat.power_now_w = match read_u64_file("$dir/power_now") {
@@ -310,6 +315,11 @@ pub fn collect_power_snapshot(
         }
     }
 
+    let on_ac = for src in snap.sources {
+        if (src.kind == "Mains" || src.kind == "USB") && src.online { break true }
+    } else { false }
+    snap.on_ac = on_ac
+
     let bat_sum = 0.0
     for b in snap.batteries {
         if b.power_now_w is .Some(w) {
@@ -318,11 +328,13 @@ pub fn collect_power_snapshot(
     }
     if bat_sum >= 0.5 {
         snap.total_watts = .Some(bat_sum)
+        snap.partial_watts = false
     } else if !snap.domains.is_empty() {
         let sum = 0.0
         for d in snap.domains { sum += d.watts }
         if sum >= 0.5 {
             snap.total_watts = .Some(sum)
+            snap.partial_watts = true
         }
     }
 

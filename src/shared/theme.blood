@@ -105,7 +105,7 @@ pub fn parse_omarchy_colors_toml(text: str) -> Option<hero.theme.ThemeDocument> 
     let danger = first_color(val, ["red", "color1"])
     let raw_border = first_color(val, ["selection", "selection_background", "color8"])
 
-    // Guarantee legible muted text and visible card/row borders on warm or low-contrast Omarchy themes (e.g. ristretto)
+    // Guarantee legible muted text and subtle (non-wireframe ~1.5:1) hairlines on warm Omarchy themes
     let muted: Option<hero.core.RgbaColor> = match (raw_muted, surface, fg) {
         (.Some(m), .Some(surf), .Some(f)) => {
             if contrast_ratio(m, surf) < 4.5 {
@@ -118,13 +118,44 @@ pub fn parse_omarchy_colors_toml(text: str) -> Option<hero.theme.ThemeDocument> 
     }
     let border: Option<hero.core.RgbaColor> = match (raw_border, surface, fg) {
         (.Some(bd), .Some(surf), .Some(f)) => {
-            if contrast_ratio(bd, surf) < 1.55 {
-                .Some(blend_rgba(surf, f, 0.22))
+            if contrast_ratio(bd, surf) < 1.35 || contrast_ratio(bd, surf) > 2.2 {
+                .Some(blend_rgba(surf, f, 0.09))
             } else {
                 .Some(bd)
             }
         }
+        (.None, .Some(surf), .Some(f)) => .Some(blend_rgba(surf, f, 0.09))
         (bd, _, _) => bd
+    }
+
+    // Derive ALL neutral HeroUI surface/control tokens from the active palette so no cold blue-grey leaks in
+    let derived_default: Option<hero.core.RgbaColor> = match (surface, fg) {
+        (.Some(surf), .Some(f)) => .Some(blend_rgba(surf, f, 0.11))
+        _ => surface
+    }
+    let derived_segment: Option<hero.core.RgbaColor> = match (surface, fg) {
+        (.Some(surf), .Some(f)) => .Some(blend_rgba(surf, f, 0.18))
+        _ => surface
+    }
+    let derived_tertiary: Option<hero.core.RgbaColor> = match (surface, fg) {
+        (.Some(surf), .Some(f)) => .Some(blend_rgba(surf, f, 0.07))
+        _ => surface
+    }
+    let derived_fill: Option<hero.core.RgbaColor> = match (surface, fg) {
+        (.Some(surf), .Some(f)) => .Some(blend_rgba(surf, f, 0.06))
+        _ => surface
+    }
+    let derived_fill_hover: Option<hero.core.RgbaColor> = match (surface, fg) {
+        (.Some(surf), .Some(f)) => .Some(blend_rgba(surf, f, 0.13))
+        _ => surface
+    }
+    let derived_scrollbar: Option<hero.core.RgbaColor> = match (surface, fg) {
+        (.Some(surf), .Some(f)) => .Some(blend_rgba(surf, f, 0.28))
+        _ => border
+    }
+    let derived_inset: Option<hero.core.RgbaColor> = match (bg, surface) {
+        (.Some(b), .Some(surf)) => .Some(blend_rgba(b, surf, 0.25))
+        _ => darker
     }
 
     let is_light = if val.get_str("mode") is .Some(m) {
@@ -139,13 +170,26 @@ pub fn parse_omarchy_colors_toml(text: str) -> Option<hero.theme.ThemeDocument> 
         appearance: if is_light { .Light } else { .Dark }
         preset: .Default
         radius: .Some(6.0)
+        tooltip_delay_ms: .Some(450u64)
     }
     out.background = bg
     out.foreground = fg
     out.muted = muted
     out.surface = surface
     out.surface_foreground = fg
-    out.surface_secondary = darker
+    out.surface_secondary = derived_inset
+    out.surface_tertiary = derived_tertiary
+    out.default = derived_default
+    out.default_foreground = fg
+    out.segment = derived_segment
+    out.segment_foreground = fg
+    out.fill = derived_fill
+    out.fill_hover = derived_fill_hover
+    out.field = darker
+    out.field_foreground = fg
+    out.field_placeholder = muted
+    out.field_border = border
+    out.scrollbar = derived_scrollbar
     out.overlay = darker
     out.overlay_foreground = fg
     out.accent = accent

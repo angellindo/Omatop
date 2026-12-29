@@ -1,16 +1,16 @@
-/// Option 1 ("Árbol sereno"): virtualized TreeTable with seamless GPU vector elbow connectors
-/// (`ui.View.canvas_static` + `Ctx.line` + `Ctx.quad_bezier`), collapsed subtree roll-up, and Origin badges.
+/// Option 1 ("Árbol sereno"): virtualized TreeTable with subtle GPU vector elbow connectors,
+/// borderless Ghost chevrons, clean Origin/State cells, inline CPU/RAM mini-bars, and scrollbar.
 namespace omatop
 
-priv fn tree_row_stride() -> f32 { 40.0 }
+priv fn tree_row_stride() -> f32 { 36.0 }
 
-/// Paint seamless full-row-height GPU vector rails and rounded elbows (`├`, `└`, `│`).
+/// Paint seamless full-row-height GPU vector rails and rounded elbows (`├`, `└`, `│`) at quiet 55% opacity.
 priv fn draw_tree_rails(mut v: ui.View<Msg>, r: TreeRow, t: hero.theme.Theme) {
     let row_h = tree_row_stride()
-    let slot_w: f32 = 32.0
-    let step: f32 = 24.0
+    let slot_w: f32 = 24.0
+    let step: f32 = 16.0
     let radius: f32 = 4.0
-    let max_depth: u64 = 7
+    let max_depth: u64 = 8
 
     let depth = std.num.min(r.depth, max_depth)
     let shows_stem = r.shows_children && depth < max_depth
@@ -18,9 +18,9 @@ priv fn draw_tree_rails(mut v: ui.View<Msg>, r: TreeRow, t: hero.theme.Theme) {
 
     let width = depth.to_f32() * step + slot_w
     let mid = row_h * 0.5
-    let ink = ui.Color.with_alpha(hero.ink(t.border), 0.95)
+    let ink = ui.Color.with_alpha(hero.ink(t.muted), 0.42)
     let st = ui.canvas.StrokeStyle {
-        width: 1.25
+        width: 1.15
         caps: ui.CAP_ROUND
         ink: ink
         ..ui.canvas.StrokeStyle.plain(ink)
@@ -41,9 +41,10 @@ priv fn draw_tree_rails(mut v: ui.View<Msg>, r: TreeRow, t: hero.theme.Theme) {
                     ui.canvas.Pt.new(x + radius, mid),
                     st,
                 )
+                let stub_end = if r.has_children { depth.to_f32() * step + 2.0 } else { depth.to_f32() * step + 12.0 }
                 ctx.line(
                     ui.canvas.Pt.new(x + radius, mid),
-                    ui.canvas.Pt.new(depth.to_f32() * step, mid),
+                    ui.canvas.Pt.new(stub_end, mid),
                     st,
                 )
             } else if ((r.ancestor_open >> i) & 1u64) != 0 {
@@ -52,16 +53,16 @@ priv fn draw_tree_rails(mut v: ui.View<Msg>, r: TreeRow, t: hero.theme.Theme) {
         }
         if shows_stem {
             let sx = depth.to_f32() * step + slot_w * 0.5
-            let btn_bottom = (row_h + 32.0) * 0.5
-            ctx.line(ui.canvas.Pt.new(sx, btn_bottom), ui.canvas.Pt.new(sx, row_h), st)
+            let stem_top = mid + 9.0
+            ctx.line(ui.canvas.Pt.new(sx, stem_top), ui.canvas.Pt.new(sx, row_h), st)
         }
     }
 }
 
 priv fn draw_tree_name_cell(mut v: ui.View<Msg>, r: TreeRow, p: ProcEntry, t: hero.theme.Theme) {
     let row_h = tree_row_stride()
-    let clamped_depth = std.num.min(r.depth, 7u64)
-    let left_pad = clamped_depth.to_f32() * 24.0
+    let clamped_depth = std.num.min(r.depth, 8u64)
+    let left_pad = clamped_depth.to_f32() * 16.0
 
     v.stack("tree_cell", ui.Box { w: .Fill, h: .Fixed(row_h) }) { mut v =>
         draw_tree_rails(mut v, r, t)
@@ -73,7 +74,7 @@ priv fn draw_tree_name_cell(mut v: ui.View<Msg>, r: TreeRow, p: ProcEntry, t: he
             gap: 0.0
             pad: ui.Insets { left: left_pad, right: 0.0, top: 0.0, bottom: 0.0 }
         }) { mut v =>
-            v.row("slot", ui.Box { w: .Fixed(32.0), h: .Fixed(row_h), align: .Center, justify: .Center }) { mut v =>
+            v.row("slot", ui.Box { w: .Fixed(24.0), h: .Fixed(row_h), align: .Center, justify: .Center }) { mut v =>
                 if r.has_children {
                     hero.button(
                         mut v,
@@ -81,7 +82,7 @@ priv fn draw_tree_name_cell(mut v: ui.View<Msg>, r: TreeRow, p: ProcEntry, t: he
                         if r.collapsed { "Expandir" } else { "Contraer" },
                         t,
                         hero.Button {
-                            variant: .Tertiary
+                            variant: .Ghost
                             size: .Sm
                             icon: .Some(if r.collapsed { .ChevronRight } else { .ChevronDown })
                             icon_only: true
@@ -89,37 +90,34 @@ priv fn draw_tree_name_cell(mut v: ui.View<Msg>, r: TreeRow, p: ProcEntry, t: he
                         .ToggleTreeNode { pid: p.pid },
                     )
                 } else {
-                    v.spacer("leaf", .Fixed(32.0), .Fixed(row_h))
+                    v.spacer("leaf", .Fixed(18.0), .Fixed(row_h))
                 }
             }
 
-            v.row("lbl", ui.Box { w: .Fill, h: .Fixed(row_h), align: .Center, gap: 6.0, pad: ui.Insets { left: 4.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-                let kind_ico: hero.theme.IconName = match p.kind {
-                    .Container | .Flatpak => .Box
-                    _ => if r.has_children { if r.collapsed { .Folder } else { .FolderOpen } } else { .Cpu }
-                }
-                hero.hero_icon(mut v, "kico", kind_ico, 14.0, t.muted, "")
+            v.row("lbl", ui.Box { w: .Fill, h: .Fixed(row_h), align: .Center, gap: 6.0, pad: ui.Insets { left: 2.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
                 if r.context_only {
                     hero.text(mut v, "nm", p.name, t, hero.Text { size: t.font_xs, muted: true })
                 } else {
                     hero.link(mut v, "nm", p.name, .Default, false, t, .InspectPid { pid: p.pid })
                 }
                 if r.has_children && r.collapsed && r.subtree_procs > 1 {
-                    hero.chip(mut v, "sub", "+${r.subtree_procs - 1} · Σ", t, hero.Chip { color: .Default, size: .Sm })
+                    let hidden = r.subtree_procs - 1
+                    let lbl = if hidden == 1 { "1 subproceso" } else { "$hidden subprocesos" }
+                    hero.chip(mut v, "sub", lbl, t, hero.Chip { color: .Default, size: .Sm })
                 }
             }
         }
     }
 }
 
-priv fn tree_list_at(total: u64, raw_offset: f32, visible_rows: u64) -> (ui.ListAt, f32) {
+priv fn tree_list_at(total: u64, raw_offset: f32, view_h: f32) -> (ui.ListAt, f32) {
     let stride = tree_row_stride()
-    let shown = std.num.max(1u64, std.num.min(visible_rows, total))
-    let max_off = if total > shown { (total - shown).to_f32() * stride } else { 0.0 }
+    let max_off = std.f32.max(0.0, total.to_f32() * stride - view_h)
     let offset = std.f32.clamp(raw_offset, 0.0, max_off)
+    let visible = (view_h / stride).to_u64() + 2
     let anchor = std.num.min(total, (offset / stride).to_u64())
     let first = if anchor > 0 { anchor - 1 } else { 0 }
-    let end = std.num.min(total, anchor + visible_rows + 2)
+    let end = std.num.min(total, anchor + visible + 1)
     let at = ui.ListAt {
         first
         end
@@ -131,7 +129,7 @@ priv fn tree_list_at(total: u64, raw_offset: f32, visible_rows: u64) -> (ui.List
     (at, max_off)
 }
 
-pub fn draw_virtual_tree_rows(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme, wide: bool) {
+pub fn draw_virtual_tree_rows(s: Model, mut v: ui.View<Msg>, list_h: f32, t: hero.theme.Theme, wide: bool) {
     // Stable PID ascending order inside each parent keeps tree rails calm and unbroken
     let rows = build_tree_view(
         s.snapshot.procs.view_of(),
@@ -142,81 +140,108 @@ pub fn draw_virtual_tree_rows(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme
     )
     let total = rows.len()
     if total == 0 {
-        v.row("empty_wrap", ui.Box { w: .Fill, pad: ui.Insets.all(14.0) }) { mut v =>
-            hero.text(mut v, "empty", "No se encontraron procesos para ese filtro.", t, hero.Text { size: t.font_xs, muted: true })
+        hero.empty_state(
+            mut v,
+            "empty_tree",
+            t,
+            hero.EmptyState {
+                title: "Sin coincidencias"
+                description: "Ningún proceso coincide con el filtro actual."
+                icon: .Some(.Search)
+            },
+        ) { mut v =>
+            if s.proc_filter != .All || !s.search_query.trim().is_empty() {
+                hero.button(mut v, "clr", "Limpiar filtros", t, hero.Button { variant: .Outline, size: .Sm }, .ClearProcFilters)
+            }
         }
         return
     }
 
-    let visible_rows: u64 = 9
-    let list_h = visible_rows.to_f32() * tree_row_stride()
-    let (at, max_off) = tree_list_at(total, s.tree_scroll, visible_rows)
-    let cur_off = s.tree_scroll
     let stride = tree_row_stride()
+    let (at, max_off) = tree_list_at(total, s.tree_scroll, list_h)
+    let cur_off = std.f32.clamp(s.tree_scroll, 0.0, max_off)
+    let mem_tot_mb = std.f64.max(1024.0, s.snapshot.mem.total_kb.to_f64() / 1024.0)
+    let cpu_bar_col = rgba_with_alpha(t.accent, 0.22)
+    let ram_bar_col = rgba_with_alpha(t.success, 0.20)
     let list_st = ui.Style { clip_children: true }
 
-    v.list("proc_tree_list", ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
-        for i in at.first..at.end {
-            let r = rows[i]
-            let p = s.snapshot.procs[r.proc_index]
-            let selected = s.selected_pid == p.pid
-            let rolled = r.has_children && r.collapsed
-            let cpu_v = if rolled { r.subtree_cpu_pct } else { p.cpu_pct }
-            let ram_v = if rolled { r.subtree_res_mb } else { p.res_mb }
-            let row_bg = if selected { t.fill_hover } else { t.surface_secondary }
-            let row_st = ui.Style {
-                bg: .Some(hero.ink(row_bg))
-                hover_bg: .Some(hero.ink(t.fill))
-                opacity: if r.context_only { 0.74 } else { 1.0 }
-            }
+    v.stack("tree_vp", ui.Box { w: .Fill, h: .Fixed(list_h) }) { mut v =>
+        v.list("proc_tree_list", ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
+            for i in at.first..at.end {
+                let r = rows[i]
+                let p = s.snapshot.procs[r.proc_index]
+                let selected = s.selected_pid == p.pid
+                let rolled = r.has_children && r.collapsed
+                let cpu_v = if rolled { r.subtree_cpu_pct } else { p.cpu_pct }
+                let ram_v = if rolled { r.subtree_res_mb } else { p.res_mb }
+                let cpu_frac = (cpu_v / 100.0).to_f32()
+                let ram_frac = (ram_v / mem_tot_mb).to_f32()
+                let row_bg = if selected { rgba_with_alpha(t.accent, 0.14) } else { t.surface_secondary }
+                let row_st = ui.Style {
+                    bg: .Some(hero.ink(row_bg))
+                    hover_bg: .Some(hero.ink(t.fill))
+                    opacity: if r.context_only { 0.72 } else { 1.0 }
+                }
 
-            v.col_ix(p.pid, ui.Box { w: .Fill, h: .Fixed(stride), style: v.style(row_st) }) { mut v =>
-                if wide {
-                    let tr: [ui.GridTrack; 7] = [
-                        ui.GridTrack.Fr { n: 2.3 },
-                        ui.GridTrack.Fixed { pt: 132.0 },
-                        ui.GridTrack.Fixed { pt: 64.0 },
-                        ui.GridTrack.Fixed { pt: 94.0 },
-                        ui.GridTrack.Fixed { pt: 66.0 },
-                        ui.GridTrack.Fixed { pt: 80.0 },
-                        ui.GridTrack.Fixed { pt: 44.0 }
-                    ]
-                    v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 10.0 } }, tr) { mut v =>
-                        draw_tree_name_cell(mut v, r, p, t)
-                        draw_origin_cell(mut v, p, t)
-                        hero.text(mut v, "pid", "${p.pid}", t, hero.Text { size: t.font_xs, muted: true })
-                        hero.chip(mut v, "st", state_chip_label(p.state), t, hero.Chip { color: state_tone(p.state), size: .Sm })
-                        hero.text(mut v, "cpu", "${fmt_f1(cpu_v)}%", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
-                        hero.text(mut v, "ram", fmt_mb(ram_v), t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
-                        draw_row_menu_trigger(s, mut v, p.pid, t)
+                v.col_ix(p.pid, ui.Box { w: .Fill, h: .Fixed(stride), style: v.style(row_st) }) { mut v =>
+                    if wide {
+                        let tr: [ui.GridTrack; 7] = [
+                            ui.GridTrack.Fr { n: 2.4 },
+                            ui.GridTrack.Fixed { pt: 122.0 },
+                            ui.GridTrack.Fixed { pt: 60.0 },
+                            ui.GridTrack.Fixed { pt: 86.0 },
+                            ui.GridTrack.Fixed { pt: 68.0 },
+                            ui.GridTrack.Fixed { pt: 82.0 },
+                            ui.GridTrack.Fixed { pt: 36.0 }
+                        ]
+                        v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tr) { mut v =>
+                            draw_tree_name_cell(mut v, r, p, t)
+                            draw_origin_cell(mut v, p, t)
+                            v.row("pc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                                tabular_num(mut v, "pid", "${p.pid}", true, t)
+                            }
+                            draw_state_cell(mut v, p.state, t)
+                            v.row("cc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                                num_with_bar(mut v, "cpu", "${fmt_f1(cpu_v)}%", cpu_frac, cpu_bar_col, t)
+                            }
+                            v.row("rc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                                num_with_bar(mut v, "ram", fmt_mb(ram_v), ram_frac, ram_bar_col, t)
+                            }
+                            draw_row_menu_trigger(s, mut v, p.pid, t)
+                        }
+                    } else {
+                        let tr: [ui.GridTrack; 5] = [
+                            ui.GridTrack.Fr { n: 2.2 },
+                            ui.GridTrack.Fixed { pt: 102.0 },
+                            ui.GridTrack.Fixed { pt: 64.0 },
+                            ui.GridTrack.Fixed { pt: 76.0 },
+                            ui.GridTrack.Fixed { pt: 36.0 }
+                        ]
+                        v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tr) { mut v =>
+                            draw_tree_name_cell(mut v, r, p, t)
+                            draw_origin_cell(mut v, p, t)
+                            v.row("cc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                                num_with_bar(mut v, "cpu", "${fmt_f1(cpu_v)}%", cpu_frac, cpu_bar_col, t)
+                            }
+                            v.row("rc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                                num_with_bar(mut v, "ram", fmt_mb(ram_v), ram_frac, ram_bar_col, t)
+                            }
+                            draw_row_menu_trigger(s, mut v, p.pid, t)
+                        }
                     }
-                } else {
-                    let tr: [ui.GridTrack; 6] = [
-                        ui.GridTrack.Fr { n: 2.1 },
-                        ui.GridTrack.Fixed { pt: 108.0 },
-                        ui.GridTrack.Fixed { pt: 58.0 },
-                        ui.GridTrack.Fixed { pt: 60.0 },
-                        ui.GridTrack.Fixed { pt: 74.0 },
-                        ui.GridTrack.Fixed { pt: 42.0 }
-                    ]
-                    v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 10.0 } }, tr) { mut v =>
-                        draw_tree_name_cell(mut v, r, p, t)
-                        draw_origin_cell(mut v, p, t)
-                        hero.text(mut v, "pid", "${p.pid}", t, hero.Text { size: t.font_xs, muted: true })
-                        hero.text(mut v, "cpu", "${fmt_f1(cpu_v)}%", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
-                        hero.text(mut v, "ram", fmt_mb(ram_v), t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
-                        draw_row_menu_trigger(s, mut v, p.pid, t)
+                }
+                v.on_input { move e =>
+                    if e.kind is .Wheel { dy, .. } {
+                        let next = std.f32.clamp(cur_off + dy, 0.0, max_off)
+                        if next != cur_off { .Send(.ScrollTree { offset: next }) } else { .Pass }
+                    } else {
+                        .Pass
                     }
                 }
             }
-            v.on_input { move e =>
-                if e.kind is .Wheel { dy, .. } {
-                    let next = std.f32.clamp(cur_off + dy, 0.0, max_off)
-                    .Send(.ScrollTree { offset: next })
-                } else {
-                    .Pass
-                }
-            }
+        }
+        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fixed(list_h), justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            draw_list_scrollbar(mut v, "tree_sb", cur_off, max_off, list_h, t)
         }
     }
 }

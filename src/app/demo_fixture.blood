@@ -52,7 +52,7 @@ pub fn sample_demo_snapshot() -> SystemSnapshot {
             vram_total_mb: .Some(4096)
             gtt_used_mb: .Some(307)
         }]
-        disks: [DiskInfo { device: "nvme0n1", read_mbs: 28.0, write_mbs: 12.0, iops: 420, active_pct: 6.0 }]
+        disks: [DiskInfo { device: "nvme0n1", read_mbs: 28.0, write_mbs: 12.0, iops: 420, active_pct: 6.0, used_gb: .Some(184.0), total_gb: .Some(476.0) }]
         nets: [NetInfo { iface: "wlan0", operstate: "up", rx_mbs: 4.2, tx_mbs: 0.6, total_rx_mb: 1240.0, total_tx_mb: 180.0 }]
         fans: [
             FanSensor { name: "CPU Fan", chip: "thinkpad", rpm: 1850, max_rpm: 4500 },

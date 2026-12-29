@@ -1,4 +1,5 @@
-/// CPU card view: responsive header, Live / 10m History switch, stacked `hero.area_chart`, and 2x4 per-core grid.
+/// CPU card view: responsive header, Live / 10m History toggle, dynamic KPI strip with Option A
+/// `Frecuencia y uso`, glitch-free stacked `hero.area_chart`, and 2x4 per-thread meters.
 namespace omatop
 
 pub fn draw_cpu_card(s: Model, mut v: ui.View<Msg>) {
@@ -12,9 +13,10 @@ pub fn draw_cpu_card(s: Model, mut v: ui.View<Msg>) {
         .Success
     }
 
-    hero.card(mut v, "cpu_card", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
-        v.col("cpu_head_wrap", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+    hero.card(mut v, "cpu_card", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
+        v.col("cpu_head_wrap", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
             v.row("cpu_head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                hero.hero_icon(mut v, "ico", .Cpu, 15.0, t.accent, "CPU")
                 tip_text_label(s, mut v, "cpu_title", "Procesador (CPU)", .CpuTitle, t, true)
                 v.spacer("sp", .Fill, .Hug)
                 hero.toggle_button(mut v, "mode_live", "En vivo", !s.history_mode, t, hero.Button { size: .Sm }, .SetHistoryMode { enabled: false })
@@ -24,33 +26,51 @@ pub fn draw_cpu_card(s: Model, mut v: ui.View<Msg>) {
             hero.text(
                 mut v,
                 "cpu_model",
-                "${cpu.model_name} · ${cpu.core_count} núcleos",
+                "${cpu.model_name} · ${cpu.core_count} hilos",
                 t,
                 hero.Text { size: t.font_xs, muted: true },
             )
         }
 
         if s.history_mode {
-            let sw = std.f32.min(360.0, std.f32.max(180.0, v.width() - 96.0))
-            hero.slider(
-                mut v,
-                "rewind_slider",
-                "Rebobinar historial (minutos atrás)",
-                s.rewind_min,
-                t,
-                hero.Slider { min: -10.0, max: 0.0, step: 1.0, width: sw, color: .Warning },
-            ) { x => .SetRewindMin { minutes: x } }
+            let sw = std.f32.min(340.0, std.f32.max(160.0, v.width() - 180.0))
+            let hist_lbl = if s.rewind_min < -0.5 {
+                "Viendo hace ${(-s.rewind_min).to_u64()} min"
+            } else {
+                "Viendo ahora (arrastra para retroceder)"
+            }
+            v.row("hist_bar", ui.Box { w: .Fill, gap: 10.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 10.0, bottom: 6.0 }, style: v.style(inset_style(t)) }) { mut v =>
+                hero.slider(
+                    mut v,
+                    "rewind_slider",
+                    hist_lbl,
+                    s.rewind_min,
+                    t,
+                    hero.Slider { min: -10.0, max: 0.0, step: 1.0, width: sw, color: .Accent },
+                ) { x => .SetRewindMin { minutes: x } }
+            }
         }
 
-        hero.columns(mut v, "cpu_strip", hero.Columns { min_width: 145.0, gap: 8.0, most: 4 }) { mut v =>
+        // Dynamic column count matches actual visible tiles (zero 25% empty slot when CPU watts absent)
+        let tile_count: u64 = 2
+            + (if cpu.temp_c.is_some() { 1u64 } else { 0u64 })
+            + (if cpu.watts.is_some() { 1u64 } else { 0u64 })
+        hero.columns(mut v, "cpu_strip", hero.Columns { min_width: 145.0, gap: 8.0, most: tile_count }) { mut v =>
             if cpu.temp_c is .Some(tc) {
-                metric_tile(s, mut v, "chip_temp", "Temperatura", "${fmt_f1(tc)}°C", .CpuTemp, t)
+                let tc_col: Option<hero.core.RgbaColor> = if tc >= 85.0 {
+                    .Some(t.danger)
+                } else if tc >= 70.0 {
+                    .Some(t.warning)
+                } else {
+                    .None
+                }
+                metric_tile(s, mut v, "chip_temp", "Temperatura", "${fmt_f1(tc)}°C", .CpuTemp, tc_col, t)
             }
-            v.col("chip_freq", ui.Box { w: .Fill, gap: 3.0, pad: ui.Insets { top: 6.0, left: 8.0, right: 8.0, bottom: 6.0 }, style: v.style(inset_style(t)) }) { mut v =>
+            v.col("chip_freq", ui.Box { w: .Fill, gap: 3.0, pad: ui.Insets { top: 7.0, left: 10.0, right: 10.0, bottom: 7.0 }, style: v.style(inset_style(t)) }) { mut v =>
                 tip_text_label(s, mut v, "lbl", "Frecuencia y uso", .CpuFreq, t, false)
                 v.row("fv", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     if cpu.freq_ghz > 0.0 {
-                        hero.text(mut v, "ghz", "${fmt_f2(cpu.freq_ghz)} GHz", t, hero.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD })
+                        hero.text(mut v, "ghz", "${fmt_f2(cpu.freq_ghz)} GHz", t, hero.Text { size: t.font_sm, face: ui.FACE_TABULAR_MONO })
                     } else {
                         hero.text(mut v, "ghz", "Uso total", t, hero.Text { size: t.font_xs, muted: true })
                     }
@@ -59,7 +79,7 @@ pub fn draw_cpu_card(s: Model, mut v: ui.View<Msg>) {
                 }
             }
             if cpu.watts is .Some(w) {
-                metric_tile(s, mut v, "chip_watts", "Potencia CPU", "${fmt_f1(w)} W", .CpuWatts, t)
+                metric_tile(s, mut v, "chip_watts", "Potencia CPU", "${fmt_f1(w)} W", .CpuWatts, .None, t)
             }
             metric_tile(
                 s,
@@ -68,14 +88,15 @@ pub fn draw_cpu_card(s: Model, mut v: ui.View<Msg>) {
                 "Load Avg (1/5/15m)",
                 "${fmt_f2(cpu.load_1m)} · ${fmt_f2(cpu.load_5m)} · ${fmt_f2(cpu.load_15m)}",
                 .LoadAvg,
+                .None,
                 t,
             )
         }
 
         let wide_body = v.width() >= 760.0
         if wide_body {
-            let body_tracks: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: 1.45 }, ui.GridTrack.Fr { n: 1.0 }]
-            v.grid("cpu_body_g", ui.Box { w: .Fill, gap: 12.0 }, body_tracks) { mut v =>
+            let body_tracks: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: 1.38 }, ui.GridTrack.Fr { n: 1.0 }]
+            v.grid("cpu_body_g", ui.Box { w: .Fill, gap: 10.0 }, body_tracks) { mut v =>
                 draw_cpu_chart_panel(s, mut v, t)
                 draw_cpu_cores_panel(s, mut v, t)
             }
@@ -97,7 +118,19 @@ priv fn draw_cpu_chart_panel(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme)
             s.cpu_chart_data,
             s.cpu_chart_state,
             t,
-            hero.Chart { stretch: true, height: 142.0, stack: .Sum, legend: true, axes: true, grid: true, tooltip: true },
+            hero.Chart {
+                stretch: true
+                height: 136.0
+                stack: .Sum
+                legend: true
+                axes: true
+                grid: true
+                tooltip: true
+                ticks: .Some(3u8)
+                animate: false
+                ground: .Some(t.surface_secondary)
+                zoom: true
+            },
         ) { e => .CpuChartEvent { event: e } }
     }
 }
@@ -105,23 +138,25 @@ priv fn draw_cpu_chart_panel(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme)
 priv fn draw_cpu_cores_panel(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme) {
     let cpu = s.snapshot.cpu
     v.col("cores_panel", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
-        tip_text_label(s, mut v, "cores_lbl", "Uso por núcleo", .CpuCores, t, false)
+        tip_text_label(s, mut v, "cores_lbl", "Uso por hilo", .CpuCores, t, false)
         let shown_cores = if cpu.core_pcts.len() > 16 { 16u64 } else { cpu.core_pcts.len() }
-        // 2 columns x 4 rows for 8-core CPUs (and 2 balanced columns for any multi-core CPU)
         let two_cols: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]
-        v.grid("cores_grid", ui.Box { w: .Fill, gap: 10.0 }, two_cols) { mut v =>
+        v.grid("cores_grid", ui.Box { w: .Fill, gap: 8.0 }, two_cols) { mut v =>
             for i in 0..shown_cores {
                 let pct = cpu.core_pcts[i]
                 let col: hero.core.Color = if pct > 85.0 { .Danger } else if pct > 60.0 { .Warning } else { .Accent }
-                v.col_ix(i, ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.col_ix(i, ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                     v.row("hd", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                        hero.text(mut v, "nm", "C$i", t, hero.Text { size: t.font_xs, muted: true })
+                        hero.text(mut v, "nm", "H$i", t, hero.Text { size: t.font_xs, muted: true })
                         v.spacer("sp", .Fill, .Hug)
-                        hero.text(mut v, "vl", "${(pct + 0.5).to_u64()}%", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                        hero.text(mut v, "vl", "${(pct + 0.5).to_u64()}%", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                     }
                     fluid_bar(mut v, "bar", (pct / 100.0).to_f32(), 6.0, col, t)
                 }
             }
+        }
+        if cpu.core_pcts.len() > 16 {
+            hero.text(mut v, "more_c", "+${cpu.core_pcts.len() - 16} hilos adicionales", t, hero.Text { size: t.font_xs, muted: true })
         }
     }
 }

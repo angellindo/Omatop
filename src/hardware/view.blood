@@ -1,71 +1,111 @@
-/// Hardware views: independent GPU, Disk, and Network cards, plus compact Fans & Summarized Thermal Sensors.
+/// Hardware views: independent GPU, Disk (with capacity & sparkline), Network (with collapsed inactive ifaces),
+/// compact Fans & Curated Thermal Sensors (sorted hottest-first), and All-Sensors `hero.drawer`.
 namespace omatop
+
+priv fn translate_fan_name(raw: str) -> str {
+    let tr = raw.trim()
+    if tr == "Left side" { return "Izquierdo" }
+    if tr == "Right side" { return "Derecho" }
+    raw.clone()
+}
+
+priv fn translate_net_state(st: str, iface: str) -> str {
+    if st == "up" { return "Activa" }
+    if st == "down" { return "Sin enlace" }
+    if iface.starts_with("tailscale") || iface.starts_with("wg") || iface.starts_with("tun") {
+        return "Túnel VPN"
+    }
+    "Virtual"
+}
+
+priv fn sort_temps_desc(mut list: Vec<TempSensor>) {
+    let n = list.len()
+    let i: u64 = 1
+    while i < n {
+        let key = list[i].clone()
+        let j = i
+        while j > 0 {
+            if key.temp_c <= list[j - 1].temp_c { break }
+            list[j] = list[j - 1].clone()
+            j -= 1
+        }
+        list[j] = move key
+        i += 1
+    }
+}
 
 /// Independent GPU card (suspend-safe DRM telemetry).
 pub fn draw_gpu_card(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
-    hero.card(mut v, "gpu_card", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
-        v.row("gpu_head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            hero.hero_icon(mut v, "ico", .Monitor, 16.0, t.accent, "GPU")
-            tip_text_label(s, mut v, "gpu_t", "Tarjeta Gráfica (GPU)", .GpuTitle, t, true)
+    hero.card(mut v, "gpu_card", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
+        v.row("gpu_head", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
+            hero.hero_icon(mut v, "ico", .Monitor, 15.0, t.accent, "GPU")
+            tip_text_label(s, mut v, "gpu_t", "GPU", .GpuTitle, t, true)
             v.spacer("sp", .Fill, .Hug)
-            hero.text(mut v, "cnt", "${s.snapshot.gpus.len()} detectadas", t, hero.Text { size: t.font_xs, muted: true })
+            let cnt_lbl = if s.snapshot.gpus.len() == 1 { "1 detectada" } else { "${s.snapshot.gpus.len()} detectadas" }
+            hero.text(mut v, "cnt", cnt_lbl, t, hero.Text { size: t.font_xs, muted: true })
         }
 
         if s.snapshot.gpus.is_empty() {
-            hero.text(mut v, "no_gpu", "Sin dispositivos DRM detectados.", t, hero.Text { size: t.font_xs, muted: true })
+            hero.empty_state(mut v, "no_gpu", t, hero.EmptyState { title: "Sin GPU DRM", description: "No se detectaron tarjetas gráficas.", icon: .Some(.Monitor) }) { _ => () }
         } else {
             for i in 0..s.snapshot.gpus.len() {
                 let g = s.snapshot.gpus[i]
-                v.col_ix(i, ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
-                    v.row("top", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                        hero.text(mut v, "nm", g.name, t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                let has_rich = g.vram_used_mb.is_some() || g.temp_c.is_some() || g.watts.is_some() || g.busy_pct.is_some()
+                if !has_rich {
+                    // Compact 1-line row for integrated or suspended GPUs without dedicated VRAM telemetry
+                    v.row_ix(i, ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 10.0, bottom: 6.0 }, style: v.style(inset_style(t)) }) { mut v =>
+                        let note = if g.suspended { "${g.name} · suspendida" } else { "${g.name} · integrada" }
+                        hero.text(mut v, "nm", note, t, hero.Text { size: t.font_xs, muted: true })
                         v.spacer("sp", .Fill, .Hug)
-                        let (status_s, tone): (str, hero.core.Color) = match g.busy_pct {
-                            .Some(b) => ("${fmt_f1(b)}%", if b > 80.0 { .Warning } else { .Success })
-                            .None => if g.suspended { ("Suspendida", .Default) } else { ("Activa", .Success) }
-                        }
-                        hero.chip(mut v, "st", status_s, t, hero.Chip { color: tone, size: .Sm })
+                        hero.chip(mut v, "st", if g.suspended { "En reposo" } else { "Activa" }, t, hero.Chip { color: .Default, size: .Sm })
                     }
+                } else {
+                    v.col_ix(i, ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
+                        v.row("top", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                            hero.text(mut v, "nm", g.name, t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            v.spacer("sp", .Fill, .Hug)
+                            let (status_s, tone): (str, hero.core.Color) = match g.busy_pct {
+                                .Some(b) => ("${fmt_f1(b)}%", if b > 80.0 { .Warning } else { .Success })
+                                .None => ("Activa", .Success)
+                            }
+                            hero.chip(mut v, "st", status_s, t, hero.Chip { color: tone, size: .Sm })
+                        }
 
-                    if g.vram_used_mb is .Some(vu) {
-                        if g.vram_total_mb is .Some(vt) {
-                            let frac = if vt > 0 { vu.to_f32() / vt.to_f32() } else { 0.0 }
-                            v.col("vram_bar_wrap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                                v.row("vh", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                                    tip_text_label(s, mut v, "vl", "VRAM", .GpuVram, t, false)
-                                    v.spacer("sp", .Fill, .Hug)
-                                    hero.text(mut v, "vv", "${fmt_mb(vu.to_f64())} / ${fmt_mb(vt.to_f64())}", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                        if g.vram_used_mb is .Some(vu) {
+                            if g.vram_total_mb is .Some(vt) {
+                                let frac = if vt > 0 { vu.to_f32() / vt.to_f32() } else { 0.0 }
+                                v.col("vram_bar_wrap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                                    v.row("vh", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                        tip_text_label(s, mut v, "vl", "VRAM", .GpuVram, t, false)
+                                        v.spacer("sp", .Fill, .Hug)
+                                        hero.text(mut v, "vv", "${fmt_mb(vu.to_f64())} / ${fmt_mb(vt.to_f64())}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+                                    }
+                                    fluid_bar(mut v, "vbar", frac, 6.0, if frac > 0.85 { .Danger } else { .Accent }, t)
                                 }
-                                fluid_bar(mut v, "vbar", frac, 6.0, if frac > 0.85 { .Danger } else { .Accent }, t)
                             }
                         }
-                    }
 
-                    let has_meta = g.temp_c.is_some() || g.watts.is_some() || g.gtt_used_mb.is_some()
-                    if has_meta {
-                        v.row("meta", ui.Box { w: .Fill, gap: 14.0, align: .Center }) { mut v =>
+                        v.row("meta", ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
                             if g.temp_c is .Some(tc) {
-                                v.row("tm", ui.Box { gap: 4.0, align: .Center }) { mut v =>
-                                    hero.text(mut v, "l", "Temp:", t, hero.Text { size: t.font_xs, muted: true })
-                                    hero.text(mut v, "v", "${fmt_f1(tc)}°C", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                                v.row("tm", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                    hero.text(mut v, "l", "Temp", t, hero.Text { size: t.font_xs, muted: true })
+                                    hero.text(mut v, "v", "${fmt_f1(tc)}°C", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                                 }
                             }
                             if g.watts is .Some(w) {
-                                v.row("wt", ui.Box { gap: 4.0, align: .Center }) { mut v =>
-                                    hero.text(mut v, "l", "Potencia:", t, hero.Text { size: t.font_xs, muted: true })
-                                    hero.text(mut v, "v", "${fmt_f1(w)} W", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                                v.row("wt", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                    hero.text(mut v, "l", "Potencia", t, hero.Text { size: t.font_xs, muted: true })
+                                    hero.text(mut v, "v", "${fmt_f1(w)} W", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                                 }
                             }
                             if g.gtt_used_mb is .Some(gu) {
-                                v.row("gt", ui.Box { gap: 4.0, align: .Center }) { mut v =>
-                                    tip_text_label(s, mut v, "l", "GTT", .GpuGtt, t, false)
-                                    hero.text(mut v, "v", fmt_mb(gu.to_f64()), t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                                v.row("gt", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                    tip_text_label(s, mut v, "l", "Compartida", .GpuGtt, t, false)
+                                    hero.text(mut v, "v", fmt_mb(gu.to_f64()), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                                 }
                             }
                         }
-                    } else if !g.suspended {
-                        hero.text(mut v, "igpu_note", "Gráfica integrada · sin telemetría de VRAM dedicada", t, hero.Text { size: t.font_xs, muted: true })
                     }
                 }
             }
@@ -73,46 +113,65 @@ pub fn draw_gpu_card(s: Model, mut v: ui.View<Msg>) {
     }
 }
 
-/// Independent Disk / Storage card (`/proc/diskstats`).
+/// Independent Disk / Storage card with partition capacity, adaptive units, and activity sparkline.
 pub fn draw_disk_card(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
-    hero.card(mut v, "disk_card", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
-        v.row("disk_head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            hero.hero_icon(mut v, "ico", .HardDrive, 16.0, t.accent, "Disco")
-            tip_text_label(s, mut v, "disk_t", "Almacenamiento (Disco)", .DiskTitle, t, true)
+    hero.card(mut v, "disk_card", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
+        v.row("disk_head", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
+            hero.hero_icon(mut v, "ico", .HardDrive, 15.0, t.accent, "Disco")
+            tip_text_label(s, mut v, "disk_t", "Disco", .DiskTitle, t, true)
             v.spacer("sp", .Fill, .Hug)
-            hero.text(mut v, "cnt", "${s.snapshot.disks.len()} unidades", t, hero.Text { size: t.font_xs, muted: true })
+            let cnt_lbl = if s.snapshot.disks.len() == 1 { "1 unidad" } else { "${s.snapshot.disks.len()} unidades" }
+            hero.text(mut v, "cnt", cnt_lbl, t, hero.Text { size: t.font_xs, muted: true })
         }
 
         if s.snapshot.disks.is_empty() {
-            hero.text(mut v, "no_disk", "Sin discos físicos detectados.", t, hero.Text { size: t.font_xs, muted: true })
+            hero.empty_state(mut v, "no_disk", t, hero.EmptyState { title: "Sin discos", description: "No se detectaron unidades físicas.", icon: .Some(.HardDrive) }) { _ => () }
         } else {
             for i in 0..s.snapshot.disks.len() {
                 let d = s.snapshot.disks[i]
-                let act_frac = (d.active_pct / 100.0).to_f32()
-                let act_tone: hero.core.Color = if d.active_pct > 80.0 { .Danger } else if d.active_pct > 50.0 { .Warning } else { .Accent }
-                v.col_ix(i, ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
+                let act_tone: hero.core.Color = if d.active_pct > 80.0 { .Danger } else if d.active_pct > 50.0 { .Warning } else { .Default }
+                v.col_ix(i, ui.Box { w: .Fill, gap: 7.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
                     v.row("top", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                        hero.text(mut v, "nm", d.device, t, hero.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD })
+                        hero.text(mut v, "nm", d.device, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                         v.spacer("sp", .Fill, .Hug)
                         tip_text_label(s, mut v, "al", "Activo", .DiskActive, t, false)
                         hero.chip(mut v, "av", "${fmt_f1(d.active_pct)}%", t, hero.Chip { color: act_tone, size: .Sm })
                     }
-                    fluid_bar(mut v, "act_bar", act_frac, 6.0, act_tone, t)
+
+                    if d.used_gb is .Some(ugb) {
+                        if d.total_gb is .Some(tgb) {
+                            let frac = if tgb > 0.1 { (ugb / tgb).to_f32() } else { 0.0 }
+                            let free_gb = if tgb > ugb { tgb - ugb } else { 0.0 }
+                            v.col("cap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                                v.row("ch", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                    hero.text(mut v, "cl", "Espacio /", t, hero.Text { size: t.font_xs, muted: true })
+                                    v.spacer("sp", .Fill, .Hug)
+                                    hero.text(mut v, "cv", "${(ugb + 0.5).to_u64()} / ${(tgb + 0.5).to_u64()} GB · ${(free_gb + 0.5).to_u64()} libre", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+                                }
+                                fluid_bar(mut v, "cbar", frac, 6.0, if frac > 0.90 { .Danger } else if frac > 0.78 { .Warning } else { .Accent }, t)
+                            }
+                        }
+                    }
+
                     let three: [ui.GridTrack; 3] = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]
-                    v.grid("stats", ui.Box { w: .Fill, gap: 8.0 }, three) { mut v =>
-                        v.col("r", ui.Box { gap: 2.0 }) { mut v =>
+                    v.grid("stats", ui.Box { w: .Fill, gap: 6.0 }, three) { mut v =>
+                        v.col("r", ui.Box { gap: 1.0 }) { mut v =>
                             tip_text_label(s, mut v, "l", "Lectura", .DiskRead, t, false)
-                            hero.text(mut v, "v", "${fmt_f1(d.read_mbs)} MB/s", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            hero.text(mut v, "v", fmt_rate_mbs(d.read_mbs), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                         }
-                        v.col("w", ui.Box { gap: 2.0 }) { mut v =>
+                        v.col("w", ui.Box { gap: 1.0 }) { mut v =>
                             tip_text_label(s, mut v, "l", "Escritura", .DiskWrite, t, false)
-                            hero.text(mut v, "v", "${fmt_f1(d.write_mbs)} MB/s", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            hero.text(mut v, "v", fmt_rate_mbs(d.write_mbs), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                         }
-                        v.col("io", ui.Box { gap: 2.0 }) { mut v =>
+                        v.col("io", ui.Box { gap: 1.0 }) { mut v =>
                             tip_text_label(s, mut v, "l", "IOPS", .DiskIops, t, false)
-                            hero.text(mut v, "v", "${d.iops}", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            hero.text(mut v, "v", "${d.iops}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                         }
+                    }
+
+                    if i == 0 {
+                        hero.sparkline(mut v, "d_spk", "Actividad disco", s.disk_spark_data, t, hero.Sparkline { stretch: true, height: 26.0, color: .Some(.Accent), animate: false, ground: .Some(t.surface_secondary) })
                     }
                 }
             }
@@ -120,40 +179,85 @@ pub fn draw_disk_card(s: Model, mut v: ui.View<Msg>) {
     }
 }
 
-/// Independent Network card (`/proc/net/dev`), active interfaces prioritized.
+/// Independent Network card: active interfaces prominently with sparkline; secondary/down collapsed.
 pub fn draw_network_card(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
-    hero.card(mut v, "net_card", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
-        v.row("net_head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            hero.hero_icon(mut v, "ico", .Wifi, 16.0, t.accent, "Red")
-            tip_text_label(s, mut v, "net_t", "Red (Network)", .NetTitle, t, true)
+    let active_nets: Vec<NetInfo> = []
+    let secondary_nets: Vec<NetInfo> = []
+    for n in s.snapshot.nets {
+        if n.operstate == "up" { active_nets.push(n.clone()) }
+        else { secondary_nets.push(n.clone()) }
+    }
+    if active_nets.is_empty() && !secondary_nets.is_empty() {
+        active_nets.push(secondary_nets[0].clone())
+        secondary_nets = secondary_nets.slice(1, secondary_nets.len())
+    }
+
+    hero.card(mut v, "net_card", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
+        v.row("net_head", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
+            hero.hero_icon(mut v, "ico", .Wifi, 15.0, t.accent, "Red")
+            tip_text_label(s, mut v, "net_t", "Red", .NetTitle, t, true)
             v.spacer("sp", .Fill, .Hug)
-            hero.text(mut v, "cnt", "${s.snapshot.nets.len()} interfaces", t, hero.Text { size: t.font_xs, muted: true })
+            let cnt_lbl = if active_nets.len() == 1 { "1 activa" } else { "${active_nets.len()} activas" }
+            hero.text(mut v, "cnt", cnt_lbl, t, hero.Text { size: t.font_xs, muted: true })
         }
 
-        if s.snapshot.nets.is_empty() {
-            hero.text(mut v, "no_net", "Sin interfaces de red activas.", t, hero.Text { size: t.font_xs, muted: true })
+        if active_nets.is_empty() {
+            hero.empty_state(mut v, "no_net", t, hero.EmptyState { title: "Sin red activa", description: "No hay interfaces conectadas.", icon: .Some(.WifiOff) }) { _ => () }
         } else {
-            for i in 0..s.snapshot.nets.len() {
-                let n = s.snapshot.nets[i]
+            for i in 0..active_nets.len() {
+                let n = active_nets[i]
                 let is_up = n.operstate == "up"
-                v.col_ix(i, ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
-                    v.row("top", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                        hero.text(mut v, "nm", n.iface, t, hero.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD })
-                        hero.chip(mut v, "st", if is_up { "Activa" } else { n.operstate }, t, hero.Chip { color: if is_up { .Success } else { .Default }, size: .Sm })
+                v.col_ix(i, ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
+                    v.row("top", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
+                        hero.text(mut v, "nm", n.iface, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+                        hero.chip(mut v, "st", translate_net_state(n.operstate, n.iface), t, hero.Chip { color: if is_up { .Success } else { .Default }, size: .Sm })
                         v.spacer("sp", .Fill, .Hug)
-                        hero.text(mut v, "tot", "↓${fmt_mb(n.total_rx_mb)} · ↑${fmt_mb(n.total_tx_mb)}", t, hero.Text { size: t.font_xs, muted: true })
+                        hero.text(mut v, "tot", "↓${fmt_mb(n.total_rx_mb)} · ↑${fmt_mb(n.total_tx_mb)}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                     }
                     let two: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]
                     v.grid("spd", ui.Box { w: .Fill, gap: 8.0 }, two) { mut v =>
-                        v.col("rx", ui.Box { gap: 2.0 }) { mut v =>
+                        v.col("rx", ui.Box { gap: 1.0 }) { mut v =>
                             tip_text_label(s, mut v, "l", "Descarga (RX)", .NetRx, t, false)
-                            hero.text(mut v, "v", "${fmt_f1(n.rx_mbs)} MB/s", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            hero.text(mut v, "v", fmt_rate_mbs(n.rx_mbs), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                         }
-                        v.col("tx", ui.Box { gap: 2.0 }) { mut v =>
+                        v.col("tx", ui.Box { gap: 1.0 }) { mut v =>
                             tip_text_label(s, mut v, "l", "Subida (TX)", .NetTx, t, false)
-                            hero.text(mut v, "v", "${fmt_f1(n.tx_mbs)} MB/s", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                            hero.text(mut v, "v", fmt_rate_mbs(n.tx_mbs), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                         }
+                    }
+                    if i == 0 {
+                        hero.sparkline(mut v, "n_spk", "Tráfico de red", s.net_spark_data, t, hero.Sparkline { stretch: true, height: 26.0, color: .Some(.Success), animate: false, ground: .Some(t.surface_secondary) })
+                    }
+                }
+            }
+        }
+
+        if !secondary_nets.is_empty() {
+            let sec_lbl = if secondary_nets.len() == 1 {
+                "1 interfaz secundaria"
+            } else {
+                "${secondary_nets.len()} interfaces secundarias"
+            }
+            hero.button(
+                mut v,
+                "sec_toggle",
+                sec_lbl,
+                t,
+                hero.Button {
+                    variant: .Ghost
+                    size: .Sm
+                    icon: .Some(if s.show_inactive_nets { .ChevronDown } else { .ChevronRight })
+                },
+                .ToggleInactiveNets,
+            )
+            if s.show_inactive_nets {
+                for j in 0..secondary_nets.len() {
+                    let sn = secondary_nets[j]
+                    v.row_ix(50 + j, ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 4.0, left: 8.0, right: 8.0, bottom: 4.0 }, style: v.style(inset_style(t)) }) { mut v =>
+                        hero.text(mut v, "nm", sn.iface, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                        v.spacer("sp", .Fill, .Hug)
+                        hero.text(mut v, "st", "${translate_net_state(sn.operstate, sn.iface)} · ↓${fmt_mb(sn.total_rx_mb)}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                     }
                 }
             }
@@ -161,67 +265,69 @@ pub fn draw_network_card(s: Model, mut v: ui.View<Msg>) {
     }
 }
 
-/// Compact Fans & Curated Thermal Sensors card (aggregates noisy SMC/hwmon probes into key zones by default).
+/// Compact Fans & Curated Thermal Sensors card (sorted hottest-first; `Ver todos` opens a drawer).
 pub fn draw_sensors_card(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let summary = summarize_temps(s.snapshot.temps.view_of())
-    let shown_temps = if s.show_all_temps { s.snapshot.temps.clone() } else { summary.clone() }
+    sort_temps_desc(mut summary)
     let has_more = s.snapshot.temps.len() > summary.len()
+    let owner = v.scope_id().child("all_temps_btn").child("action")
 
-    hero.card(mut v, "sensors_card", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
-        v.row("sens_head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            tip_text_label(s, mut v, "sens_t", "Ventiladores y Sensores Térmicos", .SensorsTitle, t, true)
+    hero.card(mut v, "sensors_card", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
+        v.row("sens_head", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
+            hero.hero_icon(mut v, "ico", .Activity, 15.0, t.accent, "Sensores")
+            tip_text_label(s, mut v, "sens_t", "Ventiladores y Temperaturas", .SensorsTitle, t, true)
             hero.text(
                 mut v,
                 "sens_cnt",
-                "${s.snapshot.fans.len()} ventiladores · ${shown_temps.len()} zonas",
+                "${s.snapshot.fans.len()} vent. · ${summary.len()} zonas",
                 t,
                 hero.Text { size: t.font_xs, muted: true },
             )
             v.spacer("sp", .Fill, .Hug)
             if has_more {
-                hero.toggle_button(
+                hero.button(
                     mut v,
-                    "toggle_temps",
-                    if s.show_all_temps { "Ver principales" } else { "Ver todos (${s.snapshot.temps.len()})" },
-                    s.show_all_temps,
+                    "all_temps_btn",
+                    "Ver todos (${s.snapshot.temps.len()})",
                     t,
-                    hero.Button { size: .Sm },
-                    .ToggleAllTemps,
+                    hero.Button { variant: .Outline, size: .Sm },
+                    .OpenOverlay { kind: .SensorsDrawer, owner },
                 )
             }
         }
 
         let wide_sens = v.width() >= 760.0
         if wide_sens {
-            let tracks: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.9 }]
-            v.grid("sens_grid", ui.Box { w: .Fill, gap: 12.0 }, tracks) { mut v =>
+            let tracks: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.65 }]
+            v.grid("sens_grid", ui.Box { w: .Fill, gap: 10.0 }, tracks) { mut v =>
                 draw_fans_panel(s, mut v, t)
-                draw_temps_panel(s, mut v, t, shown_temps.view_of())
+                draw_temps_panel(s, mut v, t, summary.view_of())
             }
         } else {
             v.col("sens_col", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
                 draw_fans_panel(s, mut v, t)
-                draw_temps_panel(s, mut v, t, shown_temps.view_of())
+                draw_temps_panel(s, mut v, t, summary.view_of())
             }
         }
     }
 }
 
 priv fn draw_fans_panel(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme) {
-    v.col("fans_col", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
-        tip_text_label(s, mut v, "fans_t", "Ventiladores (RPM)", .FansTitle, t, false)
+    v.col("fans_col", ui.Box { w: .Fill, gap: 7.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
+        tip_text_label(s, mut v, "fans_t", "Ventiladores", .FansTitle, t, false)
         if s.snapshot.fans.is_empty() {
             hero.text(mut v, "no_fans", "Sin ventiladores hwmon detectados.", t, hero.Text { size: t.font_xs, muted: true })
         } else {
             for i in 0..s.snapshot.fans.len() {
                 let f = s.snapshot.fans[i]
                 let frac = if f.max_rpm > 0 { std.f32.min(1.0, f.rpm.to_f32() / f.max_rpm.to_f32()) } else { 0.3 }
-                v.col_ix(i, ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                let pct_i = (frac * 100.0 + 0.5).to_u64()
+                v.col_ix(i, ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                     v.row("fh", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                        hero.text(mut v, "fn", f.name, t, hero.Text { size: t.font_xs, muted: true })
+                        hero.text(mut v, "fn", translate_fan_name(f.name), t, hero.Text { size: t.font_xs, muted: true })
                         v.spacer("sp", .Fill, .Hug)
-                        hero.text(mut v, "fv", "${f.rpm} RPM", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                        hero.text(mut v, "fv", "${f.rpm} RPM · $pct_i%", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                     }
                     fluid_bar(mut v, "fbar", frac, 6.0, if frac > 0.75 { .Warning } else { .Accent }, t)
                 }
@@ -230,30 +336,69 @@ priv fn draw_fans_panel(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme) {
     }
 }
 
+priv fn temp_color_for(ts: TempSensor, t: hero.theme.Theme) -> Option<hero.core.RgbaColor> {
+    let crit = ts.crit_c ?? 88.0
+    if ts.temp_c >= crit - 5.0 || ts.temp_c >= 85.0 { return .Some(t.danger) }
+    if ts.temp_c >= 70.0 { return .Some(t.warning) }
+    .None
+}
+
 priv fn draw_temps_panel(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme, temps: [TempSensor]) {
-    v.col("temps_col", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
+    v.col("temps_col", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
         tip_text_label(s, mut v, "temps_t", "Temperaturas principales", .TempsTitle, t, false)
         if temps.is_empty() {
             hero.text(mut v, "no_temps", "Sin sondas térmicas hwmon detectadas.", t, hero.Text { size: t.font_xs, muted: true })
         } else {
-            hero.columns(mut v, "temp_tiles", hero.Columns { min_width: 135.0, gap: 8.0, most: 4 }) { mut v =>
+            let two: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]
+            v.grid("temp_rows", ui.Box { w: .Fill, gap: 6.0 }, two) { mut v =>
                 for i in 0..temps.len() {
                     let ts = temps[i]
-                    let tone: hero.core.Color = if ts.temp_c >= 85.0 { .Danger } else if ts.temp_c >= 70.0 { .Warning } else { .Success }
-                    let tile_st = ui.Style {
-                        bg: .Some(hero.ink(t.surface))
-                        border: .Some(hero.ink(t.border))
-                        border_w: 1.0
-                        radius: t.radius
-                    }
-                    v.col_ix(i, ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets { top: 6.0, left: 8.0, right: 8.0, bottom: 6.0 }, style: v.style(tile_st) }) { mut v =>
+                    v.row_ix(i, ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 3.0, bottom: 3.0, left: 2.0, right: 6.0 } }) { mut v =>
                         hero.text(mut v, "tn", ts.name, t, hero.Text { size: t.font_xs, muted: true })
-                        v.row("tr", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                            hero.chip(mut v, "tv", "${fmt_f1(ts.temp_c)}°C", t, hero.Chip { color: tone, size: .Sm })
-                            v.spacer("sp", .Fill, .Hug)
-                            hero.text(mut v, "ch", ts.chip, t, hero.Text { size: t.font_xs, muted: true })
-                        }
+                        v.spacer("sp", .Fill, .Hug)
+                        hero.text(
+                            mut v,
+                            "tv",
+                            "${fmt_f1(ts.temp_c)}°C",
+                            t,
+                            hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, color: temp_color_for(ts, t) },
+                        )
                     }
+                }
+            }
+        }
+    }
+}
+
+/// Dedicated scrollable drawer showing ALL discovered hwmon thermal probes sorted hottest-first.
+pub fn draw_all_sensors_drawer(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let dw = std.f32.min(400.0, std.f32.max(280.0, v.width() - 32.0))
+    let all = s.snapshot.temps.clone()
+    sort_temps_desc(mut all)
+
+    hero.drawer(
+        mut v,
+        "sensors_drawer",
+        "Todos los sensores (${all.len()})",
+        .Right,
+        t,
+        hero.Panel { width: dw, header_icon: .Some(.Activity), padding: 16.0, gap: 10.0 },
+        .CloseOverlay,
+    ) { mut v =>
+        v.scroll("all_sens_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+            for i in 0..all.len() {
+                let ts = all[i]
+                v.row_ix(i, ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 4.0, bottom: 4.0, left: 8.0, right: 8.0 }, style: v.style(inset_style(t)) }) { mut v =>
+                    hero.text(mut v, "n", "${ts.name} · ${ts.chip}", t, hero.Text { size: t.font_xs, muted: true })
+                    v.spacer("sp", .Fill, .Hug)
+                    hero.text(
+                        mut v,
+                        "v",
+                        "${fmt_f1(ts.temp_c)}°C",
+                        t,
+                        hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, color: temp_color_for(ts, t) },
+                    )
                 }
             }
         }

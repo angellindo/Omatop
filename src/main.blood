@@ -1,6 +1,6 @@
 /// OmaTop desktop entry point (Blood 0.0.25 + BloodHeroUI v0.2.0).
 /// Drives the native Vulkan/Wayland window loop while keeping UI `on()` pure and executing
-/// Linux `/proc`, `/sys`, `upower`, `kill`, and `renice` effects cleanly under `std.sys.Host`.
+/// Linux `/proc`, `/sys`, `upower`, `kill`, `renice`, and `wl-copy` effects cleanly under `std.sys.Host`.
 namespace omatop
 
 impl ui.App<Msg> for Model {
@@ -13,11 +13,23 @@ impl ui.App<Msg> for Model {
             v.key(.Char(104), none_mods, .SetHistoryMode { enabled: !s.history_mode }) // 'h' -> History 10m
             v.key(.Char(116), none_mods, .ToggleTreeTab) // 't' -> Tree view toggle
             v.key(.Char(44), none_mods, .OpenOverlay { kind: .Settings, owner: root }) // ',' -> Settings
+            v.key(.Char(47), none_mods, .JumpToProcesses) // '/' -> Jump to Processes
         }
     }
 
     fn on(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         update_model(mut s, msg.clone(), mut cmds)
+    }
+}
+
+priv fn copy_to_wayland_clipboard(text: str) -> ControlResult needs { std.sys.Process } {
+    let cmd = std.sys.command("wl-copy")
+    cmd.args = ["--", text.clone()]
+    cmd.timeout_ns = 3000000000
+    let out: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    match out {
+        .Some(_) => ControlResult { ok: true, title: "Comando copiado", detail: "Copiado al portapapeles de Wayland." }
+        .None => ControlResult { ok: false, title: "No se pudo copiar", detail: "Requiere wl-clipboard (wl-copy)." }
     }
 }
 
@@ -38,6 +50,7 @@ priv fn drain_host_work(mut s: Model, mut collector: TelemetryCollector) -> bool
             let res = match eff {
                 .SendSignal { pid, name, sig } => send_process_signal(pid, name, sig)
                 .SetPriority { pid, name, nice } => set_process_priority(pid, name, nice)
+                .CopyClipboard { text } => copy_to_wayland_clipboard(text)
             }
             push_toast(mut s, res.title, res.detail, if res.ok { .Success } else { .Danger })
         }

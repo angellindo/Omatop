@@ -1,5 +1,6 @@
-/// Process overlays: Per-row Action Popover (viewport-clamped), Detail `hero.drawer`,
-/// Priority `hero.modal`, and Confirmation `hero.alert_dialog`.
+/// Process overlays: Left-aligned Per-row Action Popover (viewport-clamped),
+/// Scrollable Detail `hero.drawer` with fixed action footer & real CPU sparkline,
+/// Priority `hero.modal` with before->after summary, and Confirmation `hero.alert_dialog`.
 namespace omatop
 
 /// Viewport-clamped floating menu opened from each row's `⋯` button.
@@ -9,7 +10,7 @@ pub fn draw_row_action_menu(s: Model, mut v: ui.View<Msg>) {
     let proc_opt = find_proc_by_pid(s.snapshot, s.row_menu_pid)
     let .Some(p) = proc_opt else { return }
     let paused = p.state == "T"
-    let menu_w = std.f32.min(236.0, std.f32.max(180.0, v.width() - 24.0))
+    let menu_w = std.f32.min(242.0, std.f32.max(190.0, v.width() - 24.0))
 
     hero.popover(
         mut v,
@@ -19,7 +20,7 @@ pub fn draw_row_action_menu(s: Model, mut v: ui.View<Msg>) {
             anchor: s.row_menu_rect
             placement: .BottomEnd
             width: menu_w
-            height: 264.0
+            height: 224.0
             offset: 4.0
             padding: 8.0
             dismiss_outside: true
@@ -28,47 +29,21 @@ pub fn draw_row_action_menu(s: Model, mut v: ui.View<Msg>) {
     ) { mut v =>
         hero.text(mut v, "hd", "${p.name} · PID ${p.pid}", t, hero.Text { size: t.font_xs, muted: true })
         hero.separator(mut v, "s0", .Horizontal, t)
-        hero.button(
-            mut v,
-            "m_det",
-            "Ver detalles",
-            t,
-            hero.Button { variant: .Tertiary, size: .Sm, icon: .Some(.Info), full_width: true },
-            .RowMenuAction { action: .Details },
-        )
-        hero.button(
-            mut v,
-            "m_pri",
-            "Cambiar prioridad (Nice)",
-            t,
-            hero.Button { variant: .Tertiary, size: .Sm, icon: .Some(.SlidersHorizontal), full_width: true },
-            .RowMenuAction { action: .Priority },
-        )
-        hero.button(
+        left_menu_row(mut v, "m_det", "Ver detalles", "", .Some(.Info), .Normal, t, .RowMenuAction { action: .Details })
+        left_menu_row(mut v, "m_pri", "Cambiar prioridad", "NI ${p.nice}", .Some(.SlidersHorizontal), .Normal, t, .RowMenuAction { action: .Priority })
+        left_menu_row(
             mut v,
             "m_pau",
-            if paused { "Reanudar (SIGCONT)" } else { "Pausar (SIGSTOP)" },
+            if paused { "Reanudar" } else { "Pausar" },
+            if paused { "SIGCONT" } else { "SIGSTOP" },
+            .Some(if paused { .Play } else { .Pause }),
+            .Normal,
             t,
-            hero.Button { variant: .Tertiary, size: .Sm, icon: .Some(if paused { .Play } else { .Pause }), full_width: true },
             .RowMenuAction { action: .TogglePause },
         )
-        hero.button(
-            mut v,
-            "m_cls",
-            "Cerrar (SIGTERM)",
-            t,
-            hero.Button { variant: .Tertiary, size: .Sm, icon: .Some(.X), full_width: true },
-            .RowMenuAction { action: .Close },
-        )
+        left_menu_row(mut v, "m_cls", "Cerrar", "SIGTERM", .Some(.X), .Normal, t, .RowMenuAction { action: .Close })
         hero.separator(mut v, "s1", .Horizontal, t)
-        hero.button(
-            mut v,
-            "m_frc",
-            "Forzar cierre (SIGKILL)",
-            t,
-            hero.Button { variant: .Danger, color: .Danger, size: .Sm, icon: .Some(.CircleAlert), full_width: true },
-            .RowMenuAction { action: .Force },
-        )
+        left_menu_row(mut v, "m_frc", "Forzar cierre", "SIGKILL", .Some(.CircleAlert), .Danger, t, .RowMenuAction { action: .Force })
     }
 }
 
@@ -77,7 +52,9 @@ pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
     let proc_opt = find_proc_by_pid(s.snapshot, s.selected_pid)
     let .Some(p) = proc_opt else { return }
     let parent_opt = find_proc_by_pid(s.snapshot, p.ppid)
-    let dw = std.f32.min(390.0, std.f32.max(280.0, v.width() - 32.0))
+    let dw = std.f32.min(400.0, std.f32.max(290.0, v.width() - 32.0))
+    let owner = s.overlay_state.trigger
+    let paused = p.state == "T"
 
     hero.drawer(
         mut v,
@@ -85,65 +62,96 @@ pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
         p.name,
         .Right,
         t,
-        hero.Panel { width: dw, header_icon: .Some(.Cpu), padding: 18.0, gap: 12.0 },
+        hero.Panel { width: dw, header_icon: .Some(.Cpu), padding: 16.0, gap: 10.0 },
         .CloseOverlay,
     ) { mut v =>
-        v.row("badges", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            hero.chip(mut v, "org", proc_kind_label(p.kind), t, hero.Chip { color: proc_kind_tone(p.kind), size: .Sm })
-            hero.chip(mut v, "st", state_chip_label(p.state), t, hero.Chip { color: state_tone(p.state), size: .Sm })
-            hero.chip(mut v, "usr", "usuario: ${p.user}", t, hero.Chip { color: if is_system_critical(p.pid, p.user, p.name) { .Warning } else { .Accent }, size: .Sm })
-            hero.text(mut v, "pid", "PID ${p.pid}", t, hero.Text { size: t.font_xs, muted: true })
-        }
+        v.scroll("pd_scroll", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            v.row("badges", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                hero.chip(mut v, "org", proc_kind_label(p.kind), t, hero.Chip { color: proc_kind_tone(p.kind), size: .Sm })
+                hero.chip(mut v, "st", state_chip_label(p.state), t, hero.Chip { color: state_tone(p.state), size: .Sm })
+                hero.text(mut v, "usr", "${p.user} · PID ${p.pid}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+            }
 
-        hero.sparkline(mut v, "p_spark", "CPU ${fmt_f1(p.cpu_pct)}%", s.proc_spark_data, t, hero.Sparkline { stretch: true, height: 48.0, color: .Some(.Accent) })
-
-        v.col("meta", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-            v.row("r1", ui.Box { w: .Fill }) { mut v =>
-                hero.text(mut v, "l", "RAM Real (RES) / VIRT / SHR", t, hero.Text { size: t.font_xs, muted: true })
-                v.spacer("sp", .Fill, .Hug)
-                hero.text(mut v, "v", "${fmt_mb(p.res_mb)} · ${fmt_mb(p.virt_mb)} · ${fmt_mb(p.shr_mb)}", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
-            }
-            v.row("r2", ui.Box { w: .Fill }) { mut v =>
-                hero.text(mut v, "l", "Prioridad (Nice)", t, hero.Text { size: t.font_xs, muted: true })
-                v.spacer("sp", .Fill, .Hug)
-                hero.text(mut v, "v", nice_description(p.nice), t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
-            }
-            v.row("r3", ui.Box { w: .Fill }) { mut v =>
-                hero.text(mut v, "l", "Hilos / Disco E/S", t, hero.Text { size: t.font_xs, muted: true })
-                v.spacer("sp", .Fill, .Hug)
-                hero.text(mut v, "v", "${p.threads} hilos · ${fmt_f1(p.io_mbs)} MB/s", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
-            }
-            v.row("r4", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                hero.text(mut v, "l", "Proceso padre (PPID)", t, hero.Text { size: t.font_xs, muted: true })
-                v.spacer("sp", .Fill, .Hug)
-                match parent_opt {
-                    .Some(par) => hero.link(mut v, "par_lnk", "${par.name} (${par.pid})", .Accent, false, t, .InspectPid { pid: par.pid })
-                    .None => hero.text(mut v, "par_root", "Raíz (${p.ppid})", t, hero.Text { size: t.font_xs, muted: true })
+            v.col("spark_box", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
+                v.row("sh", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    hero.text(mut v, "sl", "Uso CPU (en vivo)", t, hero.Text { size: t.font_xs, muted: true })
+                    v.spacer("sp", .Fill, .Hug)
+                    hero.text(mut v, "sv", "${fmt_f1(p.cpu_pct)}%", t, hero.Text { size: t.font_sm, face: ui.FACE_TABULAR_MONO })
+                }
+                if s.proc_spark_samples >= 2 {
+                    hero.sparkline(
+                        mut v,
+                        "p_spark",
+                        "CPU ${fmt_f1(p.cpu_pct)}%",
+                        s.proc_spark_data,
+                        t,
+                        hero.Sparkline { stretch: true, height: 42.0, color: .Some(.Accent), animate: false, ground: .Some(t.surface_secondary) },
+                    )
+                } else {
+                    hero.text(mut v, "wait_s", "Recopilando muestras reales...", t, hero.Text { size: t.font_xs, muted: true })
                 }
             }
+
+            v.col("meta", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
+                v.row("r1", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    hero.text(mut v, "l", "RAM Real / VIRT / SHR", t, hero.Text { size: t.font_xs, muted: true })
+                    v.spacer("sp", .Fill, .Hug)
+                    hero.text(mut v, "v", "${fmt_mb(p.res_mb)} · ${fmt_mb(p.virt_mb)} · ${fmt_mb(p.shr_mb)}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+                }
+                v.row("r2", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    hero.text(mut v, "l", "Prioridad (Nice)", t, hero.Text { size: t.font_xs, muted: true })
+                    v.spacer("sp", .Fill, .Hug)
+                    hero.text(mut v, "v", nice_description(p.nice), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+                }
+                v.row("r3", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    hero.text(mut v, "l", "Hilos · Disco E/S", t, hero.Text { size: t.font_xs, muted: true })
+                    v.spacer("sp", .Fill, .Hug)
+                    hero.text(mut v, "v", "${p.threads} · ${fmt_rate_mbs(p.io_mbs)}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+                }
+                v.row("r4", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    hero.text(mut v, "l", "Proceso padre", t, hero.Text { size: t.font_xs, muted: true })
+                    v.spacer("sp", .Fill, .Hug)
+                    match parent_opt {
+                        .Some(par) => hero.link(mut v, "par_lnk", "${par.name} (${par.pid})", .Accent, false, t, .InspectPid { pid: par.pid })
+                        .None => hero.text(mut v, "par_root", "Raíz (${p.ppid})", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                    }
+                }
+            }
+
+            v.col("cmd_box", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                v.row("cmd_hd", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    hero.text(mut v, "cmd_lbl", "Comando completo", t, hero.Text { size: t.font_xs, muted: true })
+                    v.spacer("sp", .Fill, .Hug)
+                    hero.button(
+                        mut v,
+                        "copy_cmd",
+                        "Copiar",
+                        t,
+                        hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Copy) },
+                        .CopyProcCmd { cmd: p.cmdline.clone() },
+                    )
+                }
+                hero.code(mut v, "cmd_val", p.cmdline, t)
+            }
         }
 
-        hero.separator(mut v, "s1", .Horizontal, t)
-        hero.text(mut v, "cmd_lbl", "Comando completo", t, hero.Text { size: t.font_xs, muted: true })
-        hero.code(mut v, "cmd_val", p.cmdline, t)
-
-        hero.separator(mut v, "s2", .Horizontal, t)
-        let owner = s.overlay_state.trigger
-        v.row("acts1", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-            hero.button(mut v, "b_prio", "Cambiar prioridad", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.SlidersHorizontal), full_width: true }, .OpenOverlay { kind: .PriorityModal, owner })
-            let paused = p.state == "T"
-            hero.button(
-                mut v,
-                "b_pause",
-                if paused { "Reanudar" } else { "Pausar" },
-                t,
-                hero.Button { variant: .Outline, size: .Sm, icon: .Some(if paused { .Play } else { .Pause }), full_width: true },
-                .RequestAction { kind: if paused { .Resume } else { .Pause }, pid: p.pid },
-            )
-        }
-        v.row("acts2", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-            hero.button(mut v, "b_close", "Cerrar", t, hero.Button { variant: .Outline, size: .Sm, icon: .Some(.X), full_width: true }, .RequestAction { kind: .Close, pid: p.pid })
-            hero.button(mut v, "b_force", "Forzar cierre", t, hero.Button { variant: .Danger, color: .Danger, size: .Sm, icon: .Some(.CircleAlert), full_width: true }, .RequestAction { kind: .Force, pid: p.pid })
+        hero.separator(mut v, "s_foot", .Horizontal, t)
+        v.col("pd_footer", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            v.row("acts1", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                hero.button(mut v, "b_prio", "Cambiar prioridad", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.SlidersHorizontal), full_width: true }, .OpenOverlay { kind: .PriorityModal, owner })
+                hero.button(
+                    mut v,
+                    "b_pause",
+                    if paused { "Reanudar" } else { "Pausar" },
+                    t,
+                    hero.Button { variant: .Outline, size: .Sm, icon: .Some(if paused { .Play } else { .Pause }), full_width: true },
+                    .RequestAction { kind: if paused { .Resume } else { .Pause }, pid: p.pid },
+                )
+            }
+            v.row("acts2", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                hero.button(mut v, "b_close", "Cerrar", t, hero.Button { variant: .Outline, size: .Sm, icon: .Some(.X), full_width: true }, .RequestAction { kind: .Close, pid: p.pid })
+                hero.button(mut v, "b_force", "Forzar cierre", t, hero.Button { variant: .Danger, color: .Danger, size: .Sm, icon: .Some(.CircleAlert), full_width: true }, .RequestAction { kind: .Force, pid: p.pid })
+            }
         }
     }
 }
@@ -162,7 +170,12 @@ pub fn draw_priority_modal(s: Model, mut v: ui.View<Msg>) {
         hero.Panel { width: mw, header_icon: .Some(.SlidersHorizontal) },
         .CloseOverlay,
     ) { mut v =>
-        hero.description(mut v, "d", "PID ${s.prio_pid} · Menor número (Nice) otorga más prioridad de CPU; mayor número lo envía a segundo plano.", t)
+        hero.description(mut v, "d", "PID ${s.prio_pid} · Menor Nice otorga más CPU; mayor Nice lo envía a segundo plano.", t)
+        v.row("diff_row", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 6.0, bottom: 6.0, left: 10.0, right: 10.0 }, style: v.style(inset_style(t)) }) { mut v =>
+            hero.text(mut v, "cur", "Actual: ${nice_description(s.prio_orig)}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+            hero.hero_icon(mut v, "arr", .ArrowRight, 13.0, t.accent, "")
+            hero.text(mut v, "nxt", "Nuevo: ${nice_description(ni)}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+        }
         hero.columns(mut v, "presets", hero.Columns { min_width: 112.0, gap: 6.0, most: 3 }) { mut v =>
             hero.toggle_button(mut v, "p1", "Muy alta (-15)", ni == -15, t, hero.Button { size: .Sm, full_width: true }, .SetDraftNice { value: -15.0 })
             hero.toggle_button(mut v, "p2", "Alta (-5)", ni == -5, t, hero.Button { size: .Sm, full_width: true }, .SetDraftNice { value: -5.0 })
@@ -185,8 +198,8 @@ pub fn draw_priority_modal(s: Model, mut v: ui.View<Msg>) {
                 "root_hint",
                 t,
                 hero.Alert {
-                    title: "Permisos elevados"
-                    description: "En Linux, valores Nice negativos (< 0) requieren permisos de administrador (Polkit / root)."
+                    title: "Requiere permisos de administrador"
+                    description: "Valores Nice negativos (< 0) necesitan elevación (Polkit / root) en Linux."
                     color: .Warning
                 },
                 .None,
@@ -204,11 +217,11 @@ pub fn draw_priority_modal(s: Model, mut v: ui.View<Msg>) {
 pub fn draw_confirm_dialog(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let warn_prefix = if s.confirm_critical {
-        "AVISO — Proceso crítico del sistema (root/compositor): esta acción puede cerrar tu sesión gráfica. "
+        "[PROCESO CRÍTICO DEL SISTEMA] Pertenece a root o al compositor gráfico; modificarlo puede cerrar tu sesión.\n\n"
     } else {
         ""
     }
-    let (title, detail, confirm_lbl, destructive) = match s.confirm_kind {
+    let (title, detail, confirm_lbl, base_destructive) = match s.confirm_kind {
         .Close => (
             "¿Cerrar ${s.confirm_name}?",
             "${warn_prefix}Se enviará SIGTERM (15) al PID ${s.confirm_pid} para que guarde su estado y cierre limpiamente.",
@@ -234,6 +247,7 @@ pub fn draw_confirm_dialog(s: Model, mut v: ui.View<Msg>) {
             true
         )
     }
+    let destructive = base_destructive || (s.confirm_critical && s.confirm_kind != .Resume)
     hero.alert_dialog(
         mut v,
         "confirm_dlg",

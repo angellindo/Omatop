@@ -1,81 +1,151 @@
-/// Application shell composing the topbar, scrollable slice cards, footer, and root overlay stack.
+/// Application shell: restrained Topbar with navigation tabs (<1400pt) + unified Energy pill,
+/// responsive 2-pane split (>=1400pt) or tabbed single-scroll workspace, and root overlay stack.
 namespace omatop
+
+priv fn energy_pill_label(s: Model) -> str {
+    let pwr = s.snapshot.power
+    if !pwr.batteries.is_empty() {
+        let bat = pwr.batteries[0]
+        if pwr.on_ac {
+            return "${bat.capacity_pct}% · En CA"
+        }
+        if pwr.total_watts is .Some(w) {
+            if !pwr.partial_watts {
+                return "${bat.capacity_pct}% · ${fmt_f1(w)} W"
+            }
+        }
+        return "${bat.capacity_pct}%"
+    }
+    if pwr.total_watts is .Some(w) {
+        return if pwr.partial_watts { "GPU ${fmt_f1(w)} W" } else { "${fmt_f1(w)} W" }
+    }
+    "Energía"
+}
 
 priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let owner_base = v.scope_id()
-    hero.surface(
-        mut v,
+    let is_split = v.width() >= 1400.0
+    let show_host = v.width() >= 740.0
+    let bar_st = ui.Style {
+        bg: .Some(hero.ink(t.surface_secondary))
+        border: .Some(hero.ink(t.border))
+        border_w: 1.0
+    }
+
+    v.row(
         "topbar",
-        t,
-        .Secondary,
-        ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets { top: 10.0, left: 16.0, right: 16.0, bottom: 10.0 } },
+        ui.Box {
+            w: .Fill
+            h: .Fixed(48.0)
+            gap: 10.0
+            align: .Center
+            pad: ui.Insets { top: 0.0, left: 14.0, right: 14.0, bottom: 0.0 }
+            style: v.style(bar_st)
+        },
     ) { mut v =>
-        v.row("bar_row", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
-            hero.hero_icon(mut v, "logo", .Activity, 20.0, t.accent, "OmaTop")
-            hero.heading(mut v, "brand", "OmaTop", t, .H4)
+        hero.hero_icon(mut v, "logo", .Activity, 18.0, t.accent, "OmaTop")
+        hero.text(mut v, "brand", "OmaTop", t, hero.Text { size: t.font_sm, face: ui.FACE_BOLD })
+        if show_host {
             hero.text(
                 mut v,
                 "host",
                 "${s.snapshot.hostname} · ${fmt_uptime(s.snapshot.uptime_secs)}",
                 t,
-                hero.Text { size: t.font_xs, muted: true },
+                hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true },
             )
-            v.spacer("gap", .Fill, .Hug)
+        }
 
-            if !s.snapshot.power.batteries.is_empty() {
-                let bat = s.snapshot.power.batteries[0]
-                let rem = match bat.time_remaining_min {
-                    .Some(m) => " · ${fmt_minutes(m)}"
-                    .None => ""
-                }
-                hero.button(
-                    mut v,
-                    "bat_btn",
-                    "Batería ${bat.capacity_pct}%$rem",
-                    t,
-                    hero.Button {
-                        variant: if s.overlay == .BatteryDrawer { .Secondary } else { .Outline }
-                        size: .Sm
-                        icon: .Some(.Battery)
-                        expanded: s.overlay == .BatteryDrawer
-                    },
-                    .OpenOverlay { kind: .BatteryDrawer, owner: owner_base.child("bat_btn").child("action") },
-                )
-                hero.hover_target(mut v, s.active_tip == .Some(.BatteryHeader)) { e => .HoverTip { tip: .BatteryHeader, event: e } }
-            }
+        if !is_split {
+            let nav_idx: u64 = if s.main_view == .Processes { 1 } else { 0 }
+            let nav_items: [hero.Item; 2] = [
+                hero.Item { key: "summary", label: "Resumen" },
+                hero.Item { key: "procs", label: "Procesos (${s.snapshot.procs.len()})" }
+            ]
+            hero.tabs(mut v, "main_nav", nav_items, nav_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectMainView { nav } }
+        }
 
-            if s.snapshot.power.total_watts is .Some(w) {
-                hero.button(
-                    mut v,
-                    "watt_btn",
-                    "${fmt_f1(w)} W",
-                    t,
-                    hero.Button {
-                        variant: if s.overlay == .BatteryDrawer { .Secondary } else { .Outline }
-                        size: .Sm
-                        icon: .Some(.Zap)
-                        expanded: s.overlay == .BatteryDrawer
-                    },
-                    .OpenOverlay { kind: .BatteryDrawer, owner: owner_base.child("watt_btn").child("action") },
-                )
-                hero.hover_target(mut v, s.active_tip == .Some(.WattageHeader)) { e => .HoverTip { tip: .WattageHeader, event: e } }
-            }
+        v.spacer("gap", .Fill, .Hug)
 
+        if !s.snapshot.power.batteries.is_empty() || s.snapshot.power.total_watts.is_some() {
+            let icon: hero.theme.IconName = if s.snapshot.power.batteries.is_empty() { .Zap } else { .Battery }
             hero.button(
                 mut v,
-                "settings_btn",
-                "Configuración",
+                "energy_btn",
+                energy_pill_label(s),
                 t,
                 hero.Button {
-                    variant: .Outline
+                    variant: if s.overlay == .BatteryDrawer { .Secondary } else { .Outline }
                     size: .Sm
-                    icon: .Some(.Settings)
-                    icon_only: true
-                    expanded: s.overlay == .Settings
+                    icon: .Some(icon)
+                    expanded: s.overlay == .BatteryDrawer
                 },
-                .OpenOverlay { kind: .Settings, owner: owner_base.child("settings_btn").child("action") },
+                .OpenOverlay { kind: .BatteryDrawer, owner: owner_base.child("energy_btn").child("action") },
             )
+            hero.hover_target(mut v, s.active_tip == .Some(.BatteryHeader)) { e => .HoverTip { tip: .BatteryHeader, event: e } }
+        }
+
+        hero.button(
+            mut v,
+            "settings_btn",
+            "Configuración",
+            t,
+            hero.Button {
+                variant: if s.overlay == .Settings { .Secondary } else { .Outline }
+                size: .Sm
+                icon: .Some(.Settings)
+                icon_only: true
+                expanded: s.overlay == .Settings
+            },
+            .OpenOverlay { kind: .Settings, owner: owner_base.child("settings_btn").child("action") },
+        )
+    }
+}
+
+priv fn draw_top5_summary_card(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    hero.card(mut v, "top5_card", t, hero.Card { padding: 12.0, gap: 8.0 }) { mut v =>
+        v.row("t5_hd", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            hero.text(mut v, "ttl", "Top procesos ahora", t, hero.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD })
+            v.spacer("sp", .Fill, .Hug)
+            hero.button(
+                mut v,
+                "go_procs",
+                "Ver todos (${s.snapshot.procs.len()})",
+                t,
+                hero.Button { variant: .Outline, size: .Sm, icon: .Some(.ArrowRight), trailing: true },
+                .JumpToProcesses,
+            )
+        }
+        let n = std.num.min(s.snapshot.apps.len(), 5u64)
+        for i in 0..n {
+            let p = s.snapshot.apps[i]
+            let row_st = ui.Style { hover_bg: .Some(hero.ink(t.fill)), radius: 4.0 }
+            v.row_ix(p.pid, ui.Box { w: .Fill, h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets { left: 6.0, right: 6.0, top: 0.0, bottom: 0.0 }, style: v.style(row_st) }) { mut v =>
+                swatch_dot(mut v, "dot", proc_kind_rgba(p.kind, t), 6.0, true)
+                hero.link(mut v, "nm", p.name, .Default, false, t, .InspectPid { pid: p.pid })
+                v.spacer("sp", .Fill, .Hug)
+                hero.text(mut v, "cpu", "${fmt_f1(p.cpu_pct)}%", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+                hero.text(mut v, "ram", fmt_mb(p.res_mb), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+            }
+        }
+    }
+}
+
+priv fn draw_metrics_pane(s: Model, mut v: ui.View<Msg>, show_top5: bool) {
+    v.scroll("metrics_scroll", ui.Box { w: .Fill, h: .Fill, gap: 11.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        draw_cpu_card(s, mut v)
+        hero.columns(mut v, "mid_cols_1", hero.Columns { min_width: 280.0, gap: 11.0, most: 2 }) { mut v =>
+            draw_memory_card(s, mut v)
+            draw_gpu_card(s, mut v)
+        }
+        hero.columns(mut v, "mid_cols_2", hero.Columns { min_width: 280.0, gap: 11.0, most: 2 }) { mut v =>
+            draw_disk_card(s, mut v)
+            draw_network_card(s, mut v)
+        }
+        draw_sensors_card(s, mut v)
+        if show_top5 {
+            draw_top5_summary_card(s, mut v)
         }
     }
 }
@@ -85,6 +155,7 @@ priv fn draw_overlay_stack(s: Model, mut v: ui.View<Msg>) {
     match s.overlay {
         .BatteryDrawer => draw_battery_drawer(s, mut v)
         .ProcDrawer => draw_proc_drawer(s, mut v)
+        .SensorsDrawer => draw_all_sensors_drawer(s, mut v)
         .PriorityModal => draw_priority_modal(s, mut v)
         .ConfirmDialog => draw_confirm_dialog(s, mut v)
         .Settings => draw_settings_modal(s, mut v)
@@ -108,21 +179,24 @@ priv fn draw_overlay_stack(s: Model, mut v: ui.View<Msg>) {
 /// Top-level draw routine for OmaTop.
 pub fn draw_app(s: Model, mut v: ui.View<Msg>) {
     let bg = ui.Style { bg: .Some(hero.ink(s.theme.background)) }
+    let is_split = v.width() >= 1400.0
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(bg) }) { mut v =>
         v.col("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             draw_topbar(s, mut v)
-            v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(14.0) }) { mut v =>
-                draw_cpu_card(s, mut v)
-                hero.columns(mut v, "mid_cols_1", hero.Columns { min_width: 340.0, gap: 12.0, most: 2 }) { mut v =>
-                    draw_memory_card(s, mut v)
-                    draw_gpu_card(s, mut v)
+            if is_split {
+                let split_tr: [ui.GridTrack; 2] = [ui.GridTrack.Fixed { pt: 600.0 }, ui.GridTrack.Fr { n: 1.0 }]
+                v.grid("split_ws", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }, split_tr) { mut v =>
+                    draw_metrics_pane(s, mut v, false)
+                    v.col("procs_pane", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: 12.0, right: 12.0, bottom: 12.0, left: 0.0 } }) { mut v =>
+                        draw_processes_card(s, mut v, true)
+                    }
                 }
-                hero.columns(mut v, "mid_cols_2", hero.Columns { min_width: 340.0, gap: 12.0, most: 2 }) { mut v =>
-                    draw_disk_card(s, mut v)
-                    draw_network_card(s, mut v)
+            } else if s.main_view == .Processes {
+                v.col("procs_full", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0) }) { mut v =>
+                    draw_processes_card(s, mut v, true)
                 }
-                draw_sensors_card(s, mut v)
-                draw_processes_card(s, mut v)
+            } else {
+                draw_metrics_pane(s, mut v, true)
             }
         }
         draw_overlay_stack(s, mut v)

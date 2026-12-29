@@ -1,4 +1,4 @@
-/// Memory & Swap card view with fluid stacked RAM meter (Apps + Cache + Free = 100%) and Swap bar.
+/// Memory & Swap card view with refined Accent/Soft-Accent stacked RAM meter, color swatches, and borderless Swap.
 namespace omatop
 
 pub fn draw_memory_card(s: Model, mut v: ui.View<Msg>) {
@@ -12,12 +12,14 @@ pub fn draw_memory_card(s: Model, mut v: ui.View<Msg>) {
     let swap_used = mem_swap_used_kb(m)
     let swap_pct: f32 = if m.swap_total_kb > 0 { swap_used.to_f32() / m.swap_total_kb.to_f32() } else { 0.0 }
     let tone: hero.core.Color = if avail_pct < 0.15 { .Danger } else if avail_pct < 0.30 { .Warning } else { .Success }
+    let cache_rgba = rgba_with_alpha(t.accent, 0.38)
 
-    hero.card(mut v, "mem_card", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
-        v.row("mem_head", ui.Box { w: .Fill, align: .Center }) { mut v =>
-            tip_text_label(s, mut v, "ram_t", "Memoria (RAM y Swap)", .RamTitle, t, true)
+    hero.card(mut v, "mem_card", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
+        v.row("mem_head", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
+            hero.hero_icon(mut v, "ico", .Layers, 15.0, t.accent, "Memoria")
+            tip_text_label(s, mut v, "ram_t", "Memoria", .RamTitle, t, true)
             v.spacer("sp", .Fill, .Hug)
-            hero.chip(mut v, "avail_chip", "${(avail_pct * 100.0 + 0.5).to_u64()}% libre", t, hero.Chip { color: tone, size: .Sm })
+            hero.chip(mut v, "avail_chip", "${(avail_pct * 100.0 + 0.5).to_u64()}% disponible", t, hero.Chip { color: tone, size: .Sm })
         }
 
         v.row("mem_hero", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
@@ -26,20 +28,39 @@ pub fn draw_memory_card(s: Model, mut v: ui.View<Msg>) {
             hero.text(mut v, "tot_lbl", "de ${fmt_kb_gb(m.total_kb)}", t, hero.Text { size: t.font_xs, muted: true })
         }
 
-        stacked_bar_3(mut v, "ram_stacked", apps_pct, .Accent, cache_pct, .Success, 10.0, t)
+        stacked_bar_rgba(mut v, "ram_stacked", apps_pct, t.accent, cache_pct, cache_rgba, 9.0, t)
 
         let three: [ui.GridTrack; 3] = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]
-        v.grid("mem_tiles", ui.Box { w: .Fill, gap: 8.0 }, three) { mut v =>
-            metric_tile(s, mut v, "t_apps", "Apps", fmt_kb_gb(apps_kb), .RamApps, t)
-            metric_tile(s, mut v, "t_cache", "Caché", fmt_kb_gb(cache_kb), .RamCache, t)
-            metric_tile(s, mut v, "t_free", "Libre", fmt_kb_gb(m.free_kb), .RamFree, t)
+        v.grid("mem_tiles", ui.Box { w: .Fill, gap: 6.0 }, three) { mut v =>
+            v.col("t_apps", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets { top: 6.0, left: 8.0, right: 8.0, bottom: 6.0 }, style: v.style(inset_style(t)) }) { mut v =>
+                v.row("lh", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                    swatch_dot(mut v, "sw", t.accent, 8.0, false)
+                    tip_text_label(s, mut v, "l", "Apps", .RamApps, t, false)
+                }
+                hero.text(mut v, "v", fmt_kb_gb(apps_kb), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+            }
+            v.col("t_cache", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets { top: 6.0, left: 8.0, right: 8.0, bottom: 6.0 }, style: v.style(inset_style(t)) }) { mut v =>
+                v.row("lh", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                    swatch_dot(mut v, "sw", cache_rgba, 8.0, false)
+                    tip_text_label(s, mut v, "l", "Caché", .RamCache, t, false)
+                }
+                hero.text(mut v, "v", fmt_kb_gb(cache_kb), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+            }
+            v.col("t_free", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets { top: 6.0, left: 8.0, right: 8.0, bottom: 6.0 }, style: v.style(inset_style(t)) }) { mut v =>
+                v.row("lh", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                    swatch_dot(mut v, "sw", t.surface_tertiary, 8.0, false)
+                    tip_text_label(s, mut v, "l", "Libre", .RamFree, t, false)
+                }
+                hero.text(mut v, "v", fmt_kb_gb(m.free_kb), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+            }
         }
 
-        v.col("swap_box", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { top: 8.0, left: 10.0, right: 10.0, bottom: 8.0 }, style: v.style(inset_style(t)) }) { mut v =>
+        hero.separator(mut v, "swap_sep", .Horizontal, t)
+        v.col("swap_wrap", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
             v.row("swap_row", ui.Box { w: .Fill, align: .Center }) { mut v =>
                 tip_text_label(s, mut v, "swap_lbl", "Swap (zram)", .SwapInfo, t, false)
                 v.spacer("sp", .Fill, .Hug)
-                hero.text(mut v, "swap_val", "${fmt_kb_gb(swap_used)} / ${fmt_kb_gb(m.swap_total_kb)}", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                hero.text(mut v, "swap_val", "${fmt_kb_gb(swap_used)} / ${fmt_kb_gb(m.swap_total_kb)}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
             }
             fluid_bar(mut v, "swap_bar", swap_pct, 6.0, if swap_pct > 0.6 { .Danger } else { .Accent }, t)
         }

@@ -62,9 +62,25 @@ pub fn fmt_f2(v: f64) -> str {
 
 pub fn fmt_mb(mb: f64) -> str {
     if mb >= 1024.0 {
-        return "${fmt_f2(mb / 1024.0)} GB"
+        return "${fmt_f1(mb / 1024.0)} GB"
     }
     "${(mb + 0.5).to_u64()} MB"
+}
+
+/// Adaptive transfer rate formatter (B/s, KB/s, MB/s, GB/s) avoiding noisy `0.0 MB/s`.
+pub fn fmt_rate_mbs(mbs: f64) -> str {
+    if mbs < 0.0005 { return "0 B/s" }
+    let kbs = mbs * 1024.0
+    if kbs < 1.0 {
+        return "${(kbs * 1024.0 + 0.5).to_u64()} B/s"
+    }
+    if kbs < 1024.0 {
+        return "${(kbs + 0.5).to_u64()} KB/s"
+    }
+    if mbs < 1024.0 {
+        return "${fmt_f1(mbs)} MB/s"
+    }
+    "${fmt_f1(mbs / 1024.0)} GB/s"
 }
 
 pub fn fmt_kb_gb(kb: u64) -> str {

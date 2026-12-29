@@ -1,0 +1,2531 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OmaTop v2 — Prototipo Visual Consensuado (4 Modelos · Omarchy + BloodHeroUI v0.2.0)</title>
+<style>
+  /* =====================================================================
+     Theme Tokens — Derived cleanly from Omarchy colors.toml (NO cold greys!)
+     Default: Omarchy · ristretto (matching live MacBook Pro host)
+     ===================================================================== */
+  :root,
+  [data-theme="ristretto"] {
+    --bg: #2c2525;
+    --bg-darker: #221c1c;
+    --surface: #362c2a;
+    --surface-hover: #403432;
+    --surface-tertiary: #463a37;
+    --inset: #2a2221;
+    --overlay: #241e1e;
+    --border: rgba(230, 217, 219, 0.11);     /* ~1.5:1 subtle hairline, NOT wireframe 2.84:1 */
+    --border-strong: rgba(230, 217, 219, 0.20);
+    --fg: #e6d9db;
+    --fg-bright: #f7eef0;
+    --muted: #b2a2a4;                         /* Warm high-contrast muted (~6.2:1) */
+    --segment: #4d3f3c;
+    --field: #241e1e;
+    --scrollbar: rgba(230, 217, 219, 0.26);
+    --accent: #f38d70;
+    --accent-soft: rgba(243, 141, 112, 0.17);
+    --accent-mid: rgba(243, 141, 112, 0.38);
+    --success: #adda78;
+    --success-soft: rgba(173, 218, 120, 0.15);
+    --warning: #f9cc6c;
+    --warning-soft: rgba(249, 204, 108, 0.16);
+    --danger: #fd6883;
+    --danger-soft: rgba(253, 104, 131, 0.17);
+    --cyan: #85dacc;
+    --cyan-soft: rgba(133, 218, 204, 0.15);
+    --violet: #a8a9eb;
+    --violet-soft: rgba(168, 169, 235, 0.16);
+    --radius: 7px;
+    --radius-sm: 5px;
+    --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  [data-theme="tokyo-night"] {
+    --bg: #1a1b26; --bg-darker: #15161e; --surface: #1f2335; --surface-hover: #262b40;
+    --surface-tertiary: #2b3149; --inset: #191c2b; --overlay: #161822;
+    --border: rgba(192, 202, 245, 0.11); --border-strong: rgba(192, 202, 245, 0.22);
+    --fg: #c0caf5; --fg-bright: #e6ecff; --muted: #8b95c4; --segment: #333b59;
+    --field: #161822; --scrollbar: rgba(192, 202, 245, 0.26);
+    --accent: #7aa2f7; --accent-soft: rgba(122, 162, 247, 0.16); --accent-mid: rgba(122, 162, 247, 0.36);
+    --success: #9ece6a; --success-soft: rgba(158, 206, 106, 0.15);
+    --warning: #e0af68; --warning-soft: rgba(224, 175, 104, 0.16);
+    --danger: #f7768e; --danger-soft: rgba(247, 118, 142, 0.17);
+    --cyan: #7dcfff; --cyan-soft: rgba(125, 207, 255, 0.15);
+    --violet: #bb9af7; --violet-soft: rgba(187, 154, 247, 0.16);
+  }
+
+  [data-theme="catppuccin"] {
+    --bg: #1e1e2e; --bg-darker: #181825; --surface: #24273a; --surface-hover: #2b2f45;
+    --surface-tertiary: #313244; --inset: #1d2030; --overlay: #181825;
+    --border: rgba(205, 214, 244, 0.11); --border-strong: rgba(205, 214, 244, 0.22);
+    --fg: #cdd6f4; --fg-bright: #eff1f5; --muted: #9aa0bd; --segment: #3b3e54;
+    --field: #181825; --scrollbar: rgba(205, 214, 244, 0.25);
+    --accent: #cba6f7; --accent-soft: rgba(203, 166, 247, 0.16); --accent-mid: rgba(203, 166, 247, 0.36);
+    --success: #a6e3a1; --success-soft: rgba(166, 227, 161, 0.15);
+    --warning: #f9e2af; --warning-soft: rgba(249, 226, 175, 0.16);
+    --danger: #f38ba8; --danger-soft: rgba(243, 139, 168, 0.17);
+    --cyan: #89dceb; --cyan-soft: rgba(137, 220, 235, 0.15);
+    --violet: #f5c2e7; --violet-soft: rgba(245, 194, 231, 0.16);
+  }
+
+  [data-theme="gruvbox"] {
+    --bg: #282828; --bg-darker: #1d2021; --surface: #32302f; --surface-hover: #3c3836;
+    --surface-tertiary: #45403d; --inset: #262524; --overlay: #1d2021;
+    --border: rgba(235, 219, 178, 0.11); --border-strong: rgba(235, 219, 178, 0.22);
+    --fg: #ebdbb2; --fg-bright: #fbf1c7; --muted: #bdae93; --segment: #504945;
+    --field: #1d2021; --scrollbar: rgba(235, 219, 178, 0.25);
+    --accent: #fe8019; --accent-soft: rgba(254, 128, 25, 0.16); --accent-mid: rgba(254, 128, 25, 0.36);
+    --success: #b8bb26; --success-soft: rgba(184, 187, 38, 0.15);
+    --warning: #fabd2f; --warning-soft: rgba(250, 189, 47, 0.16);
+    --danger: #fb4934; --danger-soft: rgba(251, 73, 52, 0.17);
+    --cyan: #8ec07c; --cyan-soft: rgba(142, 192, 124, 0.15);
+    --violet: #d3869b; --violet-soft: rgba(211, 134, 155, 0.16);
+  }
+
+  [data-theme="bloodred"] {
+    --bg: #121012; --bg-darker: #0c0a0c; --surface: #1b161a; --surface-hover: #241d22;
+    --surface-tertiary: #2d232a; --inset: #151114; --overlay: #110d10;
+    --border: rgba(240, 228, 232, 0.12); --border-strong: rgba(240, 228, 232, 0.24);
+    --fg: #f0e4e8; --fg-bright: #fff5f7; --muted: #b098a0; --segment: #3b2a32;
+    --field: #100c0f; --scrollbar: rgba(240, 228, 232, 0.25);
+    --accent: #e11d48; --accent-soft: rgba(225, 29, 72, 0.19); --accent-mid: rgba(225, 29, 72, 0.40);
+    --success: #4ade80; --success-soft: rgba(74, 222, 128, 0.15);
+    --warning: #facc15; --warning-soft: rgba(250, 204, 21, 0.16);
+    --danger: #fb7185; --danger-soft: rgba(251, 113, 133, 0.18);
+    --cyan: #38bdf8; --cyan-soft: rgba(56, 189, 248, 0.15);
+    --violet: #e879f9; --violet-soft: rgba(232, 121, 249, 0.16);
+  }
+
+  [data-theme="flexoki-light"] {
+    --bg: #fffcf0; --bg-darker: #f2f0e5; --surface: #f7f5eb; --surface-hover: #edeae0;
+    --surface-tertiary: #e6e4d9; --inset: #f0eee3; --overlay: #fffcf0;
+    --border: rgba(40, 39, 38, 0.12); --border-strong: rgba(40, 39, 38, 0.24);
+    --fg: #282726; --fg-bright: #100f0f; --muted: #575653; --segment: #dad8ce;
+    --field: #fffcf0; --scrollbar: rgba(40, 39, 38, 0.25);
+    --accent: #205ea6; --accent-soft: rgba(32, 94, 166, 0.13); --accent-mid: rgba(32, 94, 166, 0.34);
+    --success: #66800b; --success-soft: rgba(102, 128, 11, 0.14);
+    --warning: #ad8301; --warning-soft: rgba(173, 131, 1, 0.15);
+    --danger: #af3029; --danger-soft: rgba(175, 48, 41, 0.15);
+    --cyan: #24837b; --cyan-soft: rgba(36, 131, 123, 0.14);
+    --violet: #5e409d; --violet-soft: rgba(94, 64, 157, 0.14);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  .mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .num { text-align: right; }
+
+  /* Subtle hover affordance strictly on titles & technical labels (never values) */
+  [data-tip] {
+    cursor: help;
+    text-decoration: underline;
+    text-decoration-style: dotted;
+    text-decoration-color: var(--border-strong);
+    text-underline-offset: 3px;
+    display: inline-flex;
+    align-items: center;
+    width: fit-content; /* w: .Hug fix! */
+  }
+  [data-tip]:hover { text-decoration-color: var(--accent); color: var(--fg-bright); }
+  button[data-tip] { text-decoration: none; }
+
+  /* Custom scrollbars (visible & warm-themed) */
+  ::-webkit-scrollbar { width: 7px; height: 7px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 999px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--border-strong); }
+
+  /* =====================================================================
+     Root App Shell
+     ===================================================================== */
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    width: 100vw;
+    position: relative;
+    background: var(--bg);
+  }
+
+  /* 1. Topbar — restrained brand, center navigation tabs (<1400px), unified energy pill */
+  .topbar {
+    height: 48px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 14px;
+    background: var(--bg-darker);
+    border-bottom: 1px solid var(--border);
+    z-index: 30;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .brand-ico { color: var(--accent); display: inline-flex; flex-shrink: 0; }
+  .brand-name {
+    font-size: 14.5px;
+    font-weight: 700;
+    color: var(--fg-bright);
+    letter-spacing: -0.02em;
+  }
+  .brand-host {
+    font-size: 11.5px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  @media (max-width: 740px) { .brand-host { display: none; } }
+
+  /* Navigation tabs in Topbar (visible on <1400px so Processes is 1 click away) */
+  .nav-tabs {
+    display: inline-flex;
+    align-items: center;
+    background: var(--inset);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 2px;
+    gap: 2px;
+    margin-left: 8px;
+  }
+  .nav-tab {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 11px;
+    border-radius: 4px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  .nav-tab:hover { color: var(--fg-bright); }
+  .nav-tab.active { background: var(--segment); color: var(--fg-bright); }
+  .nav-count {
+    font-size: 10.5px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--muted);
+  }
+  .nav-tab.active .nav-count { background: var(--accent-soft); color: var(--accent); }
+
+  /* On wide monitors >=1400px, both panes show side-by-side so Resumen|Procesos tabs hide */
+  @media (min-width: 1400px) { .nav-tabs { display: none; } }
+
+  .spacer { flex: 1; }
+
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .btn {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 550;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    white-space: nowrap;
+    transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+  }
+  .btn:hover { background: var(--surface-hover); border-color: var(--border-strong); color: var(--fg-bright); }
+  .btn.active { background: var(--segment); border-color: var(--accent); color: var(--fg-bright); }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+  .btn.ghost:hover { background: var(--surface-hover); color: var(--fg-bright); }
+  .btn.icon-only { width: 30px; padding: 0; }
+  .btn.danger { background: var(--danger-soft); border-color: rgba(253,104,131,0.45); color: var(--danger); }
+  .btn.danger:hover { background: var(--danger); color: #161112; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #191414; font-weight: 650; }
+  .btn.primary:hover { filter: brightness(1.07); }
+
+  .kbd {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 1px 4.5px;
+    border-radius: 3px;
+    background: var(--inset);
+    border: 1px solid var(--border-strong);
+    color: var(--muted);
+    line-height: 1.25;
+  }
+
+  /* =====================================================================
+     Responsive Main Workspace
+     - >=1400px: 2-pane split (Metrics left 580px | Processes full-height right!)
+     - <1400px: Single active tab (`Resumen` or `Procesos`), zero nested scroll traps
+     ===================================================================== */
+  .workspace {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    gap: 12px;
+    padding: 12px 14px;
+    overflow: hidden;
+  }
+  .pane-metrics {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    padding-right: 2px;
+  }
+  .pane-procs {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  @media (min-width: 1400px) {
+    .pane-metrics { flex: 0 0 600px; display: flex !important; }
+    .pane-procs { flex: 1; display: flex !important; }
+  }
+  @media (max-width: 1399px) {
+    .workspace[data-view="summary"] .pane-procs { display: none; }
+    .workspace[data-view="procs"] .pane-metrics { display: none; }
+  }
+
+  /* =====================================================================
+     Card System — 2-Container Rule (Card -> borderless inset, NO nested wireframes!)
+     ===================================================================== */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .card-title-grp {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .card-ico { color: var(--accent); display: inline-flex; flex-shrink: 0; }
+  .card-title {
+    font-size: 13px;
+    font-weight: 650;
+    color: var(--fg-bright);
+    letter-spacing: -0.01em;
+  }
+  .card-sub {
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .inset {
+    background: var(--inset);
+    border-radius: var(--radius-sm);
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  /* Segmented control (`hero.toggle_button_group`) */
+  .seg-group {
+    display: inline-flex;
+    background: var(--inset);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg-btn {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 3.5px 9px;
+    border-radius: 4px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .seg-btn:hover { color: var(--fg-bright); }
+  .seg-btn.active { background: var(--segment); color: var(--fg-bright); }
+
+  /* Chips (restrained — reserved for status & emphasis) */
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1.5px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  .chip.ok { background: var(--success-soft); color: var(--success); }
+  .chip.warn { background: var(--warning-soft); color: var(--warning); }
+  .chip.danger { background: var(--danger-soft); color: var(--danger); }
+  .chip.accent { background: var(--accent-soft); color: var(--accent); }
+  .chip.neutral { background: var(--surface-tertiary); color: var(--muted); }
+
+  /* Fluid Progress & Stacked Bars */
+  .bar-track {
+    width: 100%;
+    height: 6px;
+    background: var(--surface-tertiary);
+    border-radius: 999px;
+    overflow: hidden;
+    display: flex;
+  }
+  .bar-track.tall { height: 9px; }
+  .bar-fill { height: 100%; transition: width 220ms ease; }
+  .bar-fill.accent { background: var(--accent); }
+  .bar-fill.accent-soft { background: var(--accent-mid); }
+  .bar-fill.ok { background: var(--success); }
+  .bar-fill.warn { background: var(--warning); }
+  .bar-fill.danger { background: var(--danger); }
+
+  /* =====================================================================
+     CPU Section (Opción A: Frecuencia y uso, dynamic 3-col strip, 2x4 cores)
+     ===================================================================== */
+  .cpu-strip {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  @media (max-width: 640px) { .cpu-strip { grid-template-columns: 1fr; } }
+  .kpi-tile {
+    background: var(--inset);
+    border-radius: var(--radius-sm);
+    padding: 7px 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 3px;
+    min-height: 52px;
+  }
+  .kpi-lbl { font-size: 11px; color: var(--muted); }
+  .kpi-val { font-size: 14px; font-weight: 700; color: var(--fg-bright); }
+  .kpi-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+  .history-bar {
+    display: none;
+    align-items: center;
+    gap: 10px;
+    background: var(--inset);
+    border-radius: var(--radius-sm);
+    padding: 7px 10px;
+    font-size: 11.5px;
+  }
+  .history-bar.open { display: flex; }
+  .history-bar input[type="range"] { flex: 1; accent-color: var(--accent); cursor: pointer; }
+
+  .cpu-body {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap: 10px;
+    align-items: stretch;
+  }
+  @media (max-width: 780px) { .cpu-body { grid-template-columns: 1fr; } }
+
+  .chart-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .chart-legend {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .swatch {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+  .cpu-svg { width: 100%; height: 132px; display: block; }
+
+  .cores-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px 12px;
+    align-content: center;
+    flex: 1;
+  }
+  .core-item { display: flex; flex-direction: column; gap: 3px; }
+  .core-hd { display: flex; justify-content: space-between; font-size: 11px; }
+
+  /* =====================================================================
+     Hardware 2x2 Grid (Memory | GPU, Disk | Network — balanced heights!)
+     ===================================================================== */
+  .hw-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 11px;
+    align-items: stretch;
+  }
+  @media (max-width: 780px) { .hw-grid { grid-template-columns: 1fr; } }
+  @media (min-width: 1400px) { .hw-grid { grid-template-columns: repeat(2, 1fr); } }
+
+  .hero-stat {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+  }
+  .hero-num { font-size: 22px; font-weight: 750; color: var(--fg-bright); letter-spacing: -0.02em; }
+  .ram-legend {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .ram-cell {
+    background: var(--inset);
+    border-radius: var(--radius-sm);
+    padding: 6px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .ram-cell-lbl { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+  .ram-cell-val { font-size: 12.5px; font-weight: 700; color: var(--fg-bright); }
+
+  .swap-row {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+
+  .meta-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .meta-pair { display: inline-flex; align-items: center; gap: 5px; }
+  .meta-pair strong { color: var(--fg-bright); font-weight: 650; }
+
+  .igpu-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px;
+    background: var(--inset);
+    border-radius: var(--radius-sm);
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+
+  .spark-svg { width: 100%; height: 28px; display: block; }
+  .net-row {
+    background: var(--inset);
+    border-radius: var(--radius-sm);
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .disclosure-btn {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    font-weight: 550;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    padding: 2px 0;
+    width: fit-content;
+  }
+  .disclosure-btn:hover { color: var(--fg-bright); }
+  .inactive-nets { display: none; flex-direction: column; gap: 4px; margin-top: 2px; }
+  .inactive-nets.open { display: flex; }
+  .inactive-net-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11.5px;
+    color: var(--muted);
+    padding: 4px 8px;
+    background: var(--inset);
+    border-radius: 4px;
+  }
+
+  /* =====================================================================
+     Fans & Thermal Sensors (Borderless 2-col sorted rows, color only at threshold)
+     ===================================================================== */
+  .sens-body {
+    display: grid;
+    grid-template-columns: 1fr 1.65fr;
+    gap: 10px;
+  }
+  @media (max-width: 780px) { .sens-body { grid-template-columns: 1fr; } }
+
+  .temp-list {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 4px 14px;
+  }
+  @media (max-width: 520px) { .temp-list { grid-template-columns: 1fr; } }
+  .temp-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 2px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+  }
+  .temp-item:nth-last-child(-n+2) { border-bottom: none; }
+  .temp-name { color: var(--muted); }
+  .temp-val { font-weight: 650; color: var(--fg-bright); }
+  .temp-val.warm { color: var(--warning); }
+  .temp-val.hot { color: var(--danger); }
+
+  /* Quick Top-5 Processes preview inside Summary pane on <1400px */
+  .top5-card { display: flex; }
+  @media (min-width: 1400px) { .top5-card { display: none; } }
+
+  /* =====================================================================
+     Processes Panel (Full-height, clean toolbar, tabular numbers, GPU TreeTable)
+     ===================================================================== */
+  .proc-card {
+    flex: 1;
+    min-height: 0;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .proc-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .search-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-width: 165px;
+    flex: 0 1 200px;
+  }
+  .search-ico {
+    position: absolute;
+    left: 8px;
+    color: var(--muted);
+    pointer-events: none;
+    display: inline-flex;
+  }
+  .search-input {
+    width: 100%;
+    height: 30px;
+    padding: 0 26px 0 27px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--field);
+    color: var(--fg-bright);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    outline: none;
+  }
+  .search-input:focus { border-color: var(--accent); }
+  .search-clear {
+    position: absolute;
+    right: 6px;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 13px;
+    display: none;
+  }
+  .search-clear.show { display: inline-flex; }
+
+  /* Table frame + Scroll shadow */
+  .tbl-frame {
+    flex: 1;
+    min-height: 260px;
+    display: flex;
+    flex-direction: column;
+    background: var(--inset);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    position: relative;
+  }
+  .tbl-head {
+    display: grid;
+    align-items: center;
+    height: 33px;
+    padding: 0 10px;
+    gap: 8px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+  .tbl-head.apps { grid-template-columns: minmax(170px, 2.2fr) 118px 82px 76px 86px 46px 32px; }
+  .tbl-head.tree { grid-template-columns: minmax(210px, 2.5fr) 118px 56px 76px 76px 84px 32px; }
+  .tbl-head.pids { grid-template-columns: minmax(160px, 2fr) 114px 56px 76px 74px 82px 76px 44px 32px; }
+
+  @media (max-width: 780px) {
+    .tbl-head.apps, .tbl-row.apps { grid-template-columns: minmax(140px, 2fr) 96px 68px 76px 30px !important; }
+    .tbl-head.tree, .tbl-row.tree { grid-template-columns: minmax(160px, 2.2fr) 96px 50px 66px 72px 30px !important; }
+    .tbl-head.pids, .tbl-row.pids { grid-template-columns: minmax(130px, 1.8fr) 96px 50px 66px 72px 30px !important; }
+    .col-hide-sm { display: none !important; }
+  }
+
+  .th-sort {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    padding: 3px 4px;
+    border-radius: 4px;
+    width: fit-content;
+  }
+  .th-sort.num { justify-self: end; }
+  .th-sort:hover { background: var(--surface-hover); color: var(--fg-bright); }
+  .th-sort.active { color: var(--accent); }
+  .th-sort .sort-ico { opacity: 0; transition: opacity 100ms ease; display: inline-flex; }
+  .th-sort:hover .sort-ico, .th-sort.active .sort-ico { opacity: 1; }
+  .th-static { font-size: 11.5px; font-weight: 500; color: var(--muted); }
+  .th-static.num { justify-self: end; }
+
+  .tbl-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    position: relative;
+  }
+  .scroll-shadow-top, .scroll-shadow-bot {
+    position: sticky;
+    left: 0; right: 0;
+    height: 12px;
+    pointer-events: none;
+    z-index: 5;
+    opacity: 0;
+    transition: opacity 140ms ease;
+  }
+  .scroll-shadow-top { top: 0; background: linear-gradient(to bottom, rgba(0,0,0,0.34), transparent); margin-bottom: -12px; }
+  .scroll-shadow-bot { bottom: 0; background: linear-gradient(to top, rgba(0,0,0,0.34), transparent); margin-top: -12px; }
+  .scroll-shadow-top.show, .scroll-shadow-bot.show { opacity: 1; }
+
+  .tbl-row {
+    display: grid;
+    align-items: center;
+    height: 36px;
+    padding: 0 10px;
+    gap: 8px;
+    border-bottom: 1px solid rgba(255,255,255,0.035);
+    cursor: pointer;
+    transition: background-color 80ms ease;
+    position: relative;
+  }
+  .tbl-row.apps { grid-template-columns: minmax(170px, 2.2fr) 118px 82px 76px 86px 46px 32px; }
+  .tbl-row.tree {
+    height: 36px;
+    grid-template-columns: minmax(210px, 2.5fr) 118px 56px 76px 76px 84px 32px;
+    border-bottom: none; /* Zero vertical gap for continuous GPU tree rails! */
+  }
+  .tbl-row.pids { grid-template-columns: minmax(160px, 2fr) 114px 56px 76px 74px 82px 76px 44px 32px; }
+  .tbl-row:hover { background: var(--surface-hover); }
+  .tbl-row.selected { background: var(--accent-soft); }
+  .tbl-row.ctx-only { opacity: 0.62; }
+
+  .proc-name-cell {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .proc-name {
+    font-weight: 600;
+    color: var(--fg-bright);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .proc-name.leaf { font-weight: 450; color: var(--fg); }
+  .proc-sub {
+    font-size: 11px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Refined Origin cell — subtle dot + label + neutral root shield (NO badge soup!) */
+  .orig-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    color: var(--fg);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .orig-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+  .orig-dot.app { background: var(--accent); }
+  .orig-dot.usvc { background: var(--violet); }
+  .orig-dot.ssvc { background: var(--warning); }
+  .orig-dot.ctr { background: var(--cyan); }
+  .orig-dot.flatpak { background: var(--success); }
+  .orig-dot.sys { background: var(--muted); }
+  .root-shield {
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+
+  /* Refined State cell — quiet dot for S, color badge only for R/T/D/Z */
+  .st-quiet {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .st-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); opacity: 0.6; }
+
+  /* Numeric cell with subtle inline background mini-bar */
+  .num-bar-cell {
+    position: relative;
+    height: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 0 5px;
+    border-radius: 4px;
+    overflow: hidden;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg-bright);
+  }
+  .num-bar-bg {
+    position: absolute;
+    right: 0; top: 2px; bottom: 2px;
+    border-radius: 3px;
+    pointer-events: none;
+  }
+  .num-bar-bg.cpu { background: var(--accent-soft); }
+  .num-bar-bg.ram { background: rgba(133, 218, 204, 0.14); }
+  .num-bar-val { position: relative; z-index: 1; }
+
+  /* Ghost row menu button (quiet at rest, clear on row hover/selection) */
+  .row-more {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    width: 26px;
+    height: 26px;
+    border-radius: 5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.45;
+    transition: opacity 90ms ease, background-color 90ms ease, color 90ms ease;
+  }
+  .tbl-row:hover .row-more, .tbl-row.selected .row-more, .row-more:focus-visible {
+    opacity: 1;
+  }
+  .row-more:hover { background: var(--surface-tertiary); color: var(--fg-bright); }
+
+  /* Tree cell: 55% opacity continuous GPU vector rails + borderless 16px chevrons */
+  .tree-cell {
+    display: flex;
+    align-items: center;
+    height: 36px;
+    min-width: 0;
+    position: relative;
+    overflow: hidden;
+  }
+  .tree-rail { flex-shrink: 0; display: block; }
+  .tree-chev {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .tree-chev:hover { background: var(--surface-tertiary); color: var(--fg-bright); }
+  .tree-sub-pill {
+    font-size: 10.5px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--surface-tertiary);
+    color: var(--muted);
+    margin-left: 4px;
+    flex-shrink: 0;
+  }
+
+  /* =====================================================================
+     Overlays: Left-aligned list_box popovers, Drawers with fixed footer, Modals
+     ===================================================================== */
+  .popover {
+    position: fixed;
+    z-index: 200;
+    min-width: 215px;
+    background: var(--overlay);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    padding: 5px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.52);
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .popover.open { display: flex; }
+  .pop-hd {
+    padding: 5px 8px 6px;
+    font-size: 11px;
+    color: var(--muted);
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 3px;
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .menu-item {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    padding: 6px 8px;
+    border-radius: 5px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    text-align: left; /* Left-aligned list_box item (NOT centered!) */
+    width: 100%;
+  }
+  .menu-item:hover { background: var(--surface-hover); color: var(--fg-bright); }
+  .menu-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .menu-item.danger { color: var(--danger); }
+  .menu-item.danger:hover { background: var(--danger-soft); }
+  .menu-item-l { display: inline-flex; align-items: center; gap: 8px; }
+  .menu-sep { height: 1px; background: var(--border); margin: 3px 4px; }
+
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 300;
+    background: rgba(10, 8, 8, 0.56);
+    display: none;
+  }
+  .scrim.open { display: block; }
+
+  .drawer {
+    position: fixed;
+    top: 0; right: 0; bottom: 0;
+    width: 400px;
+    max-width: calc(100vw - 24px);
+    z-index: 350;
+    background: var(--overlay);
+    border-left: 1px solid var(--border-strong);
+    box-shadow: -16px 0 40px rgba(0,0,0,0.5);
+    display: none;
+    flex-direction: column;
+  }
+  .drawer.open { display: flex; }
+  .drawer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .drawer-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .drawer-foot {
+    padding: 12px 16px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex-shrink: 0;
+    background: var(--bg-darker);
+  }
+  .kv-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    padding: 3px 0;
+  }
+  .kv-k { color: var(--muted); }
+  .kv-v { font-weight: 600; color: var(--fg-bright); }
+  .code-box {
+    background: var(--inset);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 8px 10px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--fg);
+    word-break: break-all;
+    position: relative;
+  }
+
+  .modal {
+    position: fixed;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    width: 440px;
+    max-width: calc(100vw - 28px);
+    z-index: 360;
+    background: var(--overlay);
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    box-shadow: 0 20px 56px rgba(0,0,0,0.62);
+    display: none;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .modal.open { display: flex; }
+  .modal-body {
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .modal-foot {
+    padding: 11px 16px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-darker);
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  /* Theme Radio Group with Color Swatches (Settings Modal) */
+  .radio-list { display: flex; flex-direction: column; gap: 5px; }
+  .radio-opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    cursor: pointer;
+    font-size: 12.5px;
+  }
+  .radio-opt:hover { background: var(--surface-hover); }
+  .radio-opt.active { border-color: var(--accent); background: var(--accent-soft); }
+  .radio-l { display: inline-flex; align-items: center; gap: 8px; }
+  .radio-dot {
+    width: 14px; height: 14px; border-radius: 50%;
+    border: 2px solid var(--muted);
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .radio-opt.active .radio-dot { border-color: var(--accent); }
+  .radio-opt.active .radio-dot::after {
+    content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+  }
+  .palette-swatches { display: inline-flex; gap: 4px; }
+  .p-sw { width: 12px; height: 12px; border-radius: 3px; border: 1px solid rgba(255,255,255,0.16); }
+
+  /* Alert block inside Confirm / Priority */
+  .alert-box {
+    display: flex;
+    gap: 9px;
+    padding: 9px 11px;
+    border-radius: var(--radius-sm);
+    font-size: 11.5px;
+    line-height: 1.45;
+  }
+  .alert-box.warn { background: var(--warning-soft); border: 1px solid rgba(249,204,108,0.4); color: var(--fg-bright); }
+  .alert-box.danger { background: var(--danger-soft); border: 1px solid rgba(253,104,131,0.45); color: var(--fg-bright); }
+
+  /* Concise solid Tooltip (450ms delay, strictly on titles/labels) */
+  .tooltip {
+    position: fixed;
+    z-index: 900;
+    max-width: 280px;
+    padding: 7px 10px;
+    border-radius: 6px;
+    background: var(--bg-darker);
+    border: 1px solid var(--border-strong);
+    color: var(--fg);
+    font-size: 11.5px;
+    line-height: 1.4;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.56);
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 90ms ease;
+  }
+  .tooltip.show { opacity: 1; visibility: visible; }
+
+  /* Auto-dismiss Toast stack */
+  .toast-stack {
+    position: fixed;
+    right: 16px; bottom: 16px;
+    z-index: 800;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .toast {
+    background: var(--overlay);
+    border: 1px solid var(--border-strong);
+    border-left: 3px solid var(--accent);
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 12px;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.5);
+    min-width: 230px;
+  }
+  .toast.ok { border-left-color: var(--success); }
+  .toast.danger { border-left-color: var(--danger); }
+  .toast-t { font-weight: 650; color: var(--fg-bright); }
+  .toast-d { font-size: 11px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="app-shell" id="app" data-theme="ristretto">
+
+  <!-- ===================== 1. TOPBAR ===================== -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-ico" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
+      </span>
+      <span class="brand-name">OmaTop</span>
+      <span class="brand-host mono">omarchy · 19h 14m</span>
+    </div>
+
+    <!-- Shown on <1400px so Processes is 1 click away above the fold -->
+    <nav class="nav-tabs" aria-label="Secciones">
+      <button class="nav-tab active" data-nav="summary">Resumen</button>
+      <button class="nav-tab" data-nav="procs">Procesos <span class="nav-count mono" id="navProcCount">11</span></button>
+    </nav>
+
+    <div class="spacer"></div>
+
+    <div class="topbar-right">
+      <!-- Unified Energy Pill (replaces redundant Battery + Watts buttons) -->
+      <button class="btn" id="btnEnergy" data-tip="bat_header" title="Abrir panel de Batería y Energía (B)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--success)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="10" x="2" y="7" rx="2"/><line x1="22" x2="22" y1="11" y2="13"/><path d="M6 11h8"/></svg>
+        <span class="mono">87% · En CA</span>
+        <span class="kbd">B</span>
+      </button>
+
+      <button class="btn icon-only" id="btnSettings" title="Configuración (,)">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- ===================== 2. MAIN WORKSPACE ===================== -->
+  <main class="workspace" id="workspace" data-view="summary">
+
+    <!-- LEFT / SUMMARY PANE -->
+    <section class="pane-metrics">
+
+      <!-- CPU CARD -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <div class="card-title-grp">
+              <span class="card-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg></span>
+              <span class="card-title" data-tip="cpu_title">Procesador (CPU)</span>
+            </div>
+            <div class="card-sub">Intel Core i7-7820HQ · 4C / 8T</div>
+          </div>
+          <div class="spacer"></div>
+          <div class="seg-group" data-tip="history_mode">
+            <button class="seg-btn active" id="btnLive">En vivo</button>
+            <button class="seg-btn" id="btnHist">Historial 10m <span class="kbd">H</span></button>
+          </div>
+        </div>
+
+        <!-- Clean Accent History Scrubber (replaces yellow warning slider) -->
+        <div class="history-bar" id="historyBar">
+          <span style="color:var(--muted);">Viendo:</span>
+          <strong class="mono" id="histLabel" style="color:var(--accent); min-width:86px;">Ahora</strong>
+          <input type="range" id="histSlider" min="-10" max="0" step="1" value="0" />
+          <span class="mono" style="color:var(--muted); font-size:11px;">-10m … 0m</span>
+        </div>
+
+        <!-- Dynamic 3-column strip (NO empty 4th column!) with Opción A Frecuencia y uso -->
+        <div class="cpu-strip">
+          <div class="kpi-tile">
+            <span class="kpi-lbl" data-tip="cpu_temp">Temperatura</span>
+            <span class="kpi-val mono" id="cpuTempVal">62.4°C</span>
+          </div>
+          <div class="kpi-tile">
+            <span class="kpi-lbl" data-tip="cpu_freq">Frecuencia y uso</span>
+            <div class="kpi-row">
+              <span class="kpi-val mono" id="cpuFreqVal">2.40 GHz</span>
+              <span class="chip ok mono" id="cpuPctChip">18.4%</span>
+            </div>
+          </div>
+          <div class="kpi-tile">
+            <span class="kpi-lbl" data-tip="load_avg">Load Avg (1/5/15m)</span>
+            <span class="kpi-val mono" id="cpuLoadVal">1.42 · 1.28 · 1.15</span>
+          </div>
+        </div>
+
+        <div class="cpu-body">
+          <!-- Stacked Area Chart (clean axes: 100%/50%/0%, round X ticks, no nice pink border when 0) -->
+          <div class="inset">
+            <div class="chart-head">
+              <span class="kpi-lbl">Historial CPU</span>
+              <div class="chart-legend">
+                <span class="meta-pair"><span class="swatch" style="background:var(--accent)"></span><span data-tip="cpu_user">Apps</span></span>
+                <span class="meta-pair"><span class="swatch" style="background:var(--cyan)"></span><span data-tip="cpu_sys">Sistema</span></span>
+                <span class="meta-pair"><span class="swatch" style="background:var(--warning)"></span><span data-tip="cpu_io">Disco</span></span>
+              </div>
+            </div>
+            <svg class="cpu-svg" id="cpuChartSvg" viewBox="0 0 420 132" preserveAspectRatio="none"></svg>
+          </div>
+
+          <!-- 2x4 Cores Grid -->
+          <div class="inset">
+            <span class="kpi-lbl" data-tip="cpu_cores">Uso por hilo (2×4)</span>
+            <div class="cores-grid" id="coresGrid"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- ROW 1: MEMORY & GPU -->
+      <div class="hw-grid">
+        <!-- MEMORY CARD -->
+        <article class="card">
+          <div class="card-head">
+            <div class="card-title-grp">
+              <span class="card-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10v4M10 10v4M14 10v4M18 10v4"/></svg></span>
+              <span class="card-title" data-tip="ram_title">Memoria</span>
+            </div>
+            <div class="spacer"></div>
+            <span class="chip ok mono">68% disponible</span>
+          </div>
+
+          <div class="hero-stat">
+            <span class="hero-num mono">10.4 GB</span>
+            <span class="card-sub"><span data-tip="ram_avail">disponibles</span> de 15.5 GB</span>
+          </div>
+
+          <!-- 3-segment stacked bar: Accent (Apps) + Accent 35% (Cache) + Neutral (Free) -->
+          <div class="bar-track tall" aria-label="Uso de memoria">
+            <div class="bar-fill accent" style="width: 31%;"></div>
+            <div class="bar-fill accent-soft" style="width: 62%;"></div>
+          </div>
+
+          <!-- Legend Tiles with matching color swatches (sum = 100%) -->
+          <div class="ram-legend">
+            <div class="ram-cell">
+              <span class="ram-cell-lbl"><span class="swatch" style="background:var(--accent)"></span><span data-tip="ram_apps">Apps</span></span>
+              <span class="ram-cell-val mono">4.8 GB</span>
+            </div>
+            <div class="ram-cell">
+              <span class="ram-cell-lbl"><span class="swatch" style="background:var(--accent-mid)"></span><span data-tip="ram_cache">Caché</span></span>
+              <span class="ram-cell-val mono">9.6 GB</span>
+            </div>
+            <div class="ram-cell">
+              <span class="ram-cell-lbl"><span class="swatch" style="background:var(--surface-tertiary)"></span><span data-tip="ram_free">Libre</span></span>
+              <span class="ram-cell-val mono">1.1 GB</span>
+            </div>
+          </div>
+
+          <!-- Clean borderless Swap row -->
+          <div class="swap-row">
+            <div class="kpi-row">
+              <span class="kpi-lbl" data-tip="swap_info">Swap (zram)</span>
+              <span class="mono" style="font-size:11.5px; font-weight:600; color:var(--fg-bright);">0.1 GB / 23.3 GB</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill accent" style="width: 1.5%;"></div></div>
+          </div>
+        </article>
+
+        <!-- GPU CARD -->
+        <article class="card">
+          <div class="card-head">
+            <div class="card-title-grp">
+              <span class="card-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></span>
+              <span class="card-title" data-tip="gpu_title">GPU</span>
+            </div>
+            <div class="spacer"></div>
+            <span class="card-sub">2 detectadas</span>
+          </div>
+
+          <div class="inset">
+            <div class="kpi-row">
+              <strong style="font-size:12.5px; color:var(--fg-bright);">AMD Radeon (card0)</strong>
+              <span class="chip ok mono">14.2%</span>
+            </div>
+            <div>
+              <div class="kpi-row" style="margin-bottom:4px;">
+                <span class="kpi-lbl" data-tip="gpu_vram">VRAM</span>
+                <span class="mono" style="font-size:11.5px; font-weight:600;">1.1 GB / 4.0 GB</span>
+              </div>
+              <div class="bar-track"><div class="bar-fill accent" style="width: 28%;"></div></div>
+            </div>
+            <div class="meta-line">
+              <span class="meta-pair">Temp <strong class="mono">46.0°C</strong></span>
+              <span class="meta-pair">Potencia <strong class="mono">6.7 W</strong></span>
+              <span class="meta-pair"><span data-tip="gpu_gtt">Compartida</span> <strong class="mono">310 MB</strong></span>
+            </div>
+          </div>
+
+          <!-- Compact 1-line integrated GPU -->
+          <div class="igpu-line">
+            <span><strong style="color:var(--fg);">Intel Graphics</strong> (card1) · integrada</span>
+            <span class="chip neutral">Activa</span>
+          </div>
+        </article>
+      </div>
+
+      <!-- ROW 2: DISK & NETWORK (Balanced height — zero 200px void!) -->
+      <div class="hw-grid">
+        <!-- DISK CARD -->
+        <article class="card">
+          <div class="card-head">
+            <div class="card-title-grp">
+              <span class="card-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="12" x2="2" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg></span>
+              <span class="card-title" data-tip="disk_title">Disco</span>
+            </div>
+            <div class="spacer"></div>
+            <span class="card-sub">1 unidad</span>
+          </div>
+
+          <div class="inset">
+            <div class="kpi-row">
+              <strong class="mono" style="font-size:12.5px; color:var(--fg-bright);">nvme0n1</strong>
+              <span class="chip neutral mono" data-tip="disk_active">0.4% activo</span>
+            </div>
+            <!-- Partition capacity (the #1 thing users check on Disk!) -->
+            <div>
+              <div class="kpi-row" style="margin-bottom:4px;">
+                <span class="kpi-lbl">Espacio /</span>
+                <span class="mono" style="font-size:11.5px; font-weight:600; white-space:nowrap;">184 / 476 GB <span style="color:var(--muted);">· 292 libre</span></span>
+              </div>
+              <div class="bar-track"><div class="bar-fill accent" style="width: 39%;"></div></div>
+            </div>
+            <!-- Adaptive units (B/s, KB/s, MB/s) + Sparkline -->
+            <div class="meta-line">
+              <span class="meta-pair"><span data-tip="disk_read">Lectura</span> <strong class="mono">142 KB/s</strong></span>
+              <span class="meta-pair"><span data-tip="disk_write">Escritura</span> <strong class="mono">38 KB/s</strong></span>
+              <span class="meta-pair"><span data-tip="disk_iops">IOPS</span> <strong class="mono">24</strong></span>
+            </div>
+            <svg class="spark-svg" id="diskSpark" viewBox="0 0 220 28" preserveAspectRatio="none"></svg>
+          </div>
+        </article>
+
+        <!-- NETWORK CARD -->
+        <article class="card">
+          <div class="card-head">
+            <div class="card-title-grp">
+              <span class="card-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></span>
+              <span class="card-title" data-tip="net_title">Red</span>
+            </div>
+            <div class="spacer"></div>
+            <span class="card-sub">1 activa</span>
+          </div>
+
+          <div class="net-row">
+            <div class="kpi-row">
+              <div style="display:inline-flex; align-items:center; gap:6px;">
+                <strong class="mono" style="font-size:12.5px; color:var(--fg-bright);">wlp3s0</strong>
+                <span class="chip ok">Activa</span>
+              </div>
+              <span class="mono" style="font-size:11px; color:var(--muted);">↓ 440 MB · ↑ 81 MB</span>
+            </div>
+            <div class="meta-line">
+              <span class="meta-pair"><span data-tip="net_rx">Descarga</span> <strong class="mono">482 KB/s</strong></span>
+              <span class="meta-pair"><span data-tip="net_tx">Subida</span> <strong class="mono">64 KB/s</strong></span>
+            </div>
+            <svg class="spark-svg" id="netSpark" viewBox="0 0 220 28" preserveAspectRatio="none"></svg>
+          </div>
+
+          <!-- Collapsible inactive / virtual interfaces (`hero.disclosure`) -->
+          <div>
+            <button class="disclosure-btn" id="btnToggleNets">
+              <span id="netDiscChev">▸</span> 2 interfaces secundarias (tailscale0, docker0)
+            </button>
+            <div class="inactive-nets" id="inactiveNets">
+              <div class="inactive-net-row"><span class="mono">tailscale0</span><span>Túnel VPN · ↓ 12 MB ↑ 4 MB</span></div>
+              <div class="inactive-net-row"><span class="mono">docker0</span><span>Sin enlace</span></div>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <!-- FANS & CURATED THERMAL SENSORS CARD -->
+      <article class="card">
+        <div class="card-head">
+          <div class="card-title-grp">
+            <span class="card-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/></svg></span>
+            <span class="card-title" data-tip="sensors_title">Ventiladores y Temperaturas</span>
+          </div>
+          <span class="card-sub">2 ventiladores · 6 zonas</span>
+          <div class="spacer"></div>
+          <button class="btn" id="btnAllSensors">Ver todos (48)</button>
+        </div>
+
+        <div class="sens-body">
+          <div class="inset">
+            <span class="kpi-lbl" data-tip="fans_title">Ventiladores</span>
+            <div class="core-item">
+              <div class="core-hd"><span style="color:var(--muted);">Izquierdo</span><span class="mono" style="font-weight:600;">2,167 RPM <span style="color:var(--muted);">· 37%</span></span></div>
+              <div class="bar-track"><div class="bar-fill accent" style="width: 37%;"></div></div>
+            </div>
+            <div class="core-item">
+              <div class="core-hd"><span style="color:var(--muted);">Derecho</span><span class="mono" style="font-weight:600;">2,004 RPM <span style="color:var(--muted);">· 35%</span></span></div>
+              <div class="bar-track"><div class="bar-fill accent" style="width: 35%;"></div></div>
+            </div>
+          </div>
+
+          <div class="inset">
+            <span class="kpi-lbl" data-tip="temps_title">Temperaturas principales (ordenadas por calor)</span>
+            <div class="temp-list">
+              <div class="temp-item"><span class="temp-name">CPU</span><span class="temp-val warm mono">74.0°C</span></div>
+              <div class="temp-item"><span class="temp-name">GPU</span><span class="temp-val mono">46.0°C</span></div>
+              <div class="temp-item"><span class="temp-name">VRM / Placa</span><span class="temp-val mono">44.5°C</span></div>
+              <div class="temp-item"><span class="temp-name">Memoria</span><span class="temp-val mono">39.2°C</span></div>
+              <div class="temp-item"><span class="temp-name">Disco NVMe</span><span class="temp-val mono">32.0°C</span></div>
+              <div class="temp-item"><span class="temp-name">Batería</span><span class="temp-val mono">30.5°C</span></div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- TOP 5 PROCESSES PREVIEW (only in <1400px Summary view so Processes is ALWAYS visible!) -->
+      <article class="card top5-card">
+        <div class="card-head">
+          <span class="card-title">Top procesos ahora</span>
+          <div class="spacer"></div>
+          <button class="btn" id="btnJumpProcs">Ver todos (11) →</button>
+        </div>
+        <div id="top5List" style="display:flex; flex-direction:column; gap:2px;"></div>
+      </article>
+
+    </section>
+
+    <!-- RIGHT / FULL-HEIGHT PROCESSES PANE -->
+    <section class="pane-procs">
+      <article class="card proc-card">
+        <div class="proc-toolbar">
+          <div class="card-title-grp">
+            <span class="card-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg></span>
+            <span class="card-title" data-tip="proc_title">Procesos</span>
+            <span class="card-sub mono" id="procCountLbl">11 de 11</span>
+          </div>
+
+          <div class="seg-group" role="tablist">
+            <button class="seg-btn active" data-tab="apps">Apps</button>
+            <button class="seg-btn" data-tab="tree">Árbol <span class="kbd">T</span></button>
+            <button class="seg-btn" data-tab="pids">PIDs</button>
+          </div>
+
+          <div class="spacer"></div>
+
+          <button class="btn" id="btnOriginSel" aria-haspopup="listbox">
+            <span id="originSelLbl">Origen: Todos</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+
+          <div class="search-wrap">
+            <span class="search-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
+            <input type="text" class="search-input" id="procSearch" placeholder="Filtrar (/)..." />
+            <button class="search-clear" id="btnClearSearch" title="Limpiar">×</button>
+          </div>
+        </div>
+
+        <div class="tbl-frame">
+          <div class="tbl-head apps" id="tblHead"></div>
+          <div class="tbl-body" id="tblBody">
+            <div class="scroll-shadow-top" id="shTop"></div>
+            <div id="tblRows"></div>
+            <div class="scroll-shadow-bot" id="shBot"></div>
+          </div>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <!-- ===================== 3. POPOVERS & OVERLAYS ===================== -->
+  <!-- Origin Filter Selector Popover (left-aligned list_box with counts) -->
+  <div class="popover" id="originPop" role="listbox"></div>
+
+  <!-- Per-row Action Menu Popover (left-aligned list_box, viewport clamped) -->
+  <div class="popover" id="rowMenuPop" role="menu"></div>
+
+  <div class="scrim" id="scrim"></div>
+
+  <!-- Process Detail Drawer (scrollable body + fixed footer + real sparkline + all action icons) -->
+  <aside class="drawer" id="procDrawer" aria-label="Detalles del proceso"></aside>
+
+  <!-- Battery & Energy Drawer (fixed Wh/Ah math, Spanish status, clean labels, scaled sparkline) -->
+  <aside class="drawer" id="batDrawer" aria-label="Batería y Energía">
+    <div class="drawer-head">
+      <div class="card-title-grp">
+        <span class="card-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></span>
+        <strong style="color:var(--fg-bright);">Batería y Energía</strong>
+      </div>
+      <button class="btn ghost icon-only" data-close-overlay>×</button>
+    </div>
+    <div class="drawer-body">
+      <div class="card-sub">BAT0 · SMP bq20z451 (Li-ion)</div>
+      <div class="kpi-row">
+        <div class="hero-stat">
+          <span class="hero-num mono">87%</span>
+          <span class="chip ok">Cargada · En CA</span>
+        </div>
+        <span class="mono" style="font-size:12px; color:var(--muted);">5.75 / 6.67 Ah</span>
+      </div>
+      <div class="bar-track tall"><div class="bar-fill ok" style="width: 87%;"></div></div>
+      <div class="card-sub">66.3 Wh útiles de 76.0 Wh de diseño (salud 87.2%)</div>
+
+      <div class="inset">
+        <div class="kv-row"><span class="kv-k" data-tip="bat_health">Salud de celdas</span><span class="kv-v mono">87.2%</span></div>
+        <div class="kv-row"><span class="kv-k" data-tip="bat_cycles">Ciclos de carga</span><span class="kv-v mono">248 ciclos</span></div>
+        <div class="kv-row"><span class="kv-k" data-tip="bat_volt">Voltaje actual</span><span class="kv-v mono">12.64 V <span style="color:var(--muted); font-weight:400;">(mín 11.40 V)</span></span></div>
+        <div class="kv-row"><span class="kv-k" data-tip="bat_curr">Corriente</span><span class="kv-v mono">0.00 A</span></div>
+        <div class="kv-row"><span class="kv-k" data-tip="bat_temp">Temperatura batería</span><span class="kv-v mono">30.5 °C</span></div>
+        <div class="kv-row"><span class="kv-k" data-tip="bat_profile">Perfil energético</span><span class="chip accent">Equilibrado</span></div>
+      </div>
+
+      <div class="inset">
+        <div class="kpi-row">
+          <span class="kpi-lbl" data-tip="watt_header">Consumo medido (parcial · CA)</span>
+          <strong class="mono" style="color:var(--fg-bright);">6.7 W</strong>
+        </div>
+        <svg class="spark-svg" id="batSpark" viewBox="0 0 340 42" style="height:42px;" preserveAspectRatio="none"></svg>
+        <div class="kpi-row" style="font-size:10.5px; color:var(--muted);">
+          <span class="mono">Mín 5.8 W</span><span class="mono">Máx 8.4 W</span>
+        </div>
+        <div style="margin-top:4px; display:flex; flex-direction:column; gap:6px;">
+          <div class="core-item">
+            <div class="core-hd"><span style="color:var(--muted);">GPU Radeon (PPT)</span><span class="mono" style="font-weight:600;">6.7 W</span></div>
+            <div class="bar-track"><div class="bar-fill accent" style="width: 24%;"></div></div>
+          </div>
+          <div class="card-sub" style="font-size:11px;">RAPL de CPU requiere permisos de lectura en este host; la barra usa escala de referencia de 28 W.</div>
+        </div>
+      </div>
+
+      <div class="inset">
+        <span class="kpi-lbl">Adaptadores y periféricos</span>
+        <div class="kv-row"><span class="kv-k">Cargador CA (ADP1)</span><span class="kv-v">Conectado · 87 W</span></div>
+        <div class="kv-row"><span class="kv-k">MX Master 3S (UPower)</span><span class="kv-v mono">64%</span></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- All 48 Sensors Drawer (replaces inline 1300px expansion!) -->
+  <aside class="drawer" id="sensorsDrawer" aria-label="Todos los sensores térmicos">
+    <div class="drawer-head">
+      <strong style="color:var(--fg-bright);">Todos los sensores térmicos (48)</strong>
+      <button class="btn ghost icon-only" data-close-overlay>×</button>
+    </div>
+    <div class="drawer-body" id="allSensorsBody"></div>
+  </aside>
+
+  <!-- Priority (Nice) Modal -->
+  <div class="modal" id="prioModal" role="dialog" aria-label="Cambiar prioridad"></div>
+
+  <!-- Confirmation Alert Dialog (with prominent Alert danger block for critical procs) -->
+  <div class="modal" id="confirmModal" role="alertdialog" aria-label="Confirmar acción"></div>
+
+  <!-- Settings Modal (`hero.radio_group` with color swatches + `hero.toggle_button_group`) -->
+  <div class="modal" id="settingsModal" role="dialog" aria-label="Configuración">
+    <div class="drawer-head">
+      <div class="card-title-grp">
+        <span class="card-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
+        <strong style="color:var(--fg-bright);">Configuración</strong>
+      </div>
+      <button class="btn ghost icon-only" data-close-overlay>×</button>
+    </div>
+    <div class="modal-body">
+      <div>
+        <div class="kpi-lbl" style="margin-bottom:6px;">Tema visual (en modo Auto lee <code class="mono">colors.toml</code> de Omarchy)</div>
+        <div class="radio-list" id="themeRadios"></div>
+      </div>
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding-top:6px; border-top:1px solid var(--border);">
+        <div>
+          <div style="font-size:12.5px; font-weight:600; color:var(--fg-bright);">Intervalo de muestreo</div>
+          <div class="card-sub">Se guarda en <code class="mono">~/.config/omatop/config.toml</code></div>
+        </div>
+        <div class="seg-group" id="refreshSeg">
+          <button class="seg-btn" data-ms="1000">1.0 s</button>
+          <button class="seg-btn active" data-ms="2000">2.0 s</button>
+          <button class="seg-btn" data-ms="5000">5.0 s</button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn primary" data-close-overlay>Listo</button>
+    </div>
+  </div>
+
+  <!-- Educational Tooltip (450ms delay, strictly on titles/labels) -->
+  <div class="tooltip" id="tooltip"></div>
+
+  <!-- Auto-dismissing Toast Stack -->
+  <div class="toast-stack" id="toastStack"></div>
+</div>
+
+<script>
+(() => {
+  // Concise Spanish tooltips ("qué es" ONLY — zero live values!)
+  const TIPS = {
+    bat_header: "Batería y energía: nivel de carga, salud de celdas, adaptadores y consumo eléctrico medido en el equipo.",
+    cpu_title: "Procesador (CPU): ejecuta tus aplicaciones y el sistema operativo repartiendo tareas entre sus núcleos e hilos.",
+    history_mode: "Historial de 10 minutos: permite revisar picos recientes de CPU retrocediendo en el tiempo.",
+    cpu_temp: "Temperatura de CPU: calor interno medido por los sensores térmicos del procesador.",
+    cpu_freq: "Frecuencia y uso: velocidad de reloj actual del procesador junto con el porcentaje total de carga.",
+    load_avg: "Load Average (1/5/15 min): promedio de tareas ejecutándose o esperando turno en CPU o disco.",
+    cpu_user: "Apps (user): tiempo de procesador dedicado directamente a tus programas abiertos.",
+    cpu_sys: "Sistema (sys): tiempo usado por el núcleo Linux gestionando memoria, red, archivos y hardware.",
+    cpu_io: "Espera de disco (iowait): tiempo en que la CPU espera a que el disco termine lecturas o escrituras.",
+    cpu_cores: "Uso por hilo: carga individual de cada hilo lógico del procesador.",
+    ram_title: "Memoria RAM y Swap: memoria rápida donde viven las apps abiertas y la caché de archivos de Linux.",
+    ram_avail: "RAM Disponible: memoria lista para nuevas apps (RAM libre más caché recuperable al instante).",
+    ram_apps: "RAM de Apps: memoria ocupada activamente por tus aplicaciones y el escritorio.",
+    ram_cache: "Caché y Buffers: RAM sobrante que Linux usa para acelerar archivos; se libera automáticamente cuando hace falta.",
+    ram_free: "RAM Libre: memoria completamente sin asignar, ni siquiera como caché.",
+    swap_info: "Swap (zram): memoria de respaldo comprimida donde Linux aparta páginas inactivas.",
+    gpu_title: "Tarjeta Gráfica (GPU): acelera el escritorio Wayland, video y renderizado gráfico.",
+    gpu_vram: "VRAM: memoria dedicada de alta velocidad reservada para texturas, ventanas y video.",
+    gpu_gtt: "Memoria compartida (GTT): porción de RAM del sistema accesible por la GPU como respaldo.",
+    disk_title: "Disco: unidades de almacenamiento del sistema operativo, aplicaciones y archivos.",
+    disk_active: "Porcentaje del tiempo en que la unidad estuvo atendiendo lecturas o escrituras.",
+    disk_read: "Velocidad a la que las aplicaciones leen datos desde el disco.",
+    disk_write: "Velocidad a la que se guardan datos nuevos en el disco.",
+    disk_iops: "Cantidad de operaciones independientes de lectura o escritura por segundo.",
+    net_title: "Red: tráfico entrante y saliente de tus interfaces de red activas.",
+    net_rx: "Descarga (RX): velocidad de datos recibidos desde la red.",
+    net_tx: "Subida (TX): velocidad de datos enviados hacia la red.",
+    sensors_title: "Ventiladores y sondas térmicas leídas dinámicamente desde /sys/class/hwmon.",
+    fans_title: "Velocidad de giro en revoluciones por minuto (RPM) de cada ventilador detectado.",
+    temps_title: "Zonas térmicas principales resumidas a partir de los sensores del equipo.",
+    proc_title: "Procesos en ejecución. Haz clic en cualquier fila para ver sus detalles o usa ⋯ para acciones.",
+    col_origin: "Origen según systemd/cgroup: App, Serv. usuario, Serv. sistema, Contenedor, Flatpak o Sistema.",
+    col_pid: "PID: identificador numérico único asignado por Linux a cada proceso activo.",
+    col_state: "Estado: R = activo, S = espera, T = pausado, D = espera de disco, Z = zombie.",
+    col_cpu: "Porcentaje de procesador consumido por la aplicación o proceso.",
+    col_ram: "RAM Real (RES): memoria física ocupada actualmente en RAM.",
+    col_virt: "Memoria Virtual (VIRT): espacio de direcciones reservado; no equivale a RAM física.",
+    col_nice: "Prioridad (Nice): de -20 (máxima prioridad) a +19 (segundo plano).",
+    bat_health: "Porcentaje de capacidad original de fábrica conservada por la batería.",
+    bat_cycles: "Número total de ciclos completos de carga registrados por la batería.",
+    bat_volt: "Tensión eléctrica instantánea medida en los terminales de la batería.",
+    bat_curr: "Flujo de corriente eléctrica entrando o saliendo de la batería.",
+    bat_temp: "Temperatura interna reportada por el sensor térmico de la batería.",
+    bat_profile: "Perfil energético activo en el firmware ACPI (ahorro, equilibrado o rendimiento).",
+    watt_header: "Potencia eléctrica instantánea reportada por los sensores disponibles."
+  };
+
+  const THEMES = [
+    { id: "ristretto", name: "Omarchy · ristretto (Auto)", sw: ["#2c2525", "#362c2a", "#f38d70", "#adda78"] },
+    { id: "tokyo-night", name: "Tokyo Night", sw: ["#1a1b26", "#1f2335", "#7aa2f7", "#9ece6a"] },
+    { id: "catppuccin", name: "Catppuccin Mocha", sw: ["#1e1e2e", "#24273a", "#cba6f7", "#a6e3a1"] },
+    { id: "gruvbox", name: "Gruvbox Dark", sw: ["#282828", "#32302f", "#fe8019", "#b8bb26"] },
+    { id: "bloodred", name: "BloodRed", sw: ["#121012", "#1b161a", "#e11d48", "#4ade80"] },
+    { id: "flexoki-light", name: "Flexoki Light", sw: ["#fffcf0", "#f7f5eb", "#205ea6", "#66800b"] }
+  ];
+
+  const PROCS = [
+    { pid: 1, ppid: 0, name: "systemd", app: "systemd", origin: "sys", originLbl: "Sistema", root: true, state: "S", cpu: 0.2, ram: 18, virt: 170, nice: 0, threads: 1, io: 0, cmd: "/sbin/init splash", hist: [0.2,0.1,0.3,0.2,0.2,0.1,0.2,0.2,0.3,0.2] },
+    { pid: 2, ppid: 0, name: "kthreadd", app: "kthreadd", origin: "sys", originLbl: "Sistema", root: true, state: "S", cpu: 0.1, ram: 0, virt: 0, nice: 0, threads: 1, io: 0, cmd: "[kthreadd]", subCount: 148, hist: [0.1,0.1,0.2,0.1,0.1,0.1,0.1,0.1,0.2,0.1] },
+    { pid: 640, ppid: 1, name: "NetworkManager", app: "NetworkManager", origin: "ssvc", originLbl: "Serv. sistema", root: true, state: "S", cpu: 0.3, ram: 24, virt: 310, nice: 0, threads: 4, io: 0, cmd: "/usr/bin/NetworkManager --no-daemon", hist: [0.3,0.2,0.4,0.3,0.2,0.3,0.3,0.4,0.3,0.3] },
+    { pid: 1084, ppid: 1, name: "Hyprland", app: "Hyprland", origin: "usvc", originLbl: "Serv. usuario", root: false, state: "S", cpu: 1.9, ram: 315, virt: 2450, nice: -5, threads: 8, io: 0.1, cmd: "/usr/bin/Hyprland", hist: [1.5,1.8,2.4,2.0,1.7,1.9,2.1,1.8,1.9,1.9] },
+    { pid: 4120, ppid: 1084, name: "zen-bin", app: "Zen Browser", origin: "app", originLbl: "App", root: false, state: "R", cpu: 11.4, ram: 1966, virt: 18400, nice: 0, threads: 42, io: 1.4, cmd: "/usr/lib/zen-browser/zen-bin --enable-wayland-ime", hist: [8.2,10.1,14.5,12.8,9.9,11.0,13.2,12.1,10.8,11.4] },
+    { pid: 4188, ppid: 4120, name: "Web Content", app: "Zen Browser", origin: "app", originLbl: "App", root: false, state: "R", cpu: 7.1, ram: 1120, virt: 11200, nice: 0, threads: 18, io: 0.9, cmd: "/usr/lib/zen-browser/zen-bin -contentproc -tab", hist: [5.4,6.2,8.8,7.9,6.5,6.8,7.4,7.0,6.9,7.1] },
+    { pid: 5381, ppid: 1084, name: "t3-code", app: "T3 Code", origin: "app", originLbl: "App", root: false, state: "S", cpu: 6.2, ram: 1208, virt: 9200, nice: 0, threads: 24, io: 0.6, cmd: "/opt/t3-code/t3-code --ozone-platform=wayland", hist: [4.8,5.5,7.2,6.8,5.9,6.1,6.4,6.0,6.3,6.2] },
+    { pid: 2904, ppid: 1084, name: "ghostty", app: "Ghostty", origin: "app", originLbl: "App", root: false, state: "S", cpu: 2.1, ram: 240, virt: 1800, nice: 0, threads: 5, io: 0, cmd: "/usr/bin/ghostty", hist: [1.8,2.2,2.5,2.0,1.9,2.1,2.3,2.0,2.2,2.1] },
+    { pid: 6102, ppid: 1084, name: "spotify", app: "Spotify", origin: "flatpak", originLbl: "Flatpak", root: false, state: "S", cpu: 1.8, ram: 410, virt: 4100, nice: 5, threads: 14, io: 0.3, cmd: "/app/extra/bin/spotify", hist: [1.6,1.9,2.1,1.7,1.8,1.9,1.7,1.8,1.8,1.8] },
+    { pid: 8821, ppid: 1, name: "postgres", app: "postgres", origin: "ctr", originLbl: "Contenedor", root: true, state: "S", cpu: 1.2, ram: 180, virt: 890, nice: 0, threads: 6, io: 0.2, cmd: "postgres -D /var/lib/postgresql/data", hist: [1.0,1.1,1.6,1.3,1.2,1.1,1.4,1.2,1.2,1.2] },
+    { pid: 7821, ppid: 1, name: "updater-helper", app: "updater-helper", origin: "app", originLbl: "App", root: false, state: "Z", cpu: 0.0, ram: 0, virt: 0, nice: 10, threads: 1, io: 0, cmd: "[updater-helper] <defunct>", hist: [0,0,0,0,0,0,0,0,0,0] }
+  ];
+
+  const state = {
+    theme: "ristretto",
+    refreshMs: 2000,
+    view: "summary",
+    tab: "apps",
+    originFilter: "all",
+    query: "",
+    sortKey: "cpu",
+    sortDesc: true,
+    selectedPid: null, // No phantom pre-selection at startup!
+    collapsed: new Set([2]), // kthreadd collapsed by default
+    historyMode: false,
+    rewindMin: 0,
+    menuPid: null,
+    prioPid: null,
+    prioDraft: 0,
+    confirmAction: null
+  };
+
+  const $ = s => document.querySelector(s);
+  const $$ = s => [...document.querySelectorAll(s)];
+
+  function fmtMb(mb) {
+    return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
+  }
+  function isCritical(p) {
+    return p.pid <= 2 || p.root || ["Hyprland","systemd","omarchy-shell","quickshell"].includes(p.name);
+  }
+  function niceDesc(n) {
+    const s = n > 0 ? `+${n}` : `${n}`;
+    if (n <= -10) return `${s} · Muy alta`;
+    if (n < 0) return `${s} · Alta`;
+    if (n === 0) return `0 · Normal`;
+    if (n <= 10) return `${s} · Baja`;
+    return `${s} · 2do plano`;
+  }
+  function toast(title, detail, tone = "accent") {
+    const el = document.createElement("div");
+    el.className = `toast ${tone}`;
+    el.innerHTML = `<div class="toast-t">${title}</div><div class="toast-d">${detail}</div>`;
+    $("#toastStack").appendChild(el);
+    setTimeout(() => el.remove(), 4200);
+  }
+
+  /* =====================================================================
+     SVG Charts & Sparklines (Clean axes, zero truncation, scaled ranges)
+     ===================================================================== */
+  function renderCpuChart() {
+    const svg = $("#cpuChartSvg");
+    const pts = 32;
+    const shift = Math.abs(state.rewindMin);
+    const user = [], sys = [], io = [];
+    for (let i = 0; i < pts; i++) {
+      const t = (i + shift * 3) * 0.35;
+      const u = 14 + Math.sin(t) * 6 + Math.cos(t * 0.4) * 3;
+      const s = 3.5 + Math.cos(t * 0.7) * 1.4;
+      const w = 1.2 + Math.max(0, Math.sin(t * 1.3)) * 1.8;
+      user.push(u); sys.push(u + s); io.push(u + s + w);
+    }
+    const padL = 34, padR = 8, padT = 8, padB = 20, W = 420, H = 132;
+    const pw = W - padL - padR, ph = H - padT - padB;
+    const xOf = i => padL + (i / (pts - 1)) * pw;
+    const yOf = v => padT + ph - (Math.min(100, Math.max(0, v)) / 100) * ph;
+    const poly = arr => {
+      const top = arr.map((v, i) => `${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(" ");
+      return `${padL},${padT + ph} ${top} ${padL + pw},${padT + ph}`;
+    };
+    const line = arr => arr.map((v, i) => `${i ? "L" : "M"}${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(" ");
+    const xLbls = shift === 0 ? ["-2m", "-1m30", "-1m", "-30s", "Ahora"] : [`-${shift+2}m`, `-${shift+1.5}m`, `-${shift+1}m`, `-${shift+0.5}m`, `-${shift}m`];
+    svg.innerHTML = `
+      ${[100, 50, 0].map(v => `
+        <line x1="${padL}" y1="${yOf(v)}" x2="${W - padR}" y2="${yOf(v)}" stroke="var(--border)" stroke-width="1"/>
+        <text x="${padL - 6}" y="${yOf(v) + 3.5}" text-anchor="end" fill="var(--muted)" font-size="10" font-family="var(--font-mono)">${v}%</text>
+      `).join("")}
+      <polygon points="${poly(io)}" fill="var(--warning)" fill-opacity="0.18"/>
+      <polygon points="${poly(sys)}" fill="var(--cyan)" fill-opacity="0.22"/>
+      <polygon points="${poly(user)}" fill="var(--accent)" fill-opacity="0.28"/>
+      <path d="${line(io)}" fill="none" stroke="var(--warning)" stroke-width="1.35"/>
+      <path d="${line(sys)}" fill="none" stroke="var(--cyan)" stroke-width="1.35"/>
+      <path d="${line(user)}" fill="none" stroke="var(--accent)" stroke-width="1.7"/>
+      ${xLbls.map((l, idx) => `
+        <text x="${padL + (idx / 4) * pw}" y="${H - 4}" text-anchor="${idx === 0 ? "start" : idx === 4 ? "end" : "middle"}" fill="var(--muted)" font-size="10" font-family="var(--font-mono)">${l}</text>
+      `).join("")}
+    `;
+  }
+
+  function renderSpark(svg, vals, color, minV, maxV) {
+    const W = svg.viewBox.baseVal.width || 220, H = svg.viewBox.baseVal.height || 28;
+    const span = Math.max(0.1, maxV - minV);
+    const xOf = i => (i / (vals.length - 1)) * W;
+    const yOf = v => 3 + (H - 6) - ((v - minV) / span) * (H - 6);
+    const d = vals.map((v, i) => `${i ? "L" : "M"}${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(" ");
+    svg.innerHTML = `
+      <path d="M0,${H} ${vals.map((v,i)=>`L${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(" ")} L${W},${H} Z" fill="${color}" fill-opacity="0.15"/>
+      <path d="${d}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    `;
+  }
+
+  function renderCores() {
+    const pcts = [22, 18, 41, 15, 29, 20, 14, 31];
+    $("#coresGrid").innerHTML = pcts.map((p, i) => `
+      <div class="core-item">
+        <div class="core-hd"><span style="color:var(--muted);">H${i}</span><span class="mono" style="font-weight:600;">${p}%</span></div>
+        <div class="bar-track"><div class="bar-fill ${p > 80 ? "danger" : p > 60 ? "warn" : "accent"}" style="width:${p}%"></div></div>
+      </div>
+    `).join("");
+  }
+
+  /* =====================================================================
+     Process Filtering, Grouping, Sorting & Tree Building
+     ===================================================================== */
+  function matchesOrigin(p) {
+    const f = state.originFilter;
+    if (f === "all") return true;
+    if (f === "apps") return p.origin === "app" || p.origin === "flatpak";
+    if (f === "ctr") return p.origin === "ctr" || p.origin === "flatpak";
+    return p.origin === f;
+  }
+  function matchesQuery(p) {
+    const q = state.query.trim().toLowerCase();
+    if (!q) return true;
+    return p.name.toLowerCase().includes(q) || p.app.toLowerCase().includes(q) || p.originLbl.toLowerCase().includes(q) || String(p.pid).includes(q);
+  }
+  function groupApps() {
+    const map = new Map();
+    for (const p of PROCS) {
+      if (!map.has(p.app)) map.set(p.app, { ...p, name: p.app, count: 1 });
+      else {
+        const g = map.get(p.app);
+        g.cpu += p.cpu; g.ram += p.ram; g.virt += p.virt; g.count++;
+        if (p.state === "R") g.state = "R";
+        if (p.root) g.root = true;
+      }
+    }
+    return [...map.values()];
+  }
+  function sortList(list) {
+    const dir = state.sortDesc ? -1 : 1;
+    return list.sort((a, b) => {
+      let c = 0;
+      switch (state.sortKey) {
+        case "name": c = a.name.localeCompare(b.name); break;
+        case "origin": c = a.originLbl.localeCompare(b.originLbl); break;
+        case "pid": c = a.pid - b.pid; break;
+        case "state": c = a.state.localeCompare(b.state); break;
+        case "cpu": c = a.cpu - b.cpu; break;
+        case "ram": c = a.ram - b.ram; break;
+        case "virt": c = a.virt - b.virt; break;
+        case "nice": c = a.nice - b.nice; break;
+      }
+      return c !== 0 ? c * dir : a.pid - b.pid;
+    });
+  }
+
+  function buildTreeRows() {
+    const byPid = new Map(PROCS.map(p => [p.pid, p]));
+    const kidsMap = new Map();
+    const roots = [];
+    for (const p of PROCS) {
+      if (!p.ppid || !byPid.has(p.ppid)) roots.push(p);
+      else {
+        if (!kidsMap.has(p.ppid)) kidsMap.set(p.ppid, []);
+        kidsMap.get(p.ppid).push(p);
+      }
+    }
+    const filtering = state.query.trim() !== "" || state.originFilter !== "all";
+    const needed = new Set();
+    const markNeeded = p => {
+      let ok = matchesOrigin(p) && matchesQuery(p);
+      for (const k of (kidsMap.get(p.pid) || [])) if (markNeeded(k)) ok = true;
+      if (ok) needed.add(p.pid);
+      return ok;
+    };
+    roots.forEach(markNeeded);
+
+    const agg = new Map();
+    const calcAgg = p => {
+      let cpu = p.cpu, ram = p.ram, n = p.subCount ? p.subCount + 1 : 1;
+      for (const k of (kidsMap.get(p.pid) || [])) {
+        const sub = calcAgg(k); cpu += sub.cpu; ram += sub.ram; n += sub.n;
+      }
+      const res = { cpu, ram, n }; agg.set(p.pid, res); return res;
+    };
+    roots.forEach(calcAgg);
+
+    const out = [];
+    const walk = (list, depth, ancMask) => {
+      const vis = list.filter(p => !filtering || needed.has(p.pid)).sort((a, b) => a.pid - b.pid);
+      vis.forEach((p, idx) => {
+        const isLast = idx === vis.length - 1;
+        const rawKids = kidsMap.get(p.pid) || [];
+        const visKids = rawKids.filter(k => !filtering || needed.has(k.pid));
+        const hasKids = rawKids.length > 0 || Boolean(p.subCount);
+        const collapsed = filtering ? false : state.collapsed.has(p.pid);
+        const showsKids = !collapsed && visKids.length > 0;
+        const a = agg.get(p.pid);
+        out.push({ p, depth, isLast, ancMask, hasKids, collapsed, showsKids, ctxOnly: filtering && !(matchesOrigin(p) && matchesQuery(p)), agg: a });
+        if (showsKids) {
+          walk(visKids, depth + 1, !isLast ? (ancMask | (1 << depth)) : ancMask);
+        }
+      });
+    };
+    walk(roots, 0, 0);
+    return out;
+  }
+
+  const SHIELD_SVG = `<span class="root-shield" title="Ejecutando como root"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>`;
+  const MORE_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>`;
+
+  function originHtml(p) {
+    return `<div class="orig-cell"><span class="orig-dot ${p.origin}"></span><span>${p.originLbl}</span>${p.root ? SHIELD_SVG : ""}</div>`;
+  }
+  function stateHtml(st) {
+    if (st === "S") return `<span class="st-quiet"><span class="st-dot"></span>Espera</span>`;
+    if (st === "R") return `<span class="chip ok">R · Activo</span>`;
+    if (st === "T") return `<span class="chip warn">T · Pausado</span>`;
+    if (st === "Z") return `<span class="chip warn">Z · Zombie</span>`;
+    return `<span class="chip danger">${st}</span>`;
+  }
+  function numBarHtml(valStr, pct, cls) {
+    const w = Math.min(100, Math.max(0, pct));
+    return `<div class="num-bar-cell mono"><div class="num-bar-bg ${cls}" style="width:${w}%"></div><span class="num-bar-val">${valStr}</span></div>`;
+  }
+
+  function treeRailSvg(r) {
+    const H = 36, STEP = 16, SLOT = 22, R = 4;
+    const d = Math.min(r.depth, 7);
+    if (d === 0 && !r.showsKids) return "";
+    const W = d * STEP + (r.hasKids ? SLOT : 10);
+    const mid = H / 2;
+    let parts = "";
+    for (let i = 0; i < d; i++) {
+      const x = i * STEP + SLOT / 2;
+      if (i + 1 === d) {
+        parts += r.isLast
+          ? `<line x1="${x}" y1="0" x2="${x}" y2="${mid - R}"/>`
+          : `<line x1="${x}" y1="0" x2="${x}" y2="${H}"/>`;
+        const endX = d * STEP + (r.hasKids ? 2 : 8);
+        parts += `<path d="M${x} ${mid - R} Q${x} ${mid} ${x + R} ${mid} L${endX} ${mid}" fill="none"/>`;
+      } else if ((r.ancMask >> i) & 1) {
+        parts += `<line x1="${x}" y1="0" x2="${x}" y2="${H}"/>`;
+      }
+    }
+    if (r.showsKids) {
+      const sx = d * STEP + SLOT / 2;
+      parts += `<line x1="${sx}" y1="26" x2="${sx}" y2="${H}"/>`;
+    }
+    return `<svg class="tree-rail" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" stroke="var(--fg)" stroke-opacity="0.24" stroke-width="1.25" stroke-linecap="round">${parts}</svg>`;
+  }
+
+  function renderTable() {
+    const head = $("#tblHead");
+    const rowsEl = $("#tblRows");
+    head.className = `tbl-head ${state.tab}`;
+
+    const sortBtn = (key, lbl, tip, isNum = false) => {
+      const act = state.sortKey === key;
+      const ico = act ? (state.sortDesc ? "↓" : "↑") : "⇅";
+      return `<button class="th-sort ${act ? "active" : ""} ${isNum ? "num" : ""}" data-sort="${key}" data-tip="${tip}"><span>${lbl}</span><span class="sort-ico mono">${ico}</span></button>`;
+    };
+
+    if (state.tab === "apps") {
+      head.innerHTML = `
+        ${sortBtn("name", "Aplicación", "proc_title")}
+        ${sortBtn("origin", "Origen", "col_origin")}
+        <span class="col-hide-sm">${sortBtn("state", "Estado", "col_state")}</span>
+        ${sortBtn("cpu", "CPU %", "col_cpu", true)}
+        ${sortBtn("ram", "RAM", "col_ram", true)}
+        <span class="col-hide-sm" style="justify-self:end;">${sortBtn("nice", "NI", "col_nice", true)}</span>
+        <span></span>
+      `;
+      const items = sortList(groupApps().filter(p => matchesOrigin(p) && matchesQuery(p)));
+      $("#procCountLbl").textContent = `${items.length} de ${groupApps().length}`;
+      rowsEl.innerHTML = items.length ? items.map(p => `
+        <div class="tbl-row apps ${state.selectedPid === p.pid ? "selected" : ""}" data-pid="${p.pid}">
+          <div class="proc-name-cell">
+            <span class="proc-name">${p.name}</span>
+            <span class="proc-sub">${p.count > 1 ? `${p.count} proc.` : `PID ${p.pid}`}</span>
+          </div>
+          ${originHtml(p)}
+          <span class="col-hide-sm">${stateHtml(p.state)}</span>
+          ${numBarHtml(`${p.cpu.toFixed(1)}%`, p.cpu * 3.5, "cpu")}
+          ${numBarHtml(fmtMb(p.ram), (p.ram / 3200) * 100, "ram")}
+          <span class="mono num col-hide-sm" style="color:var(--muted);">${p.nice > 0 ? `+${p.nice}` : p.nice}</span>
+          <button class="row-more" data-more="${p.pid}" title="Acciones">${MORE_SVG}</button>
+        </div>
+      `).join("") : `<div style="padding:26px; text-align:center; color:var(--muted);">Sin resultados para ese filtro. <button class="btn" id="btnResetFilters" style="margin-left:8px;">Limpiar</button></div>`;
+    } else if (state.tab === "tree") {
+      // Static non-sortable muted headers so tree rails stay unbroken!
+      head.innerHTML = `
+        <span class="th-static" data-tip="proc_title">Árbol de procesos</span>
+        <span class="th-static" data-tip="col_origin">Origen</span>
+        <span class="th-static num" data-tip="col_pid">PID</span>
+        <span class="th-static col-hide-sm" data-tip="col_state">Estado</span>
+        <span class="th-static num" data-tip="col_cpu">CPU %</span>
+        <span class="th-static num" data-tip="col_ram">RAM</span>
+        <span></span>
+      `;
+      const rows = buildTreeRows();
+      $("#procCountLbl").textContent = `${rows.length} visibles · ${PROCS.length} totales`;
+      rowsEl.innerHTML = rows.map(r => {
+        const p = r.p;
+        const rolled = r.hasKids && r.collapsed;
+        const cpu = rolled ? r.agg.cpu : p.cpu;
+        const ram = rolled ? r.agg.ram : p.ram;
+        const d = Math.min(r.depth, 7);
+        const chevOffset = r.hasKids ? (d > 0 || r.showsKids ? -22 : 0) : 0;
+        return `
+          <div class="tbl-row tree ${state.selectedPid === p.pid ? "selected" : ""} ${r.ctxOnly ? "ctx-only" : ""}" data-pid="${p.pid}">
+            <div class="tree-cell">
+              ${treeRailSvg(r)}
+              ${r.hasKids
+                ? `<button class="tree-chev" style="margin-left:${chevOffset}px;" data-toggle="${p.pid}" title="${r.collapsed ? "Expandir" : "Contraer"}">${r.collapsed ? "▸" : "▾"}</button>`
+                : `<span style="width:6px; flex-shrink:0;"></span>`}
+              <span class="proc-name ${r.hasKids ? "" : "leaf"}">${p.name}</span>
+              ${rolled && r.agg.n > 1 ? `<span class="tree-sub-pill">${r.agg.n - 1} subprocesos</span>` : ""}
+            </div>
+            ${originHtml(p)}
+            <span class="mono num" style="color:var(--muted); font-size:11.5px;">${p.pid}</span>
+            <span class="col-hide-sm">${stateHtml(p.state)}</span>
+            ${numBarHtml(`${cpu.toFixed(1)}%`, cpu * 3.5, "cpu")}
+            ${numBarHtml(fmtMb(ram), (ram / 3200) * 100, "ram")}
+            <button class="row-more" data-more="${p.pid}" title="Acciones">${MORE_SVG}</button>
+          </div>
+        `;
+      }).join("");
+    } else {
+      head.innerHTML = `
+        ${sortBtn("name", "Proceso", "proc_title")}
+        ${sortBtn("origin", "Origen", "col_origin")}
+        ${sortBtn("pid", "PID", "col_pid", true)}
+        <span class="col-hide-sm">${sortBtn("state", "Estado", "col_state")}</span>
+        ${sortBtn("cpu", "CPU %", "col_cpu", true)}
+        ${sortBtn("ram", "RES", "col_ram", true)}
+        <span class="col-hide-sm" style="justify-self:end;">${sortBtn("virt", "VIRT", "col_virt", true)}</span>
+        <span class="col-hide-sm" style="justify-self:end;">${sortBtn("nice", "NI", "col_nice", true)}</span>
+        <span></span>
+      `;
+      const items = sortList(PROCS.filter(p => matchesOrigin(p) && matchesQuery(p)));
+      $("#procCountLbl").textContent = `${items.length} de ${PROCS.length}`;
+      rowsEl.innerHTML = items.map(p => `
+        <div class="tbl-row pids ${state.selectedPid === p.pid ? "selected" : ""}" data-pid="${p.pid}">
+          <div class="proc-name-cell"><span class="proc-name">${p.name}</span><span class="proc-sub">${p.root ? "root" : "angel"}</span></div>
+          ${originHtml(p)}
+          <span class="mono num" style="color:var(--muted); font-size:11.5px;">${p.pid}</span>
+          <span class="col-hide-sm">${stateHtml(p.state)}</span>
+          ${numBarHtml(`${p.cpu.toFixed(1)}%`, p.cpu * 3.5, "cpu")}
+          ${numBarHtml(fmtMb(p.ram), (p.ram / 3200) * 100, "ram")}
+          <span class="mono num col-hide-sm" style="color:var(--muted); font-size:11.5px;">${fmtMb(p.virt)}</span>
+          <span class="mono num col-hide-sm" style="color:var(--muted);">${p.nice > 0 ? `+${p.nice}` : p.nice}</span>
+          <button class="row-more" data-more="${p.pid}" title="Acciones">${MORE_SVG}</button>
+        </div>
+      `).join("");
+    }
+
+    // Bind Top-5 summary list (for <1400px Summary tab)
+    const top5 = [...groupApps()].sort((a,b) => b.cpu - a.cpu).slice(0, 5);
+    $("#top5List").innerHTML = top5.map(p => `
+      <div class="kv-row" style="cursor:pointer; padding:4px 6px; border-radius:4px;" data-open-pid="${p.pid}">
+        <span style="display:inline-flex; align-items:center; gap:7px;"><span class="orig-dot ${p.origin}"></span><strong style="color:var(--fg-bright);">${p.name}</strong></span>
+        <span class="mono" style="font-size:11.5px;"><strong>${p.cpu.toFixed(1)}%</strong> <span style="color:var(--muted);">· ${fmtMb(p.ram)}</span></span>
+      </div>
+    `).join("");
+
+    updateScrollShadows();
+  }
+
+  function updateScrollShadows() {
+    const b = $("#tblBody");
+    $("#shTop").classList.toggle("show", b.scrollTop > 4);
+    $("#shBot").classList.toggle("show", b.scrollTop + b.clientHeight < b.scrollHeight - 4);
+  }
+  $("#tblBody").addEventListener("scroll", updateScrollShadows);
+
+  /* =====================================================================
+     Viewport-clamped Popovers & Overlays
+     ===================================================================== */
+  function placePopover(pop, anchorRect) {
+    pop.classList.add("open");
+    const pw = pop.offsetWidth, ph = pop.offsetHeight;
+    let x = anchorRect.right - pw;
+    let y = anchorRect.bottom + 5;
+    if (y + ph > window.innerHeight - 10) y = anchorRect.top - ph - 5;
+    x = Math.max(10, Math.min(x, window.innerWidth - pw - 10));
+    y = Math.max(10, Math.min(y, window.innerHeight - ph - 10));
+    pop.style.left = `${x}px`;
+    pop.style.top = `${y}px`;
+  }
+  function closePopovers() {
+    $("#originPop").classList.remove("open");
+    $("#rowMenuPop").classList.remove("open");
+  }
+  function closeAllOverlays() {
+    closePopovers();
+    $("#scrim").classList.remove("open");
+    $$(".drawer, .modal").forEach(el => el.classList.remove("open"));
+  }
+
+  function openOriginPopover(btn) {
+    closePopovers();
+    const counts = {
+      all: PROCS.length,
+      apps: PROCS.filter(p => p.origin === "app" || p.origin === "flatpak").length,
+      usvc: PROCS.filter(p => p.origin === "usvc").length,
+      ssvc: PROCS.filter(p => p.origin === "ssvc").length,
+      ctr: PROCS.filter(p => p.origin === "ctr" || p.origin === "flatpak").length,
+      sys: PROCS.filter(p => p.origin === "sys").length
+    };
+    const opts = [
+      ["all", "Todos"], ["apps", "Apps"], ["usvc", "Serv. usuario"],
+      ["ssvc", "Serv. sistema"], ["ctr", "Contenedores"], ["sys", "Sistema"]
+    ];
+    const pop = $("#originPop");
+    pop.innerHTML = `<div class="pop-hd"><span>Filtrar por origen</span></div>` + opts.map(([id, lbl]) => `
+      <button class="menu-item ${state.originFilter === id ? "active" : ""}" data-origin-opt="${id}">
+        <span class="menu-item-l">${state.originFilter === id ? "✓" : "<span style='width:10px'></span>"} ${lbl}</span>
+        <span class="mono" style="font-size:11px; color:var(--muted);">${counts[id]}</span>
+      </button>
+    `).join("");
+    placePopover(pop, btn.getBoundingClientRect());
+  }
+
+  function openRowMenu(pid, btn) {
+    closePopovers();
+    const p = PROCS.find(x => x.pid === pid);
+    if (!p) return;
+    state.menuPid = pid;
+    const paused = p.state === "T";
+    const pop = $("#rowMenuPop");
+    pop.innerHTML = `
+      <div class="pop-hd"><span>${p.name}</span><span class="mono">PID ${p.pid}</span></div>
+      <button class="menu-item" data-act="details"><span class="menu-item-l">ⓘ Ver detalles</span><span class="kbd">Enter</span></button>
+      <button class="menu-item" data-act="prio"><span class="menu-item-l">🎚 Cambiar prioridad (Nice)</span></button>
+      <button class="menu-item" data-act="pause"><span class="menu-item-l">${paused ? "▶ Reanudar (SIGCONT)" : "⏸ Pausar (SIGSTOP)"}</span></button>
+      <button class="menu-item" data-act="close"><span class="menu-item-l">✕ Cerrar (SIGTERM)</span></button>
+      <div class="menu-sep"></div>
+      <button class="menu-item danger" data-act="force"><span class="menu-item-l">⚠ Forzar cierre (SIGKILL)</span></button>
+    `;
+    placePopover(pop, btn.getBoundingClientRect());
+  }
+
+  function openProcDrawer(pid) {
+    const p = PROCS.find(x => x.pid === pid);
+    if (!p) return;
+    closeAllOverlays();
+    state.selectedPid = pid;
+    renderTable();
+    const par = PROCS.find(x => x.pid === p.ppid);
+    const paused = p.state === "T";
+    const dr = $("#procDrawer");
+    dr.innerHTML = `
+      <div class="drawer-head">
+        <div>
+          <strong style="font-size:14px; color:var(--fg-bright);">${p.name}</strong>
+          <div class="card-sub mono">PID ${p.pid} · usuario ${p.root ? "root" : "angel"}</div>
+        </div>
+        <button class="btn ghost icon-only" data-close-overlay>×</button>
+      </div>
+      <div class="drawer-body">
+        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+          <span class="chip accent">${p.originLbl}</span>
+          ${stateHtml(p.state)}
+          ${p.root ? `<span class="chip neutral">root</span>` : ""}
+        </div>
+
+        <div class="inset">
+          <div class="kpi-row">
+            <span class="kpi-lbl">Historial real de CPU (últimos 20 s)</span>
+            <strong class="mono">${p.cpu.toFixed(1)}%</strong>
+          </div>
+          <svg class="spark-svg" id="procDetailSpark" viewBox="0 0 340 42" style="height:42px;" preserveAspectRatio="none"></svg>
+        </div>
+
+        <div class="inset">
+          <div class="kv-row"><span class="kv-k">RAM Real (RES)</span><span class="kv-v mono">${fmtMb(p.ram)}</span></div>
+          <div class="kv-row"><span class="kv-k">Memoria Virtual (VIRT)</span><span class="kv-v mono">${fmtMb(p.virt)}</span></div>
+          <div class="kv-row"><span class="kv-k">Prioridad (Nice)</span><span class="kv-v mono">${niceDesc(p.nice)}</span></div>
+          <div class="kv-row"><span class="kv-k">Hilos / Disco E/S</span><span class="kv-v mono">${p.threads} hilos · ${p.io.toFixed(1)} MB/s</span></div>
+          <div class="kv-row"><span class="kv-k">Proceso padre</span>${par ? `<button class="btn ghost" style="height:22px; padding:0 6px; color:var(--accent);" data-open-pid="${par.pid}">${par.name} (${par.pid})</button>` : `<span class="kv-v">Raíz (${p.ppid})</span>`}</div>
+        </div>
+
+        <div>
+          <div class="kpi-row" style="margin-bottom:5px;">
+            <span class="kpi-lbl">Comando completo</span>
+            <button class="btn ghost" style="height:22px; padding:0 7px; font-size:11px;" id="btnCopyCmd">Copiar</button>
+          </div>
+          <div class="code-box">${p.cmd}</div>
+        </div>
+      </div>
+      <div class="drawer-foot">
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:7px;">
+          <button class="btn" data-drawer-act="prio">🎚 Cambiar prioridad</button>
+          <button class="btn" data-drawer-act="pause">${paused ? "▶ Reanudar" : "⏸ Pausar"}</button>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:7px;">
+          <button class="btn" data-drawer-act="close">✕ Cerrar</button>
+          <button class="btn danger" data-drawer-act="force">⚠ Forzar cierre</button>
+        </div>
+      </div>
+    `;
+    $("#scrim").classList.add("open");
+    dr.classList.add("open");
+    const maxH = Math.max(2, ...p.hist) * 1.15;
+    renderSpark($("#procDetailSpark"), p.hist, "var(--accent)", 0, maxH);
+    $("#btnCopyCmd").onclick = () => {
+      navigator.clipboard?.writeText(p.cmd).catch(() => {});
+      toast("Comando copiado", p.cmd.slice(0, 48), "ok");
+    };
+  }
+
+  function openPriorityModal(pid) {
+    const p = PROCS.find(x => x.pid === pid);
+    if (!p) return;
+    closeAllOverlays();
+    state.prioPid = pid;
+    state.prioDraft = p.nice;
+    const render = () => {
+      const ni = state.prioDraft;
+      $("#prioModal").innerHTML = `
+        <div class="drawer-head">
+          <strong style="color:var(--fg-bright);">🎚 Prioridad de ${p.name}</strong>
+          <button class="btn ghost icon-only" data-close-overlay>×</button>
+        </div>
+        <div class="modal-body">
+          <div class="card-sub">PID ${p.pid} · Menor número = más prioridad de CPU; mayor = segundo plano.</div>
+          <div class="inset">
+            <div class="kpi-row" style="font-size:12px;">
+              <span style="color:var(--muted);">Cambio:</span>
+              <span class="mono"><strong>${niceDesc(p.nice)}</strong> → <strong style="color:var(--accent);">${niceDesc(ni)}</strong></span>
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:6px;">
+            ${[[-15,"Muy alta (-15)"],[-5,"Alta (-5)"],[0,"Normal (0)"],[10,"Baja (+10)"],[19,"2do plano (+19)"]].map(([v,l]) => `
+              <button class="btn ${ni === v ? "active" : ""}" data-preset="${v}">${l}</button>
+            `).join("")}
+          </div>
+          <input type="range" id="niceSlider" min="-20" max="19" step="1" value="${ni}" style="width:100%; accent-color:var(--accent);" />
+          ${ni < 0 ? `<div class="alert-box warn">⚠ Valores Nice negativos (&lt; 0) requieren permisos elevados (Polkit / root).</div>` : ""}
+        </div>
+        <div class="modal-foot">
+          <button class="btn ghost" data-close-overlay>Cancelar</button>
+          <button class="btn primary" id="btnApplyPrio">Aplicar prioridad</button>
+        </div>
+      `;
+      $("#niceSlider").oninput = e => { state.prioDraft = Number(e.target.value); render(); };
+      $$("#prioModal [data-preset]").forEach(b => b.onclick = () => { state.prioDraft = Number(b.dataset.preset); render(); });
+      $("#btnApplyPrio").onclick = () => {
+        p.nice = state.prioDraft;
+        closeAllOverlays();
+        renderTable();
+        toast(`Prioridad actualizada: ${p.name}`, `PID ${p.pid} → ${niceDesc(p.nice)}`, "ok");
+      };
+    };
+    render();
+    $("#scrim").classList.add("open");
+    $("#prioModal").classList.add("open");
+  }
+
+  function openConfirmModal(pid, kind) {
+    const p = PROCS.find(x => x.pid === pid);
+    if (!p) return;
+    closeAllOverlays();
+    const crit = isCritical(p);
+    const meta = {
+      close: { t: `¿Cerrar ${p.name}?`, d: `Se enviará SIGTERM (15) al PID ${p.pid} para guardar estado y cerrar limpiamente.`, cta: "Confirmar cierre", dest: crit },
+      pause: { t: `¿Pausar ${p.name}?`, d: `Se enviará SIGSTOP (19) al PID ${p.pid} para congelarlo temporalmente.`, cta: "Confirmar pausa", dest: crit },
+      resume: { t: `¿Reanudar ${p.name}?`, d: `Se enviará SIGCONT (18) al PID ${p.pid} para continuar su ejecución.`, cta: "Reanudar", dest: false },
+      force: { t: `¿Forzar cierre de ${p.name}?`, d: `Se enviará SIGKILL (9) al PID ${p.pid}. Se perderán cambios sin guardar.`, cta: "Forzar cierre", dest: true }
+    }[kind];
+    $("#confirmModal").innerHTML = `
+      <div class="drawer-head">
+        <strong style="color:var(--fg-bright);">${meta.t}</strong>
+        <button class="btn ghost icon-only" data-close-overlay>×</button>
+      </div>
+      <div class="modal-body">
+        ${crit ? `<div class="alert-box danger"><strong>Proceso crítico del sistema:</strong> detener o pausar este proceso (${p.root ? "root" : "compositor"}) puede cerrar tu sesión gráfica.</div>` : ""}
+        <div style="font-size:12.5px; color:var(--fg);">${meta.d}</div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" data-close-overlay>Cancelar</button>
+        <button class="btn ${meta.dest ? "danger" : "primary"}" id="btnConfirmGo">${meta.cta}</button>
+      </div>
+    `;
+    $("#scrim").classList.add("open");
+    $("#confirmModal").classList.add("open");
+    $("#btnConfirmGo").onclick = () => {
+      if (kind === "pause") p.state = "T";
+      else if (kind === "resume") p.state = "S";
+      else { const idx = PROCS.indexOf(p); if (idx >= 0) PROCS.splice(idx, 1); }
+      closeAllOverlays();
+      renderTable();
+      toast(`${meta.cta}: ${p.name}`, `PID ${p.pid}`, kind === "force" ? "danger" : "ok");
+    };
+  }
+
+  function renderAllSensorsDrawer() {
+    const groups = [
+      { chip: "coretemp", items: [["Package id 0", 74.0], ["Core 0", 71.0], ["Core 1", 74.0], ["Core 2", 69.0], ["Core 3", 68.0]] },
+      { chip: "amdgpu", items: [["edge", 46.0], ["junction", 49.0]] },
+      { chip: "nvme", items: [["Composite", 32.0], ["Sensor 1", 33.5]] },
+      { chip: "BAT0", items: [["Batería", 30.5]] },
+      { chip: "applesmc (38 sondas)", items: [["TC0P · CPU Proximidad", 58.2], ["TG0P · GPU Proximidad", 45.8], ["Tm0P · Memoria", 39.2], ["Ts0P · Reposamanos", 31.4], ["TW0P · Wi-Fi", 41.0], ["TV0S · VRM", 44.5]] }
+    ];
+    $("#allSensorsBody").innerHTML = groups.map(g => `
+      <div class="inset">
+        <span class="kpi-lbl mono">${g.chip}</span>
+        ${g.items.map(([n, v]) => `
+          <div class="kv-row">
+            <span class="kv-k">${n}</span>
+            <span class="mono temp-val ${v >= 85 ? "hot" : v >= 70 ? "warm" : ""}">${v.toFixed(1)}°C</span>
+          </div>
+        `).join("")}
+      </div>
+    `).join("");
+  }
+
+  function renderSettingsThemes() {
+    $("#themeRadios").innerHTML = THEMES.map(th => `
+      <div class="radio-opt ${state.theme === th.id ? "active" : ""}" data-theme-pick="${th.id}">
+        <span class="radio-l"><span class="radio-dot"></span><span>${th.name}</span></span>
+        <span class="palette-swatches">${th.sw.map(c => `<span class="p-sw" style="background:${c}"></span>`).join("")}</span>
+      </div>
+    `).join("");
+    $$("[data-theme-pick]").forEach(el => el.onclick = () => {
+      state.theme = el.dataset.themePick;
+      $("#app").dataset.theme = state.theme;
+      renderSettingsThemes();
+      renderCpuChart();
+    });
+  }
+
+  /* =====================================================================
+     Event Wiring + Keyboard Shortcuts + 450ms Delayed Tooltips
+     ===================================================================== */
+  $$("[data-nav]").forEach(b => b.onclick = () => {
+    state.view = b.dataset.nav;
+    $("#workspace").dataset.view = state.view;
+    $$("[data-nav]").forEach(x => x.classList.toggle("active", x.dataset.nav === state.view));
+  });
+  $("#btnJumpProcs").onclick = () => {
+    state.view = "procs";
+    $("#workspace").dataset.view = "procs";
+    $$("[data-nav]").forEach(x => x.classList.toggle("active", x.dataset.nav === "procs"));
+  };
+  $$("[data-tab]").forEach(b => b.onclick = () => {
+    state.tab = b.dataset.tab;
+    $$("[data-tab]").forEach(x => x.classList.toggle("active", x.dataset.tab === state.tab));
+    renderTable();
+  });
+
+  $("#btnLive").onclick = () => {
+    state.historyMode = false; state.rewindMin = 0; $("#histSlider").value = 0; $("#histLabel").textContent = "Ahora";
+    $("#btnLive").classList.add("active"); $("#btnHist").classList.remove("active"); $("#historyBar").classList.remove("open");
+    renderCpuChart();
+  };
+  $("#btnHist").onclick = () => {
+    state.historyMode = !state.historyMode;
+    $("#btnHist").classList.toggle("active", state.historyMode);
+    $("#btnLive").classList.toggle("active", !state.historyMode);
+    $("#historyBar").classList.toggle("open", state.historyMode);
+    renderCpuChart();
+  };
+  $("#histSlider").oninput = e => {
+    state.rewindMin = Number(e.target.value);
+    $("#histLabel").textContent = state.rewindMin === 0 ? "Ahora" : `Hace ${Math.abs(state.rewindMin)} min`;
+    renderCpuChart();
+  };
+
+  $("#btnToggleNets").onclick = () => {
+    const open = $("#inactiveNets").classList.toggle("open");
+    $("#netDiscChev").textContent = open ? "▾" : "▸";
+  };
+  $("#btnEnergy").onclick = () => { closeAllOverlays(); $("#scrim").classList.add("open"); $("#batDrawer").classList.add("open"); };
+  $("#btnAllSensors").onclick = () => { closeAllOverlays(); renderAllSensorsDrawer(); $("#scrim").classList.add("open"); $("#sensorsDrawer").classList.add("open"); };
+  $("#btnSettings").onclick = () => { closeAllOverlays(); renderSettingsThemes(); $("#scrim").classList.add("open"); $("#settingsModal").classList.add("open"); };
+  $("#btnOriginSel").onclick = e => { e.stopPropagation(); openOriginPopover(e.currentTarget); };
+
+  $("#procSearch").oninput = e => {
+    state.query = e.target.value;
+    $("#btnClearSearch").classList.toggle("show", state.query.length > 0);
+    renderTable();
+  };
+  $("#btnClearSearch").onclick = () => {
+    state.query = ""; $("#procSearch").value = ""; $("#btnClearSearch").classList.remove("show");
+    renderTable();
+  };
+
+  $$("#refreshSeg .seg-btn").forEach(b => b.onclick = () => {
+    state.refreshMs = Number(b.dataset.ms);
+    $$("#refreshSeg .seg-btn").forEach(x => x.classList.toggle("active", x === b));
+  });
+
+  // Delegated clicks for table, popovers, drawers
+  document.addEventListener("click", e => {
+    if (e.target.closest("[data-close-overlay]") || e.target === $("#scrim")) { closeAllOverlays(); return; }
+    const sortEl = e.target.closest("[data-sort]");
+    if (sortEl) {
+      const k = sortEl.dataset.sort;
+      if (state.sortKey === k) state.sortDesc = !state.sortDesc;
+      else { state.sortKey = k; state.sortDesc = ["cpu","ram","virt"].includes(k); }
+      renderTable(); return;
+    }
+    const tog = e.target.closest("[data-toggle]");
+    if (tog) {
+      e.stopPropagation();
+      const pid = Number(tog.dataset.toggle);
+      if (state.collapsed.has(pid)) state.collapsed.delete(pid); else state.collapsed.add(pid);
+      renderTable(); return;
+    }
+    const more = e.target.closest("[data-more]");
+    if (more) { e.stopPropagation(); openRowMenu(Number(more.dataset.more), more); return; }
+    const origOpt = e.target.closest("[data-origin-opt]");
+    if (origOpt) {
+      state.originFilter = origOpt.dataset.originOpt;
+      const lbls = { all:"Todos", apps:"Apps", usvc:"Serv. usuario", ssvc:"Serv. sistema", ctr:"Contenedores", sys:"Sistema" };
+      $("#originSelLbl").textContent = `Origen: ${lbls[state.originFilter]}`;
+      closePopovers(); renderTable(); return;
+    }
+    const menuAct = e.target.closest("[data-act]");
+    if (menuAct) {
+      const act = menuAct.dataset.act, pid = state.menuPid;
+      const p = PROCS.find(x => x.pid === pid);
+      if (act === "details") openProcDrawer(pid);
+      else if (act === "prio") openPriorityModal(pid);
+      else if (act === "pause") openConfirmModal(pid, p?.state === "T" ? "resume" : "pause");
+      else openConfirmModal(pid, act);
+      return;
+    }
+    const dAct = e.target.closest("[data-drawer-act]");
+    if (dAct) {
+      const act = dAct.dataset.drawerAct, pid = state.selectedPid;
+      const p = PROCS.find(x => x.pid === pid);
+      if (act === "prio") openPriorityModal(pid);
+      else if (act === "pause") openConfirmModal(pid, p?.state === "T" ? "resume" : "pause");
+      else openConfirmModal(pid, act);
+      return;
+    }
+    const openPid = e.target.closest("[data-open-pid]");
+    if (openPid) { openProcDrawer(Number(openPid.dataset.openPid)); return; }
+    if (e.target.id === "btnResetFilters") {
+      state.originFilter = "all"; state.query = ""; $("#procSearch").value = ""; $("#originSelLbl").textContent = "Origen: Todos";
+      renderTable(); return;
+    }
+    const row = e.target.closest(".tbl-row");
+    if (row) { openProcDrawer(Number(row.dataset.pid)); return; }
+    if (!e.target.closest(".popover")) closePopovers();
+  });
+
+  // Keyboard shortcuts (b, h, t, ,, /, Esc)
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") { closeAllOverlays(); return; }
+    if (document.activeElement?.tagName === "INPUT") return;
+    if (e.key === "/") { e.preventDefault(); $("#procSearch").focus(); }
+    else if (e.key === "b" || e.key === "B") $("#btnEnergy").click();
+    else if (e.key === "h" || e.key === "H") $("#btnHist").click();
+    else if (e.key === ",") $("#btnSettings").click();
+    else if (e.key === "t" || e.key === "T") {
+      state.view = "procs"; $("#workspace").dataset.view = "procs";
+      $$("[data-nav]").forEach(x => x.classList.toggle("active", x.dataset.nav === "procs"));
+      state.tab = state.tab === "tree" ? "apps" : "tree";
+      $$("[data-tab]").forEach(x => x.classList.toggle("active", x.dataset.tab === state.tab));
+      renderTable();
+    }
+  });
+
+  // 450ms delayed educational tooltips (strictly on titles & labels!)
+  let tipTimer = null;
+  const tipEl = $("#tooltip");
+  document.addEventListener("mouseover", e => {
+    const tgt = e.target.closest("[data-tip]");
+    clearTimeout(tipTimer);
+    if (!tgt || !TIPS[tgt.dataset.tip]) { tipEl.classList.remove("show"); return; }
+    tipTimer = setTimeout(() => {
+      tipEl.textContent = TIPS[tgt.dataset.tip];
+      const r = tgt.getBoundingClientRect();
+      tipEl.classList.add("show");
+      const tw = tipEl.offsetWidth, th = tipEl.offsetHeight;
+      let x = Math.max(8, Math.min(r.left, window.innerWidth - tw - 8));
+      let y = r.bottom + 6;
+      if (y + th > window.innerHeight - 8) y = r.top - th - 6;
+      tipEl.style.left = `${x}px`; tipEl.style.top = `${y}px`;
+    }, 450);
+  });
+  document.addEventListener("mouseout", e => {
+    if (e.target.closest("[data-tip]")) { clearTimeout(tipTimer); tipEl.classList.remove("show"); }
+  });
+
+  // Initial render
+  renderCpuChart();
+  renderCores();
+  renderSpark($("#diskSpark"), [12,18,45,32,20,15,28,60,34,24,18,22,30,19], "var(--accent)", 0, 80);
+  renderSpark($("#netSpark"), [120,240,410,380,520,480,310,290,460,610,510,482], "var(--cyan)", 0, 700);
+  renderSpark($("#batSpark"), [6.1,6.4,6.9,7.8,8.4,7.2,6.5,6.3,6.8,6.7,6.6,6.7], "var(--warning)", 5.5, 9.0);
+  renderTable();
+})();
+</script>
+</body>
+</html>

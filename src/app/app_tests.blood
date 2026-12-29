@@ -1,13 +1,21 @@
 /// End-to-end app state & native `hero.scene.Harness` UI tests.
 namespace omatop
 
-test "app state transitions: drawers, priority modal, confirmation dialog, tree view, tooltips" {
+test "app state transitions: views, drawers, priority modal, confirmation dialog, tree view, tooltips" {
     let m = Model.new_demo()
     let cmds = ui.Cmds.new<Msg>()
     assert(m.overlay == .None)
+    assert(m.selected_pid == 0)
+    assert(m.main_view == .Summary)
+
+    update_model(mut m, .JumpToProcesses, mut cmds)
+    assert(m.main_view == .Processes)
 
     update_model(mut m, .OpenOverlay { kind: .BatteryDrawer, owner: ui.Id.none() }, mut cmds)
     assert(m.overlay == .BatteryDrawer)
+
+    update_model(mut m, .OpenOverlay { kind: .SensorsDrawer, owner: ui.Id.none() }, mut cmds)
+    assert(m.overlay == .SensorsDrawer)
 
     update_model(mut m, .InspectPid { pid: 4120 }, mut cmds)
     assert(m.overlay == .ProcDrawer)
@@ -47,18 +55,24 @@ test "app state transitions: drawers, priority modal, confirmation dialog, tree 
     assert(m.active_tip.is_none())
 }
 
-test "native UI harness renders full OmaTop scene, Tree view, Row menu, and Battery drawer" {
-    let h = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), 1080.0, 760.0, false)
+test "native UI harness renders responsive split, Processes tab, Tree view, Popovers, and Drawers" {
+    let h = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), 1480.0, 880.0, false)
     h.redraw()
     assert(h.model.overlay == .None)
     let cmds = ui.Cmds.new<Msg>()
     update_model(mut h.model, .ToggleTreeTab, mut cmds)
     h.redraw()
     assert(h.model.proc_tab == .Tree)
-    update_model(mut h.model, .OpenRowMenu { pid: 4120, rect: ui.Rect.new(980.0, 680.0, 28.0, 28.0), owner: ui.Id.none() }, mut cmds)
+    update_model(mut h.model, .OpenOriginMenu { rect: ui.Rect.new(1120.0, 110.0, 120.0, 28.0), owner: ui.Id.none() }, mut cmds)
+    h.redraw()
+    assert(h.model.overlay == .OriginFilterMenu)
+    update_model(mut h.model, .OpenRowMenu { pid: 4120, rect: ui.Rect.new(1380.0, 420.0, 28.0, 28.0), owner: ui.Id.none() }, mut cmds)
     h.redraw()
     assert(h.model.overlay == .RowMenu)
     update_model(mut h.model, .OpenOverlay { kind: .BatteryDrawer, owner: ui.Id.none() }, mut cmds)
     h.redraw()
     assert(h.model.overlay == .BatteryDrawer)
+    update_model(mut h.model, .OpenOverlay { kind: .SensorsDrawer, owner: ui.Id.none() }, mut cmds)
+    h.redraw()
+    assert(h.model.overlay == .SensorsDrawer)
 }

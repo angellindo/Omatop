@@ -2,6 +2,12 @@
 namespace omatop
 
 @derive(Copy, Eq, Hash, Show)
+pub enum MainView {
+    Summary
+    Processes
+}
+
+@derive(Copy, Eq, Hash, Show)
 pub enum ProcTab {
     Apps
     Tree
@@ -14,6 +20,7 @@ pub enum OverlayKind {
     Settings
     BatteryDrawer
     ProcDrawer
+    SensorsDrawer
     PriorityModal
     ConfirmDialog
     RowMenu
@@ -40,23 +47,30 @@ pub enum RowMenuActionKind {
 pub enum PendingHostEffect {
     SendSignal { pid: u64, name: str, sig: ProcessSignal }
     SetPriority { pid: u64, name: str, nice: i32 }
+    CopyClipboard { text: str }
 }
 
 pub enum Msg {
     Tick
+    SelectMainView { nav: hero.Navigation }
+    JumpToProcesses
     SetHistoryMode { enabled: bool }
     SetRewindMin { minutes: f32 }
-    ToggleAllTemps
+    ToggleInactiveNets
     OpenOverlay { kind: OverlayKind, owner: ui.Id }
     CloseOverlay
     SelectTheme { choice: ThemeChoice }
+    SelectThemeIndex { nav: hero.Navigation }
     SetRefreshMs { ms: u64 }
     SelectProcTab { nav: hero.Navigation }
     ToggleTreeTab
     SortProcs { key: ProcSortKey }
     OpenOriginMenu { rect: ui.Rect, owner: ui.Id }
     SetProcFilter { filter: ProcKindFilter }
+    ClearProcFilters
+    ScrollApps { offset: f32 }
     ScrollTree { offset: f32 }
+    ScrollPids { offset: f32 }
     SearchProc { query: str }
     ToggleTreeNode { pid: u64 }
     InspectPid { pid: u64 }
@@ -66,10 +80,12 @@ pub enum Msg {
     ApplyPriority
     RequestAction { kind: ConfirmKind, pid: u64 }
     ConfirmAction
+    CopyProcCmd { cmd: str }
     CpuChartEvent { event: hero.ChartEvent }
     HoverTip { tip: TipId, event: hero.HoverEvent }
     DismissTip
     DismissToast { key: str }
+    AutoDismissToast { key: str }
 }
 
 pub struct Model {
@@ -77,9 +93,10 @@ pub struct Model {
     pub theme_choice: ThemeChoice = .OmarchySync
     pub theme_label: str = "Omarchy · Tokyo Night"
     pub refresh_ms: u64 = 2000
+    pub main_view: MainView = .Summary
     pub history_mode: bool = false
     pub rewind_min: f32 = 0.0
-    pub show_all_temps: bool = false
+    pub show_inactive_nets: bool = false
 
     pub snapshot: SystemSnapshot
     pub cpu_history: Vec<CpuSample>
@@ -87,12 +104,20 @@ pub struct Model {
     pub cpu_chart_state: hero.ChartState
     pub watt_history: Vec<f64>
     pub watt_spark_data: hero.ChartData
+    pub disk_history: Vec<f64>
+    pub disk_spark_data: hero.ChartData
+    pub net_history: Vec<f64>
+    pub net_spark_data: hero.ChartData
+    pub proc_cpu_hist: Map<u64, Vec<f64>>
     pub proc_spark_data: hero.ChartData
+    pub proc_spark_samples: u64 = 0
 
     pub proc_tab: ProcTab = .Apps
     pub proc_sort: ProcSort = ProcSort {}
     pub proc_filter: ProcKindFilter = .All
+    pub apps_scroll: f32 = 0.0
     pub tree_scroll: f32 = 0.0
+    pub pids_scroll: f32 = 0.0
     pub collapsed_tree: Set<u64>
     pub search_query: str = ""
     pub selected_pid: u64 = 0
@@ -110,6 +135,7 @@ pub struct Model {
 
     pub prio_pid: u64 = 0
     pub prio_name: str = ""
+    pub prio_orig: i32 = 0
     pub prio_draft: f32 = 0.0
 
     pub active_tip: Option<TipId> = .None
@@ -126,7 +152,7 @@ pub struct Model {
 pub fn state_chip_label(s: str) -> str {
     match s {
         "R" => "R · Activo"
-        "S" => "S · Espera"
+        "S" => "Espera"
         "T" => "T · Pausado"
         "D" => "D · Disco"
         "Z" => "Z · Zombie"
@@ -139,6 +165,7 @@ pub fn state_tone(s: str) -> hero.core.Color {
         "R" => .Success
         "T" => .Warning
         "D" => .Danger
+        "Z" => .Warning
         _ => .Default
     }
 }
@@ -151,21 +178,32 @@ priv fn fmt_history_tick(secs_ago: u64) -> str {
     if s == 0 { "-${m}m" } else { "-${m}m${s}s" }
 }
 
-priv fn build_cpu_chart_data(hist: [CpuSample], step_secs: u64, rewind_min: f32) -> hero.ChartData {
+priv fn build_cpu_chart_data(
+    hist: [CpuSample],
+    step_secs: u64,
+    history_mode: bool,
+    rewind_min: f32,
+    t: hero.theme.Theme,
+) -> hero.ChartData {
     let cats: Vec<str> = []
     let user_vals: Vec<f64> = []
     let sys_vals: Vec<f64> = []
     let io_vals: Vec<f64> = []
     let nice_vals: Vec<f64> = []
+    let has_nice = false
     let total = hist.len()
     let step = if step_secs == 0 { 2u64 } else { step_secs }
-    let shift_samples: u64 = if rewind_min < 0.0 {
+    let shift_samples: u64 = if history_mode && rewind_min < -0.1 {
         ((-rewind_min).to_u64() * 60) / step
     } else {
         0
     }
     let end = if total > shift_samples { total - shift_samples } else { if total > 0 { 1 } else { 0 } }
-    let start = if end > 60 { end - 60 } else { 0 }
+    // In 10m History mode at rewind 0, show the full buffered window (up to 300 samples = 10 min);
+    // in Live mode (or rewound slice), show a focused 60-sample window.
+    let window: u64 = if history_mode && shift_samples == 0 { 300 } else { 60 }
+    let start = if end > window { end - window } else { 0 }
+
     for i in start..end {
         let s = hist[i]
         let ago = (total - 1 - i) * step
@@ -174,6 +212,7 @@ priv fn build_cpu_chart_data(hist: [CpuSample], step_secs: u64, rewind_min: f32)
         sys_vals.push(s.sys_pct)
         io_vals.push(s.iowait_pct)
         nice_vals.push(s.nice_pct)
+        if s.nice_pct >= 0.1 { has_nice = true }
     }
     if cats.is_empty() {
         cats.push("Ahora")
@@ -182,30 +221,54 @@ priv fn build_cpu_chart_data(hist: [CpuSample], step_secs: u64, rewind_min: f32)
         io_vals.push(0.0)
         nice_vals.push(0.0)
     }
+
     let series: Vec<hero.ChartSeries> = [
         hero.ChartSeries { label: "Apps (user)", values: move user_vals },
         hero.ChartSeries { label: "Sistema (sys)", values: move sys_vals },
-        hero.ChartSeries { label: "Disco (iowait)", values: move io_vals },
-        hero.ChartSeries { label: "2do plano (nice)", values: move nice_vals }
+        hero.ChartSeries { label: "Disco (iowait)", values: move io_vals }
     ]
-    hero.ChartData.new(move cats, move series, .Fixed { places: 1 })
+    let colors: Vec<Option<hero.core.RgbaColor>> = [
+        .Some(t.accent),
+        .Some(t.success),
+        .Some(t.warning)
+    ]
+    if has_nice {
+        series.push(hero.ChartSeries { label: "2do plano (nice)", values: move nice_vals })
+        colors.push(.Some(t.muted))
+    }
+    hero.ChartData.new(move cats, move series, .Fixed { places: 0 })
         .with_unit("", "%")
         .with_range(.Some(0.0), .Some(100.0))
+        .with_colors(move colors)
 }
 
+/// Build sparkline data with safe vertical padding so flat readings render as a clean line
+/// rather than filling 100% of the chart area as a solid block.
 priv fn build_spark_data(label: str, values: [f64], unit: str) -> hero.ChartData {
     let cats: Vec<str> = []
     let pts: Vec<f64> = []
+    let lo = 1000000.0
+    let hi = -1000000.0
     for i in 0..values.len() {
+        let val = values[i]
         cats.push("$i")
-        pts.push(values[i])
+        pts.push(val)
+        if val < lo { lo = val }
+        if val > hi { hi = val }
     }
     if cats.is_empty() {
         cats.push("0")
         pts.push(0.0)
+        lo = 0.0
+        hi = 1.0
     }
+    let span = hi - lo
+    let pad = if span < 0.5 { 1.0 } else { span * 0.15 }
+    let r_lo = std.f64.max(0.0, lo - pad)
+    let r_hi = hi + pad
     hero.ChartData.new(move cats, [hero.ChartSeries { label: label.clone(), values: move pts }], .Fixed { places: 1 })
         .with_unit("", unit)
+        .with_range(.Some(r_lo), .Some(r_hi))
 }
 
 pub fn find_proc_by_pid(snap: SystemSnapshot, pid: u64) -> Option<ProcEntry> {
@@ -220,31 +283,80 @@ pub fn find_proc_by_pid(snap: SystemSnapshot, pid: u64) -> Option<ProcEntry> {
 
 pub fn push_toast(mut s: Model, title: str, detail: str, color: hero.core.Color) {
     s.notice_seq += 1
-    s.notices.clear()
+    if s.notices.len() >= 3 {
+        s.notices = s.notices.slice(s.notices.len() - 2, s.notices.len())
+    }
     s.notices.push(hero.Toast { key: "n-${s.notice_seq}", title: title.clone(), detail: detail.clone(), color })
 }
 
+priv fn push_toast_timed(
+    mut s: Model,
+    title: str,
+    detail: str,
+    color: hero.core.Color,
+    mut cmds: ui.Cmds<Msg>,
+) {
+    push_toast(mut s, title, detail, color)
+    if color != .Danger {
+        let key = "n-${s.notice_seq}"
+        cmds.after(std.time.Duration { ns: 4500000000 }, .AutoDismissToast { key })
+    }
+}
+
+priv fn record_proc_history(mut s: Model, procs: [ProcEntry]) {
+    let next_map: Map<u64, Vec<f64>> = Map.new()
+    for p in procs {
+        let prev_opt: Option<Vec<f64>> = try s.proc_cpu_hist.get(p.pid)
+        let series: Vec<f64> = match prev_opt {
+            .Some(prev) => prev.clone()
+            .None => []
+        }
+        series.push(p.cpu_pct)
+        if series.len() > 24 {
+            series = series.slice(series.len() - 24, series.len())
+        }
+        let _ = next_map.insert(p.pid, move series)
+    }
+    s.proc_cpu_hist = move next_map
+}
+
 pub fn update_proc_spark(mut s: Model, pid: u64) {
-    let base = match find_proc_by_pid(s.snapshot, pid) {
-        .Some(p) => p.cpu_pct
-        .None => 0.0
+    let pts_opt: Option<Vec<f64>> = try s.proc_cpu_hist.get(pid)
+    match pts_opt {
+        .Some(pts) => {
+            s.proc_spark_samples = pts.len()
+            s.proc_spark_data = build_spark_data("CPU proceso", pts.view_of(), "%")
+        }
+        .None => {
+            s.proc_spark_samples = 0
+            s.proc_spark_data = build_spark_data("CPU proceso", [0.0], "%")
+        }
     }
-    let pts: Vec<f64> = []
-    for i in 0..16 {
-        let frac = 0.75 + ((i % 4).to_f64() * 0.12)
-        pts.push(base * frac)
+}
+
+priv fn disk_total_mbs(snap: SystemSnapshot) -> f64 {
+    let sum = 0.0
+    for d in snap.disks {
+        sum += d.read_mbs + d.write_mbs
     }
-    s.proc_spark_data = build_spark_data("CPU proceso", pts.view_of(), "%")
+    sum
+}
+
+priv fn net_total_mbs(snap: SystemSnapshot) -> f64 {
+    let sum = 0.0
+    for n in snap.nets {
+        sum += n.rx_mbs + n.tx_mbs
+    }
+    sum
 }
 
 pub fn apply_snapshot(mut s: Model, move snap: SystemSnapshot) {
     s.cpu_history.push(snap.cpu.usage)
-    // Keep up to 10 minutes of history at 2s cadence (300 samples)
     if s.cpu_history.len() > 300 {
         s.cpu_history = s.cpu_history.slice(s.cpu_history.len() - 300, s.cpu_history.len())
     }
-    if !s.history_mode {
-        s.cpu_chart_data = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms / 1000, 0.0)
+    if !s.history_mode || s.rewind_min >= -0.1 {
+        s.cpu_chart_data = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms / 1000, s.history_mode, s.rewind_min, s.theme)
     }
     if snap.power.total_watts is .Some(w) {
         s.watt_history.push(w)
@@ -253,29 +365,47 @@ pub fn apply_snapshot(mut s: Model, move snap: SystemSnapshot) {
         }
         s.watt_spark_data = build_spark_data("Consumo", s.watt_history.view_of(), " W")
     }
-    s.snapshot = move snap
-    if s.selected_pid == 0 && !s.snapshot.apps.is_empty() {
-        s.selected_pid = s.snapshot.apps[0].pid
+    let dm = disk_total_mbs(snap)
+    s.disk_history.push(dm)
+    if s.disk_history.len() > 24 {
+        s.disk_history = s.disk_history.slice(s.disk_history.len() - 24, s.disk_history.len())
     }
+    s.disk_spark_data = build_spark_data("Disco", s.disk_history.view_of(), " MB/s")
+
+    let nm = net_total_mbs(snap)
+    s.net_history.push(nm)
+    if s.net_history.len() > 24 {
+        s.net_history = s.net_history.slice(s.net_history.len() - 24, s.net_history.len())
+    }
+    s.net_spark_data = build_spark_data("Red", s.net_history.view_of(), " MB/s")
+
+    record_proc_history(mut s, snap.procs.view_of())
+    s.snapshot = move snap
     if s.selected_pid > 0 { update_proc_spark(mut s, s.selected_pid) }
 }
 
 pub fn Model.from_snapshot(move snap: SystemSnapshot, move resolved: ThemeResolution, host_mode: bool) -> Model {
-    let cpu_hist: Vec<CpuSample> = [
-        CpuSample { total_pct: 18.0, user_pct: 14.0, sys_pct: 3.0, iowait_pct: 1.0, nice_pct: 0.0 },
-        CpuSample { total_pct: 22.0, user_pct: 17.0, sys_pct: 4.0, iowait_pct: 1.0, nice_pct: 0.0 },
-        snap.cpu.usage
-    ]
+    // Start cleanly from actual telemetry only (zero fabricated startup points)
+    let cpu_hist: Vec<CpuSample> = [snap.cpu.usage]
     let w_now = snap.power.total_watts ?? 0.0
-    let watt_hist: Vec<f64> = [w_now, w_now]
-    let cpu_chart = build_cpu_chart_data(cpu_hist.view_of(), 2, 0.0)
+    let watt_hist: Vec<f64> = [w_now]
+    let d_now = disk_total_mbs(snap)
+    let disk_hist: Vec<f64> = [d_now]
+    let n_now = net_total_mbs(snap)
+    let net_hist: Vec<f64> = [n_now]
+    let cpu_chart = build_cpu_chart_data(cpu_hist.view_of(), 2, false, 0.0, resolved.theme)
     let watt_spark = build_spark_data("Consumo", watt_hist.view_of(), " W")
-    let proc_spark = build_spark_data("CPU proceso", [0.0, 0.0], "%")
-    let first_pid = if !snap.apps.is_empty() { snap.apps[0].pid } else { 0 }
+    let disk_spark = build_spark_data("Disco", disk_hist.view_of(), " MB/s")
+    let net_spark = build_spark_data("Red", net_hist.view_of(), " MB/s")
+    let proc_spark = build_spark_data("CPU proceso", [0.0], "%")
+    let proc_hist: Map<u64, Vec<f64>> = Map.new()
+    for p in snap.procs {
+        let _ = proc_hist.insert(p.pid, [p.cpu_pct])
+    }
     // Collapse kthreadd (PID 2) by default so ~150 kernel threads do not bury user apps
     let initial_collapsed: Set<u64> = Set.new()
     let _ = initial_collapsed.insert(2)
-    let model = Model {
+    Model {
         theme: resolved.theme
         theme_choice: .OmarchySync
         theme_label: resolved.label
@@ -285,18 +415,39 @@ pub fn Model.from_snapshot(move snap: SystemSnapshot, move resolved: ThemeResolu
         cpu_chart_state: hero.ChartState.new()
         watt_history: move watt_hist
         watt_spark_data: move watt_spark
+        disk_history: move disk_hist
+        disk_spark_data: move disk_spark
+        net_history: move net_hist
+        net_spark_data: move net_spark
+        proc_cpu_hist: move proc_hist
         proc_spark_data: move proc_spark
         collapsed_tree: move initial_collapsed
-        selected_pid: first_pid
+        selected_pid: 0
         host_mode
     }
-    if model.selected_pid > 0 { update_proc_spark(mut model, model.selected_pid) }
-    model
 }
 
 pub fn Model.new_demo() -> Model {
     let resolved = resolve_builtin_theme(.TokyoNight)
-    Model.from_snapshot(sample_demo_snapshot(), move resolved, false)
+    let m = Model.from_snapshot(sample_demo_snapshot(), move resolved, false)
+    // Seed a realistic 6-sample trend ONLY for offline `--demo` preview
+    let demo_cpu: Vec<CpuSample> = [
+        CpuSample { total_pct: 19.0, user_pct: 15.0, sys_pct: 3.0, iowait_pct: 1.0, nice_pct: 0.0 },
+        CpuSample { total_pct: 21.0, user_pct: 16.0, sys_pct: 4.0, iowait_pct: 1.0, nice_pct: 0.0 },
+        CpuSample { total_pct: 26.0, user_pct: 20.0, sys_pct: 4.0, iowait_pct: 2.0, nice_pct: 0.0 },
+        CpuSample { total_pct: 22.0, user_pct: 17.0, sys_pct: 4.0, iowait_pct: 1.0, nice_pct: 0.0 },
+        CpuSample { total_pct: 25.0, user_pct: 20.0, sys_pct: 4.0, iowait_pct: 1.0, nice_pct: 0.0 },
+        m.snapshot.cpu.usage
+    ]
+    m.cpu_history = move demo_cpu
+    m.cpu_chart_data = build_cpu_chart_data(m.cpu_history.view_of(), 2, false, 0.0, m.theme)
+    m.disk_history = [18.0, 24.0, 32.0, 29.0, 40.0]
+    m.disk_spark_data = build_spark_data("Disco", m.disk_history.view_of(), " MB/s")
+    m.net_history = [1.8, 3.1, 4.4, 3.9, 4.8]
+    m.net_spark_data = build_spark_data("Red", m.net_history.view_of(), " MB/s")
+    m.watt_history = [13.9, 14.4, 15.2, 14.6, 14.8]
+    m.watt_spark_data = build_spark_data("Consumo", m.watt_history.view_of(), " W")
+    m
 }
 
 priv fn open_overlay(mut s: Model, kind: OverlayKind, owner: ui.Id, mut cmds: ui.Cmds<Msg>) {
@@ -307,10 +458,9 @@ priv fn open_overlay(mut s: Model, kind: OverlayKind, owner: ui.Id, mut cmds: ui
     let target = match kind {
         .BatteryDrawer => root.child("bat_drawer").child("place").child("panel").child("title").child("close").child("action")
         .ProcDrawer => root.child("proc_drawer").child("place").child("panel").child("title").child("close").child("action")
+        .SensorsDrawer => root.child("sensors_drawer").child("place").child("panel").child("title").child("close").child("action")
         .PriorityModal => root.child("prio_modal").child("place").child("panel").child("title").child("close").child("action")
         .Settings => root.child("settings_modal").child("place").child("panel").child("title").child("close").child("action")
-        .RowMenu => root.child("row_menu").child("place").child("panel").child("m_det").child("action")
-        .OriginFilterMenu => root.child("origin_menu").child("place").child("panel").child("f_all").child("action")
         _ => owner
     }
     s.overlay_state.show(owner, target, mut cmds)
@@ -325,6 +475,7 @@ priv fn begin_priority_modal(mut s: Model, pid: u64, owner: ui.Id, mut cmds: ui.
     if find_proc_by_pid(s.snapshot, pid) is .Some(p) {
         s.prio_pid = p.pid
         s.prio_name = p.name.clone()
+        s.prio_orig = p.nice
         s.prio_draft = p.nice.to_f32()
         open_overlay(mut s, .PriorityModal, owner, mut cmds)
     }
@@ -340,6 +491,17 @@ priv fn begin_confirm_dialog(mut s: Model, kind: ConfirmKind, pid: u64, owner: u
     }
 }
 
+priv fn theme_choice_from_index(idx: u64) -> ThemeChoice {
+    match idx {
+        1 => .TokyoNight
+        2 => .Catppuccin
+        3 => .Gruvbox
+        4 => .BloodRed
+        5 => .FlexokiLight
+        _ => .OmarchySync
+    }
+}
+
 /// Pure Elm-style state transition for all OmaTop messages.
 pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
@@ -349,18 +511,25 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 cmds.after(std.time.Duration { ns: s.refresh_ms.to_i64() * 1000000 }, .Tick)
             }
         }
+        .SelectMainView { nav } => {
+            s.main_view = if nav.index == 1 { .Processes } else { .Summary }
+            if nav.from_key { cmds.focus(nav.target) }
+        }
+        .JumpToProcesses => {
+            s.main_view = .Processes
+        }
         .SetHistoryMode { enabled } => {
             s.history_mode = enabled
             if !enabled {
                 s.rewind_min = 0.0
             }
-            s.cpu_chart_data = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms / 1000, s.rewind_min)
+            s.cpu_chart_data = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms / 1000, s.history_mode, s.rewind_min, s.theme)
         }
         .SetRewindMin { minutes } => {
             s.rewind_min = minutes
-            s.cpu_chart_data = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms / 1000, s.rewind_min)
+            s.cpu_chart_data = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms / 1000, s.history_mode, s.rewind_min, s.theme)
         }
-        .ToggleAllTemps => s.show_all_temps = !s.show_all_temps
+        .ToggleInactiveNets => s.show_inactive_nets = !s.show_inactive_nets
         .OpenOverlay { kind, owner } => {
             if kind == .PriorityModal {
                 begin_priority_modal(mut s, s.selected_pid, owner, mut cmds)
@@ -377,18 +546,34 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 let res = resolve_builtin_theme(choice)
                 s.theme = res.theme
                 s.theme_label = res.label
+                s.cpu_chart_data = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms / 1000, s.history_mode, s.rewind_min, s.theme)
             }
+        }
+        .SelectThemeIndex { nav } => {
+            let choice = theme_choice_from_index(nav.index)
+            s.theme_choice = choice
+            if choice == .OmarchySync && s.host_mode {
+                s.needs_theme_reload = true
+            } else {
+                let res = resolve_builtin_theme(choice)
+                s.theme = res.theme
+                s.theme_label = res.label
+                s.cpu_chart_data = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms / 1000, s.history_mode, s.rewind_min, s.theme)
+            }
+            if nav.from_key { cmds.focus(nav.target) }
         }
         .SetRefreshMs { ms } => {
             s.refresh_ms = ms
-            push_toast(mut s, "Intervalo actualizado", "Refresco cada ${ms} ms", .Accent)
         }
         .SelectProcTab { nav } => {
             s.proc_tab = match nav.index { 1 => .Tree, 2 => .Pids, _ => .Apps }
+            s.apps_scroll = 0.0
             s.tree_scroll = 0.0
+            s.pids_scroll = 0.0
             if nav.from_key { cmds.focus(nav.target) }
         }
         .ToggleTreeTab => {
+            s.main_view = .Processes
             s.proc_tab = if s.proc_tab == .Tree { .Apps } else { .Tree }
             s.tree_scroll = 0.0
         }
@@ -402,7 +587,8 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 }
                 s.proc_sort = ProcSort { key, desc: default_desc }
             }
-            s.tree_scroll = 0.0
+            s.apps_scroll = 0.0
+            s.pids_scroll = 0.0
         }
         .OpenOriginMenu { rect, owner } => {
             if s.overlay == .OriginFilterMenu {
@@ -416,15 +602,28 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .SetProcFilter { filter } => {
             s.proc_filter = filter
+            s.apps_scroll = 0.0
             s.tree_scroll = 0.0
+            s.pids_scroll = 0.0
             if s.overlay == .OriginFilterMenu {
                 close_overlay(mut s, mut cmds)
             }
         }
+        .ClearProcFilters => {
+            s.proc_filter = .All
+            s.search_query = ""
+            s.apps_scroll = 0.0
+            s.tree_scroll = 0.0
+            s.pids_scroll = 0.0
+        }
+        .ScrollApps { offset } => s.apps_scroll = offset
         .ScrollTree { offset } => s.tree_scroll = offset
+        .ScrollPids { offset } => s.pids_scroll = offset
         .SearchProc { query } => {
             s.search_query = query.clone()
+            s.apps_scroll = 0.0
             s.tree_scroll = 0.0
+            s.pids_scroll = 0.0
         }
         .ToggleTreeNode { pid } => {
             if s.collapsed_tree.contains(pid) { let _ = s.collapsed_tree.remove(pid) }
@@ -486,7 +685,7 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.host_mode {
                 s.pending_effects.push(.SetPriority { pid, name: name.clone(), nice: ni })
             } else {
-                push_toast(mut s, "Prioridad actualizada: $name", "PID $pid -> ${nice_description(ni)}", .Success)
+                push_toast_timed(mut s, "Prioridad actualizada: $name", "PID $pid -> ${nice_description(ni)}", .Success, mut cmds)
             }
             close_overlay(mut s, mut cmds)
         }
@@ -512,23 +711,30 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                             if s.snapshot.procs[i].pid == pid { s.snapshot.procs[i].state = "T" }
                         }
                         s.snapshot.apps = group_processes_by_app(s.snapshot.procs.view_of())
-                        push_toast(mut s, "Pausado: $name", "PID $pid (SIGSTOP)", .Warning)
+                        push_toast_timed(mut s, "Pausado: $name", "PID $pid (SIGSTOP)", .Warning, mut cmds)
                     }
                     .Resume => {
                         for i in 0..s.snapshot.procs.len() {
                             if s.snapshot.procs[i].pid == pid { s.snapshot.procs[i].state = "S" }
                         }
                         s.snapshot.apps = group_processes_by_app(s.snapshot.procs.view_of())
-                        push_toast(mut s, "Reanudado: $name", "PID $pid (SIGCONT)", .Success)
+                        push_toast_timed(mut s, "Reanudado: $name", "PID $pid (SIGCONT)", .Success, mut cmds)
                     }
                     .Close | .Force => {
                         s.snapshot.procs.retain { p => p.pid != pid }
                         s.snapshot.apps = group_processes_by_app(s.snapshot.procs.view_of())
-                        push_toast(mut s, if s.confirm_kind == .Force { "Forzado: $name" } else { "Cerrado: $name" }, "PID $pid", .Accent)
+                        push_toast_timed(mut s, if s.confirm_kind == .Force { "Forzado: $name" } else { "Cerrado: $name" }, "PID $pid", .Accent, mut cmds)
                     }
                 }
             }
             close_overlay(mut s, mut cmds)
+        }
+        .CopyProcCmd { cmd } => {
+            if s.host_mode {
+                s.pending_effects.push(.CopyClipboard { text: cmd.clone() })
+            } else {
+                push_toast_timed(mut s, "Comando copiado", cmd, .Success, mut cmds)
+            }
         }
         .CpuChartEvent { event } => s.cpu_chart_state.apply(event)
         .HoverTip { tip, event } => {
@@ -542,5 +748,6 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .DismissTip => s.active_tip = .None
         .DismissToast { key } => s.notices.retain { n => n.key != key }
+        .AutoDismissToast { key } => s.notices.retain { n => n.key != key }
     }
 }

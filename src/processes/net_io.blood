@@ -2,13 +2,6 @@
 /// ALL outbound/local network sockets across TCP, UDP, RAW (ICMP), MPTCP, and SCTP (`ss -tuwMSinpaH`).
 namespace omatop
 
-@derive(Copy, Eq, Hash, Show)
-pub enum NetConnScope {
-    Outbound
-    Loopback
-    Listen
-}
-
 pub struct ProcSocket {
     pub proto: str
     pub peer: str
@@ -21,7 +14,7 @@ pub struct ParsedSocket {
     pub key: str
     pub proto: str
     pub state: str
-    pub scope: NetConnScope = .Outbound
+    pub scope: NetConnScope = .Internet
     pub local_addr: str
     pub peer_addr: str
     pub rx_bytes: u64 = 0
@@ -35,9 +28,15 @@ pub struct NetConnEntry {
     pub id: u64 = 0
     pub proto: str = "TCP"
     pub state: str = "ESTAB"
-    pub scope: NetConnScope = .Outbound
+    pub scope: NetConnScope = .Internet
     pub local_addr: str = ""
     pub peer_addr: str = ""
+    pub local_port: str = ""
+    pub provider: str = ""
+    pub friendly_addr: str = ""
+    pub remote_port: str = ""
+    pub service: str = ""
+    pub is_v6: bool = false
     pub pid: u64 = 0
     pub proc_name: str = ""
     pub app_name: str = ""
@@ -135,45 +134,6 @@ priv fn parse_addr_port(addr: str) -> Option<u64> {
         }
     }
     .None
-}
-
-pub fn is_loopback_addr(addr: str) -> bool {
-    addr.starts_with("127.")
-        || addr.starts_with("[::1]")
-        || addr.starts_with("::1:")
-        || addr.starts_with("[::ffff:127.")
-        || addr.contains("%lo:")
-}
-
-pub fn is_wildcard_addr(addr: str) -> bool {
-    addr.is_empty()
-        || addr == "*:*"
-        || addr == "0.0.0.0:*"
-        || addr == "[::]:*"
-        || addr == "[::0]:*"
-        || addr == "*:0"
-        || addr == "0.0.0.0:0"
-        || addr == "[::]:0"
-}
-
-pub struct SocketEndpoint {
-    pub proto: str
-    pub state: str
-    pub local_addr: str
-    pub peer_addr: str
-}
-
-/// Classify whether a socket leaves the machine (`.Outbound`), stays on loopback (`.Loopback`),
-/// or is a passive listening endpoint (`.Listen`).
-pub fn socket_scope(ep: SocketEndpoint) -> NetConnScope {
-    if ep.state == "LISTEN" { return .Listen }
-    if is_wildcard_addr(ep.peer_addr) {
-        if is_loopback_addr(ep.local_addr) { return .Loopback }
-        if ep.proto == "UDP" || ep.proto == "RAW" || ep.proto == "SCTP" { return .Outbound }
-        return .Listen
-    }
-    if is_loopback_addr(ep.peer_addr) { return .Loopback }
-    .Outbound
 }
 
 /// Pick the meaningful service port: prefer local server port (< 32768) when peer is ephemeral (>= 32768).

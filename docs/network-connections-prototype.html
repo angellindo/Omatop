@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OmaTop — Friendly IPv6 & Outbound Connections Prototype</title>
+<style>
+  :root {
+    --bg: #1f1918;
+    --surface: #2c2524;
+    --surface-2: #241e1d;
+    --surface-3: #362d2c;
+    --overlay: #181312;
+    --border: rgba(240, 226, 214, 0.11);
+    --border-soft: rgba(240, 226, 214, 0.06);
+    --fg: #f1e6dc;
+    --muted: #a6978d;
+    --accent: #e07b53;
+    --accent-soft: rgba(224, 123, 83, 0.16);
+    --success: #9ece6a;
+    --success-soft: rgba(158, 206, 106, 0.14);
+    --warning: #e0af68;
+    --warning-soft: rgba(224, 175, 104, 0.15);
+    --info: #7aa2f7;
+    --info-soft: rgba(122, 162, 247, 0.15);
+    --danger: #f7768e;
+    --danger-soft: rgba(247, 118, 142, 0.15);
+    --radius-card: 14px;
+    --radius-sm: 6px;
+    --mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, monospace;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: transparent;
+    color: var(--fg);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.4;
+    padding: 0;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+
+  /* Preview controls banner (strictly for prototype evaluation) */
+  .proto-bar {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+    padding: 10px 14px;
+    background: rgba(122, 162, 247, 0.08);
+    border: 1px dashed rgba(122, 162, 247, 0.35);
+    border-radius: 10px;
+    font-size: 12px;
+    color: #c8d7f8;
+  }
+  .proto-bar strong { color: #fff; }
+  .proto-switches { display: flex; align-items: center; gap: 8px; }
+  .proto-btn {
+    background: var(--surface);
+    color: var(--fg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 12px;
+    cursor: pointer;
+    font-family: var(--sans);
+    transition: background .15s, border-color .15s;
+  }
+  .proto-btn:hover { background: var(--surface-3); }
+  .proto-btn.active { background: var(--info-soft); border-color: var(--info); color: #dce8ff; }
+
+  /* OmaTop card */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  /* Toolbar */
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .title-group { display: flex; align-items: center; gap: 8px; }
+  .card-title { font-size: 14px; font-weight: 600; color: var(--fg); }
+  .count { font-family: var(--mono); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .spacer { flex: 1; }
+
+  /* Segmented Tabs (By App | By PID | Connections) */
+  .seg-tabs {
+    display: inline-flex;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg-tab {
+    background: transparent;
+    color: var(--muted);
+    border: none;
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all .15s;
+  }
+  .seg-tab:hover { color: var(--fg); }
+  .seg-tab.active {
+    background: var(--surface-3);
+    color: var(--fg);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.25);
+  }
+
+  /* Outbound Only Toggle Button with unmistakable ON/OFF icon */
+  .outbound-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+    transition: all .15s ease;
+    user-select: none;
+  }
+  .outbound-toggle:hover { background: var(--surface-3); color: var(--fg); }
+  .outbound-toggle .state-dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--muted);
+    opacity: 0.5;
+    transition: all .15s;
+  }
+  .outbound-toggle.on {
+    background: var(--accent-soft);
+    border-color: rgba(224, 123, 83, 0.55);
+    color: #ffd7c6;
+  }
+  .outbound-toggle.on .state-dot {
+    background: var(--success);
+    opacity: 1;
+    box-shadow: 0 0 0 3px rgba(158, 206, 106, 0.18);
+  }
+  .outbound-toggle svg { width: 14px; height: 14px; flex-shrink: 0; }
+
+  /* Scope Quick Legend Bar */
+  .scope-legend {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding: 7px 11px;
+    background: var(--surface-2);
+    border-radius: 8px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+
+  /* Search & Origin trigger */
+  .origin-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 30px; padding: 0 11px;
+    border-radius: 999px;
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--fg);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .origin-btn:hover { background: var(--surface-3); }
+  .search-box {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 30px; padding: 0 10px;
+    border-radius: 8px;
+    background: var(--overlay);
+    border: 1px solid var(--border);
+    width: 196px;
+  }
+  .search-box input {
+    background: transparent; border: none; outline: none;
+    color: var(--fg); font-size: 12px; width: 100%;
+    font-family: var(--sans);
+  }
+  .search-box input::placeholder { color: var(--muted); }
+
+  /* Table Frame */
+  .tbl-frame {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow-x: auto;
+  }
+  .tbl-inner { min-width: 960px; }
+  .tbl-head, .tbl-row {
+    display: grid;
+    grid-template-columns: 68px 94px 136px minmax(260px, 1fr) 72px 84px 76px 72px 28px;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px;
+  }
+  .tbl-head {
+    height: 32px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .tbl-row {
+    min-height: 38px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--border-soft);
+    transition: background .12s;
+  }
+  .tbl-row:last-child { border-bottom: none; }
+  .tbl-row:hover { background: rgba(241, 230, 220, 0.045); }
+  .tbl-row.is-local { opacity: 0.72; }
+  .tbl-row.is-local:hover { opacity: 1; }
+
+  .num { text-align: right; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+
+  /* Protocol Pill */
+  .proto-cell { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 11.5px; font-weight: 600; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+  .p-tcp { color: var(--accent); } .p-tcp .dot { background: var(--accent); }
+  .p-udp { color: var(--warning); } .p-udp .dot { background: var(--warning); }
+  .p-mptcp { color: var(--success); } .p-mptcp .dot { background: var(--success); }
+  .p-raw { color: var(--danger); } .p-raw .dot { background: var(--danger); }
+
+  /* Scope / Direction Badge (clearly answers Local vs Outbound!) */
+  .scope-badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+    width: fit-content;
+  }
+  .scope-badge svg { width: 11px; height: 11px; }
+  .sc-internet { background: var(--success-soft); color: var(--success); }
+  .sc-lan { background: var(--info-soft); color: #9ab9ff; }
+  .sc-local { background: rgba(166, 151, 141, 0.14); color: var(--muted); }
+  .sc-listen { background: rgba(166, 151, 141, 0.10); color: #8c7e75; }
+
+  /* Process Owner Cell */
+  .owner-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .proc-link {
+    color: var(--fg); font-weight: 500; text-decoration: none;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    cursor: pointer;
+  }
+  .proc-link:hover { color: var(--accent); text-decoration: underline; }
+  .pid-tag { font-family: var(--mono); font-size: 11px; color: var(--muted); flex-shrink: 0; }
+  .sys-owner { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
+
+  /* Friendly Remote Destination Cell */
+  .remote-cell {
+    display: flex; align-items: center; gap: 6px;
+    min-width: 0; overflow: hidden; position: relative;
+  }
+  .prov-name {
+    font-weight: 600;
+    color: var(--fg);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .addr-mono {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: #d6c8be;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .port-chip {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--fg);
+    background: rgba(241, 230, 220, 0.08);
+    padding: 1px 5px;
+    border-radius: 4px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .svc-tag {
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .v6-tag {
+    font-family: var(--mono);
+    font-size: 9.5px;
+    font-weight: 600;
+    color: #b7c8f8;
+    background: rgba(122, 162, 247, 0.14);
+    padding: 1px 4px;
+    border-radius: 4px;
+    flex-shrink: 0;
+  }
+
+  /* State Cell */
+  .state-cell { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11.5px; }
+  .st-estab { color: var(--fg); } .st-estab .dot { background: var(--success); }
+  .st-syn { color: var(--warning); } .st-syn .dot { background: var(--warning); }
+  .st-unconn { color: var(--muted); } .st-unconn .dot { background: var(--info); }
+  .st-quiet { color: var(--muted); } .st-quiet .dot { background: var(--muted); }
+
+  /* Row Action Button */
+  .act-btn {
+    width: 26px; height: 26px; border-radius: 50%;
+    border: none; background: transparent; color: var(--muted);
+    cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .act-btn:hover { background: var(--surface-3); color: var(--fg); }
+
+  /* Floating hover tooltip showing full raw IPv6 */
+  .raw-tip {
+    position: fixed;
+    display: none;
+    z-index: 50;
+    background: var(--overlay);
+    border: 1px solid rgba(240, 226, 214, 0.2);
+    border-radius: 10px;
+    padding: 8px 11px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+    max-width: 380px;
+    pointer-events: none;
+  }
+  .raw-tip .rt-lbl { font-size: 10.5px; color: var(--muted); margin-bottom: 2px; }
+  .raw-tip .rt-val { font-family: var(--mono); font-size: 12px; color: var(--fg); word-break: break-all; }
+
+  .footnote {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .cost-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+  .cost-pill {
+    font-family: var(--mono); font-size: 11px;
+    padding: 2px 7px; border-radius: 999px;
+    background: var(--surface-2); border: 1px solid var(--border); color: #cbbdb3;
+  }
+
+  /* Toggle Icon Comparison Strip (strictly for prototype review) */
+  .icon-compare {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px;
+  }
+  .ic-card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .ic-title { font-size: 12px; font-weight: 600; color: var(--fg); }
+  .ic-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .ic-desc { font-size: 11.5px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- Prototype Comparison Controls -->
+  <div class="proto-bar">
+    <div>
+      <strong>Prototype Preview:</strong> Friendly zero-cost IPv6 formatting + Local vs Outbound scope badges + Outbound toggle icon
+    </div>
+    <div class="proto-switches">
+      <button id="btnFriendly" class="proto-btn active" onclick="setFormatMode(true)">Friendly IPv6 (Proposed)</button>
+      <button id="btnRaw" class="proto-btn" onclick="setFormatMode(false)">Raw ss IPv6 (Current)</button>
+    </div>
+  </div>
+
+  <!-- Toggle Button States Reference -->
+  <div class="icon-compare">
+    <div class="ic-card">
+      <div class="ic-title">Toggle Button — Active State (ON)</div>
+      <div class="ic-row">
+        <span class="outbound-toggle on" style="cursor:default">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>
+          <span>Outbound only</span>
+          <span class="state-dot"></span>
+        </span>
+        <span class="ic-desc"><strong>ArrowUpRight</strong> + accent fill + green dot → hiding Local &amp; Listen</span>
+      </div>
+    </div>
+    <div class="ic-card">
+      <div class="ic-title">Toggle Button — Inactive State (OFF)</div>
+      <div class="ic-row">
+        <span class="outbound-toggle" style="cursor:default">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/></svg>
+          <span>Outbound only</span>
+          <span class="state-dot"></span>
+        </span>
+        <span class="ic-desc"><strong>Globe</strong> + neutral outline + dim dot → showing ALL scopes (incl. Local &amp; Listen)</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Network Connections Card -->
+  <div class="card">
+    <div class="toolbar">
+      <div class="title-group">
+        <span class="card-title">Network connections</span>
+        <span id="rowCount" class="count">8 of 11</span>
+      </div>
+
+      <div class="seg-tabs">
+        <button class="seg-tab">By App</button>
+        <button class="seg-tab">By PID</button>
+        <button class="seg-tab active">Connections</button>
+      </div>
+
+      <!-- Interactive Outbound Only Toggle Button -->
+      <button id="outboundToggle" class="outbound-toggle on" onclick="toggleOutbound()" title="Click to toggle between Outbound only and All scopes">
+        <span id="outboundIcon"></span>
+        <span>Outbound only</span>
+        <span class="state-dot"></span>
+      </button>
+
+      <div class="spacer"></div>
+
+      <button class="origin-btn">
+        <span>Origin: All</span>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+
+      <div class="search-box">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#a6978d" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="searchInput" type="text" placeholder="Filter IP, provider, port..." oninput="render()" />
+      </div>
+    </div>
+
+    <!-- Table -->
+    <div class="tbl-frame">
+      <div class="tbl-inner">
+        <div class="tbl-head">
+          <div>Proto</div>
+          <div>Scope</div>
+          <div>Process</div>
+          <div>Remote destination</div>
+          <div>Local</div>
+          <div>State</div>
+          <div class="num">Download</div>
+          <div class="num">Upload</div>
+          <div></div>
+        </div>
+        <div id="rowsContainer"></div>
+      </div>
+    </div>
+
+    <div class="footnote">
+      <span>Zero extra processes or DNS queries: pure static prefix/scope matching from a single <code style="font-family:var(--mono)">ss -tuwMSinpaH</code> call. Hover any remote address for full raw IPv6.</span>
+      <div class="cost-pills">
+        <span class="cost-pill">0 extra processes</span>
+        <span class="cost-pill">0 DNS packets</span>
+        <span class="cost-pill">&lt;5 µs CPU/tick</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="rawTip" class="raw-tip">
+  <div class="rt-lbl">Full raw socket endpoint</div>
+  <div id="rawTipVal" class="rt-val"></div>
+</div>
+
+<script>
+const CONNECTIONS = [
+  {
+    proto: "TCP", scope: "internet", proc: "zen-bin", pid: 4120,
+    rawRemote: "[2606:4700:4700::1111]:443", friendlyProvider: "Cloudflare", friendlyAddr: "2606:…:1111", port: ":443", svc: "HTTPS", isV6: true,
+    rawLocal: "[2800:a4:1234::a9]:51234", friendlyLocal: ":51234",
+    state: "ESTAB", rx: "2.4 MB/s", tx: "180 KB/s"
+  },
+  {
+    proto: "TCP", scope: "internet", proc: "dropbox", pid: 1587,
+    rawRemote: "[::ffff:162.125.19.131]:443", friendlyProvider: "", friendlyAddr: "162.125.19.131", port: ":443", svc: "HTTPS", isV6: false,
+    rawLocal: "[::ffff:192.168.1.42]:48812", friendlyLocal: ":48812",
+    state: "ESTAB", rx: "420 KB/s", tx: "64 KB/s"
+  },
+  {
+    proto: "MPTCP", scope: "internet", proc: "t3code", pid: 9412,
+    rawRemote: "[2607:f8b0:4005:80b::200e]:443", friendlyProvider: "Google", friendlyAddr: "2607:…:200e", port: ":443", svc: "HTTPS", isV6: true,
+    rawLocal: "[2800:a4:1234::a9]:60100", friendlyLocal: ":60100",
+    state: "ESTAB", rx: "86 KB/s", tx: "12 KB/s"
+  },
+  {
+    proto: "TCP", scope: "internet", proc: "cloudflared", pid: 4444,
+    rawRemote: "[2001:db8:85a3:0:0:8a2e:370:7334]:7844", friendlyProvider: "", friendlyAddr: "2001:db8:…:7334", port: ":7844", svc: "", isV6: true,
+    rawLocal: "[2800:a4:1234::a9]:39210", friendlyLocal: ":39210",
+    state: "ESTAB", rx: "14 KB/s", tx: "9 KB/s"
+  },
+  {
+    proto: "UDP", scope: "lan", proc: "System / root", pid: 0,
+    rawRemote: "[fd7a:115c:a1e0::12]:41641", friendlyProvider: "Tailscale", friendlyAddr: "fd7a:…:12", port: ":41641", svc: "VPN", isV6: true,
+    rawLocal: "[fd7a:115c:a1e0::7]:41641", friendlyLocal: ":41641",
+    state: "UNCONN", rx: "—", tx: "—"
+  },
+  {
+    proto: "UDP", scope: "lan", proc: "avahi-daemon", pid: 0,
+    rawRemote: "[fe80::1a2b:3c4d:5e6f:7890%wlp3s0]:5353", friendlyProvider: "Link-local", friendlyAddr: "wlp3s0", port: ":5353", svc: "mDNS", isV6: true,
+    rawLocal: "[::]:5353", friendlyLocal: ":5353",
+    state: "UNCONN", rx: "—", tx: "—"
+  },
+  {
+    proto: "RAW", scope: "internet", proc: "System / root", pid: 0,
+    rawRemote: "1.1.1.1:0", friendlyProvider: "Cloudflare", friendlyAddr: "1.1.1.1", port: "", svc: "ICMP", isV6: false,
+    rawLocal: "0.0.0.0:1", friendlyLocal: ":1",
+    state: "UNCONN", rx: "—", tx: "—"
+  },
+  {
+    proto: "TCP", scope: "internet", proc: "System / root", pid: 0,
+    rawRemote: "104.18.11.66:443", friendlyProvider: "Cloudflare", friendlyAddr: "104.18.11.66", port: ":443", svc: "HTTPS", isV6: false,
+    rawLocal: "192.168.1.42:55110", friendlyLocal: ":55110",
+    state: "TIME-WAIT", rx: "0 B/s", tx: "0 B/s"
+  },
+  {
+    proto: "TCP", scope: "local", proc: "t3", pid: 220501,
+    rawRemote: "[::1]:3780", friendlyProvider: "localhost", friendlyAddr: "::1", port: ":3780", svc: "", isV6: true,
+    rawLocal: "[::1]:49152", friendlyLocal: ":49152",
+    state: "ESTAB", rx: "18 KB/s", tx: "11 KB/s"
+  },
+  {
+    proto: "UDP", scope: "local", proc: "System / root", pid: 0,
+    rawRemote: "127.0.0.53%lo:53", friendlyProvider: "localhost", friendlyAddr: "127.0.0.53", port: ":53", svc: "DNS", isV6: false,
+    rawLocal: "127.0.0.53%lo:53", friendlyLocal: ":53",
+    state: "UNCONN", rx: "—", tx: "—"
+  },
+  {
+    proto: "TCP", scope: "listen", proc: "postgres", pid: 8821,
+    rawRemote: "0.0.0.0:*", friendlyProvider: "localhost", friendlyAddr: "127.0.0.1", port: ":5432", svc: "Postgres", isV6: false,
+    rawLocal: "127.0.0.1:5432", friendlyLocal: ":5432",
+    state: "LISTEN", rx: "—", tx: "—"
+  }
+];
+
+let outboundOnly = true;
+let friendlyMode = true;
+
+const ICON_OUTBOUND_ON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>`;
+const ICON_OUTBOUND_OFF = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/></svg>`;
+
+function scopeBadgeHtml(scope) {
+  if (scope === "internet") {
+    return `<span class="scope-badge sc-internet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>Internet</span>`;
+  }
+  if (scope === "lan") {
+    return `<span class="scope-badge sc-lan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 12h12"/></svg>LAN / VPN</span>`;
+  }
+  if (scope === "local") {
+    return `<span class="scope-badge sc-local"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9"/><path d="M3 3v6h6"/></svg>Local</span>`;
+  }
+  return `<span class="scope-badge sc-listen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9"/></svg>Listen</span>`;
+}
+
+function setFormatMode(friendly) {
+  friendlyMode = friendly;
+  document.getElementById("btnFriendly").classList.toggle("active", friendly);
+  document.getElementById("btnRaw").classList.toggle("active", !friendly);
+  render();
+}
+
+function toggleOutbound() {
+  outboundOnly = !outboundOnly;
+  const btn = document.getElementById("outboundToggle");
+  btn.classList.toggle("on", outboundOnly);
+  document.getElementById("outboundIcon").innerHTML = outboundOnly ? ICON_OUTBOUND_ON : ICON_OUTBOUND_OFF;
+  render();
+}
+
+function showRawTip(ev, raw) {
+  const tip = document.getElementById("rawTip");
+  document.getElementById("rawTipVal").textContent = raw;
+  tip.style.display = "block";
+  tip.style.left = Math.min(window.innerWidth - 360, ev.clientX + 12) + "px";
+  tip.style.top = (ev.clientY + 14) + "px";
+}
+function hideRawTip() {
+  document.getElementById("rawTip").style.display = "none";
+}
+
+function render() {
+  document.getElementById("outboundIcon").innerHTML = outboundOnly ? ICON_OUTBOUND_ON : ICON_OUTBOUND_OFF;
+  const q = document.getElementById("searchInput").value.trim().toLowerCase();
+  const filtered = CONNECTIONS.filter(c => {
+    if (outboundOnly && (c.scope === "local" || c.scope === "listen")) return false;
+    if (!q) return true;
+    return [c.proto, c.scope, c.proc, String(c.pid), c.rawRemote, c.friendlyProvider, c.friendlyAddr, c.port, c.svc, c.state]
+      .join(" ").toLowerCase().includes(q);
+  });
+
+  document.getElementById("rowCount").textContent = `${filtered.length} of ${CONNECTIONS.length}`;
+  const container = document.getElementById("rowsContainer");
+
+  container.innerHTML = filtered.map(c => {
+    const pCls = c.proto === "TCP" ? "p-tcp" : c.proto === "UDP" ? "p-udp" : c.proto === "MPTCP" ? "p-mptcp" : "p-raw";
+    const sCls = c.state === "ESTAB" ? "st-estab" : c.state === "UNCONN" ? "st-unconn" : "st-quiet";
+    const isLocalRow = c.scope === "local" || c.scope === "listen";
+
+    const ownerHtml = c.pid > 0
+      ? `<a class="proc-link">${c.proc}</a><span class="pid-tag">${c.pid}</span>`
+      : `<span class="sys-owner"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/></svg>${c.proc}</span>`;
+
+    const remoteHtml = friendlyMode
+      ? `
+        ${c.friendlyProvider ? `<span class="prov-name">${c.friendlyProvider}</span>` : ""}
+        <span class="addr-mono">${c.friendlyAddr}</span>
+        ${c.port ? `<span class="port-chip">${c.port}</span>` : ""}
+        ${c.svc ? `<span class="svc-tag">${c.svc}</span>` : ""}
+        ${c.isV6 ? `<span class="v6-tag">v6</span>` : ""}
+      `
+      : `<span class="addr-mono">${c.rawRemote}</span>`;
+
+    const localHtml = friendlyMode ? c.friendlyLocal : c.rawLocal;
+    const actHtml = c.pid > 0
+      ? `<button class="act-btn" title="Process actions">•••</button>`
+      : ``;
+
+    return `
+      <div class="tbl-row ${isLocalRow ? "is-local" : ""}">
+        <div class="proto-cell ${pCls}"><span class="dot"></span>${c.proto}</div>
+        <div>${scopeBadgeHtml(c.scope)}</div>
+        <div class="owner-cell">${ownerHtml}</div>
+        <div class="remote-cell" onmousemove="showRawTip(event, '${c.rawRemote}')" onmouseleave="hideRawTip()">
+          ${remoteHtml}
+        </div>
+        <div class="addr-mono muted">${localHtml}</div>
+        <div class="state-cell ${sCls}"><span class="dot"></span>${c.state}</div>
+        <div class="num ${c.rx === "—" ? "muted" : ""}">${c.rx}</div>
+        <div class="num ${c.tx === "—" ? "muted" : ""}">${c.tx}</div>
+        <div>${actHtml}</div>
+      </div>
+    `;
+  }).join("");
+}
+
+render();
+</script>
+</body>
+</html>

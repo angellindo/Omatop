@@ -1,6 +1,6 @@
 /// Virtualized `Connections` table inside the `Network` tab: lists EVERY outbound network socket
-/// leaving the machine across TCP, UDP, RAW (ICMP), MPTCP, and SCTP — including `root` / system
-/// and kernel sockets whose PID is hidden without `CAP_SYS_PTRACE`.
+/// leaving the machine across TCP, UDP, RAW (ICMP), MPTCP, and SCTP — with 4-tier scope badges
+/// (`Internet`, `LAN / VPN`, `Local`, `Listen`) and zero-cost friendly IPv6/IPv4 endpoints.
 namespace omatop
 
 priv fn conn_row_stride() -> f32 { 36.0 }
@@ -21,12 +21,25 @@ pub fn conn_matches_query(c: NetConnEntry, query: str) -> bool {
     if q.is_empty() { return true }
     let ql = q.lower()
     c.proto.lower().contains(ql)
+        || scope_label(c.scope).lower().contains(ql)
+        || c.provider.lower().contains(ql)
+        || c.friendly_addr.lower().contains(ql)
+        || c.service.lower().contains(ql)
         || c.peer_addr.lower().contains(ql)
         || c.local_addr.lower().contains(ql)
         || c.state.lower().contains(ql)
         || c.proc_name.lower().contains(ql)
         || c.app_name.lower().contains(ql)
         || (c.pid > 0 && "${c.pid}".contains(ql))
+}
+
+priv fn conn_scope_rank(scope: NetConnScope) -> u64 {
+    match scope {
+        .Internet => 0
+        .LanVpn => 1
+        .Local => 2
+        .Listen => 3
+    }
 }
 
 priv fn conn_state_rank(c: NetConnEntry) -> u64 {
@@ -46,6 +59,9 @@ priv fn conn_comes_before(a: NetConnEntry, b: NetConnEntry) -> bool {
     let rb = b.rx_mbs + b.tx_mbs
     if ra > rb + 0.0001 { return true }
     if rb > ra + 0.0001 { return false }
+    let sca = conn_scope_rank(a.scope)
+    let scb = conn_scope_rank(b.scope)
+    if sca != scb { return sca < scb }
     let sa = conn_state_rank(a)
     let sb = conn_state_rank(b)
     if sa != sb { return sa < sb }
@@ -60,7 +76,7 @@ priv fn conn_comes_before(a: NetConnEntry, b: NetConnEntry) -> bool {
 pub fn filter_net_conns(raw: [NetConnEntry], s: Model) -> Vec<NetConnEntry> {
     let out: Vec<NetConnEntry> = []
     for c in raw {
-        if s.net_outbound_only && c.scope != .Outbound { continue }
+        if s.net_outbound_only && !is_outbound_scope(c.scope) { continue }
         if !conn_matches_filter(c, s.proc_filter) { continue }
         if !conn_matches_query(c, s.search_query) { continue }
         out.push(c.clone())
@@ -88,11 +104,54 @@ priv fn proto_color(proto: str, t: hero.theme.Theme) -> hero.core.RgbaColor {
     }
 }
 
+priv fn draw_conn_scope_cell(mut v: ui.View<Msg>, scope: NetConnScope, t: hero.theme.Theme) {
+    let (fg, bg, ico): (hero.core.RgbaColor, hero.core.RgbaColor, hero.theme.IconName) = match scope {
+        .Internet => (t.success, rgba_with_alpha(t.success, 0.14), .ArrowUpRight)
+        .LanVpn => (t.accent, rgba_with_alpha(t.accent, 0.14), .Server)
+        .Local => (t.muted, rgba_with_alpha(t.muted, 0.14), .RotateCcw)
+        .Listen => (t.muted, rgba_with_alpha(t.muted, 0.10), .CircleDot)
+    }
+    let pill_st = ui.Style { bg: .Some(hero.ink(bg)), radius: 999.0 }
+    v.row("scc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+        v.row("pill", ui.Box { w: .Hug, h: .Fixed(20.0), gap: 4.0, align: .Center, pad: ui.Insets { left: 7.0, right: 7.0, top: 0.0, bottom: 0.0 }, style: v.style(pill_st) }) { mut v =>
+            hero.hero_icon(mut v, "ic", ico, 11.0, fg, "")
+            hero.text(mut v, "lb", scope_label(scope), t, hero.Text { size: t.font_xs, face: ui.FACE_MEDIUM, color: .Some(fg) })
+        }
+    }
+}
+
+priv fn draw_conn_remote_cell(mut v: ui.View<Msg>, c: NetConnEntry, t: hero.theme.Theme) {
+    let port_st = ui.Style { bg: .Some(hero.ink(rgba_with_alpha(t.foreground, 0.08))), radius: 4.0 }
+    let v6_st = ui.Style { bg: .Some(hero.ink(rgba_with_alpha(t.accent, 0.14))), radius: 4.0 }
+    let addr_txt = if !c.friendly_addr.is_empty() { c.friendly_addr.clone() } else { c.peer_addr.clone() }
+
+    v.row("rmc", ui.Box { w: .Fill, h: .Fill, gap: 5.0, align: .Center }) { mut v =>
+        if !c.provider.is_empty() {
+            hero.text(mut v, "pv", c.provider, t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+        }
+        if !addr_txt.is_empty() && addr_txt != c.provider {
+            hero.text(mut v, "ad", addr_txt, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: !c.provider.is_empty() })
+        }
+        if !c.remote_port.is_empty() {
+            v.row("pt_pill", ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center, pad: ui.Insets { left: 5.0, right: 5.0, top: 0.0, bottom: 0.0 }, style: v.style(port_st) }) { mut v =>
+                hero.text(mut v, "pt", c.remote_port, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+            }
+        }
+        if !c.service.is_empty() {
+            hero.text(mut v, "sv", c.service, t, hero.Text { size: t.font_xs, muted: true })
+        }
+        if c.is_v6 {
+            v.row("v6_pill", ui.Box { w: .Hug, h: .Fixed(16.0), align: .Center, pad: ui.Insets { left: 4.0, right: 4.0, top: 0.0, bottom: 0.0 }, style: v.style(v6_st) }) { mut v =>
+                hero.text(mut v, "v6", "v6", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, color: .Some(t.accent) })
+            }
+        }
+    }
+}
+
 priv fn draw_conn_state_cell(mut v: ui.View<Msg>, state: str, t: hero.theme.Theme) {
     let dot_col = match state {
         "ESTAB" => t.success
         "SYN-SENT" | "SYN-RECV" => t.warning
-        "TIME-WAIT" | "CLOSE-WAIT" | "FIN-WAIT-1" | "FIN-WAIT-2" => t.muted
         "UNCONN" => t.accent
         _ => t.muted
     }
@@ -125,20 +184,22 @@ pub fn draw_net_conns_table(
 ) {
     let head_st = ui.Style { bg: .Some(hero.ink(t.surface)), border: .Some(hero.ink(t.border)), border_w: 1.0 }
     if wide {
-        let tr: [ui.GridTrack; 8] = [
+        let tr: [ui.GridTrack; 9] = [
             ui.GridTrack.Fixed { pt: 64.0 },
-            ui.GridTrack.Fr { n: 1.25 },
-            ui.GridTrack.Fr { n: 1.65 },
-            ui.GridTrack.Fr { n: 1.15 },
-            ui.GridTrack.Fixed { pt: 88.0 },
-            ui.GridTrack.Fixed { pt: 86.0 },
-            ui.GridTrack.Fixed { pt: 82.0 },
-            ui.GridTrack.Fixed { pt: 34.0 }
+            ui.GridTrack.Fixed { pt: 92.0 },
+            ui.GridTrack.Fr { n: 1.05 },
+            ui.GridTrack.Fr { n: 2.0 },
+            ui.GridTrack.Fixed { pt: 66.0 },
+            ui.GridTrack.Fixed { pt: 84.0 },
+            ui.GridTrack.Fixed { pt: 78.0 },
+            ui.GridTrack.Fixed { pt: 74.0 },
+            ui.GridTrack.Fixed { pt: 30.0 }
         ]
         v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
             tip_text_label(s, mut v, "h_pr", "Proto", .ColProto, t, false)
+            tip_text_label(s, mut v, "h_sc", "Scope", .ColScope, t, false)
             tip_text_label(s, mut v, "h_ow", "Process", .TabPids, t, false)
-            tip_text_label(s, mut v, "h_rm", "Remote", .ColRemote, t, false)
+            tip_text_label(s, mut v, "h_rm", "Remote destination", .ColRemote, t, false)
             tip_text_label(s, mut v, "h_lc", "Local", .ColLocal, t, false)
             tip_text_label(s, mut v, "h_st", "State", .ColNetConns, t, false)
             v.row("h_rx", ui.Box { w: .Fill, justify: .End, align: .Center }) { mut v =>
@@ -152,20 +213,18 @@ pub fn draw_net_conns_table(
     } else {
         let tr: [ui.GridTrack; 6] = [
             ui.GridTrack.Fixed { pt: 58.0 },
-            ui.GridTrack.Fr { n: 1.15 },
-            ui.GridTrack.Fr { n: 1.75 },
-            ui.GridTrack.Fixed { pt: 82.0 },
-            ui.GridTrack.Fixed { pt: 74.0 },
-            ui.GridTrack.Fixed { pt: 34.0 }
+            ui.GridTrack.Fixed { pt: 88.0 },
+            ui.GridTrack.Fr { n: 1.0 },
+            ui.GridTrack.Fr { n: 1.9 },
+            ui.GridTrack.Fixed { pt: 76.0 },
+            ui.GridTrack.Fixed { pt: 30.0 }
         ]
         v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
             tip_text_label(s, mut v, "h_pr", "Proto", .ColProto, t, false)
+            tip_text_label(s, mut v, "h_sc", "Scope", .ColScope, t, false)
             tip_text_label(s, mut v, "h_ow", "Process", .TabPids, t, false)
-            tip_text_label(s, mut v, "h_rm", "Remote", .ColRemote, t, false)
+            tip_text_label(s, mut v, "h_rm", "Remote destination", .ColRemote, t, false)
             tip_text_label(s, mut v, "h_st", "State", .ColNetConns, t, false)
-            v.row("h_tt", ui.Box { w: .Fill, justify: .End, align: .Center }) { mut v =>
-                tip_text_label(s, mut v, "l", "Total", .ColNetTotal, t, false)
-            }
             v.spacer("h_act", .Fill, .Hug)
         }
     }
@@ -186,40 +245,40 @@ pub fn draw_net_conns_table(
             for i in at.first..at.end {
                 let c = conns[i]
                 let selected = c.pid > 0 && s.selected_pid == c.pid
-                let st = row_surface_style(t, selected)
-                let pcol = proto_color(c.proto, t)
-                let remote_txt = if is_wildcard_addr(c.peer_addr) {
-                    "${c.local_addr} (any)"
+                let base_st = row_surface_style(t, selected)
+                let st = if !is_outbound_scope(c.scope) && !selected {
+                    ui.Style { opacity: 0.78, ..base_st }
                 } else {
-                    c.peer_addr.clone()
+                    base_st
                 }
+                let pcol = proto_color(c.proto, t)
+                let loc_txt = if !c.local_port.is_empty() { c.local_port.clone() } else { format_local_port(c.local_addr) }
                 let rx_txt = if c.has_bytes { fmt_rate_mbs(c.rx_mbs) } else { "—" }
                 let tx_txt = if c.has_bytes { fmt_rate_mbs(c.tx_mbs) } else { "—" }
-                let tt_txt = if c.has_bytes { fmt_mb(c.total_mb) } else { "—" }
 
                 v.col_ix(c.id, ui.Box { w: .Fill, h: .Fixed(stride), style: v.style(st) }) { mut v =>
                     if wide {
-                        let tr: [ui.GridTrack; 8] = [
+                        let tr: [ui.GridTrack; 9] = [
                             ui.GridTrack.Fixed { pt: 64.0 },
-                            ui.GridTrack.Fr { n: 1.25 },
-                            ui.GridTrack.Fr { n: 1.65 },
-                            ui.GridTrack.Fr { n: 1.15 },
-                            ui.GridTrack.Fixed { pt: 88.0 },
-                            ui.GridTrack.Fixed { pt: 86.0 },
-                            ui.GridTrack.Fixed { pt: 82.0 },
-                            ui.GridTrack.Fixed { pt: 34.0 }
+                            ui.GridTrack.Fixed { pt: 92.0 },
+                            ui.GridTrack.Fr { n: 1.05 },
+                            ui.GridTrack.Fr { n: 2.0 },
+                            ui.GridTrack.Fixed { pt: 66.0 },
+                            ui.GridTrack.Fixed { pt: 84.0 },
+                            ui.GridTrack.Fixed { pt: 78.0 },
+                            ui.GridTrack.Fixed { pt: 74.0 },
+                            ui.GridTrack.Fixed { pt: 30.0 }
                         ]
                         v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tr) { mut v =>
                             v.row("prc", ui.Box { w: .Fill, h: .Fill, gap: 5.0, align: .Center }) { mut v =>
                                 swatch_dot(mut v, "d", pcol, 6.0, true)
                                 hero.text(mut v, "p", c.proto, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, color: .Some(pcol) })
                             }
+                            draw_conn_scope_cell(mut v, c.scope, t)
                             draw_conn_owner_cell(mut v, c, t)
-                            v.row("rmc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
-                                hero.text(mut v, "rm", remote_txt, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
-                            }
+                            draw_conn_remote_cell(mut v, c, t)
                             v.row("lcc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
-                                hero.text(mut v, "lc", c.local_addr, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                                hero.text(mut v, "lc", loc_txt, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                             }
                             draw_conn_state_cell(mut v, c.state, t)
                             v.row("rxc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "rx", rx_txt, !c.has_bytes, t) }
@@ -233,23 +292,21 @@ pub fn draw_net_conns_table(
                     } else {
                         let tr: [ui.GridTrack; 6] = [
                             ui.GridTrack.Fixed { pt: 58.0 },
-                            ui.GridTrack.Fr { n: 1.15 },
-                            ui.GridTrack.Fr { n: 1.75 },
-                            ui.GridTrack.Fixed { pt: 82.0 },
-                            ui.GridTrack.Fixed { pt: 74.0 },
-                            ui.GridTrack.Fixed { pt: 34.0 }
+                            ui.GridTrack.Fixed { pt: 88.0 },
+                            ui.GridTrack.Fr { n: 1.0 },
+                            ui.GridTrack.Fr { n: 1.9 },
+                            ui.GridTrack.Fixed { pt: 76.0 },
+                            ui.GridTrack.Fixed { pt: 30.0 }
                         ]
                         v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tr) { mut v =>
                             v.row("prc", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
                                 swatch_dot(mut v, "d", pcol, 6.0, true)
                                 hero.text(mut v, "p", c.proto, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, color: .Some(pcol) })
                             }
+                            draw_conn_scope_cell(mut v, c.scope, t)
                             draw_conn_owner_cell(mut v, c, t)
-                            v.row("rmc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
-                                hero.text(mut v, "rm", remote_txt, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
-                            }
+                            draw_conn_remote_cell(mut v, c, t)
                             draw_conn_state_cell(mut v, c.state, t)
-                            v.row("ttc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "tt", tt_txt, !c.has_bytes, t) }
                             if c.pid > 0 {
                                 draw_row_menu_trigger(s, mut v, c.pid, t)
                             } else {

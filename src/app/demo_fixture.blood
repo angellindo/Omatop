@@ -160,32 +160,44 @@ pub fn sample_demo_snapshot() -> SystemSnapshot {
         apps
         net_conns: [
             NetConnEntry {
-                id: 1, proto: "TCP", state: "ESTAB", scope: .Outbound,
-                local_addr: "192.168.1.42:51234", peer_addr: "142.250.190.46:443",
+                id: 1, proto: "TCP", state: "ESTAB", scope: .Internet,
+                local_addr: "[2800:a4:1234::a9]:51234", peer_addr: "[2606:4700:4700::1111]:443",
+                local_port: ":51234", provider: "Cloudflare", friendly_addr: "2606:…:1111", remote_port: ":443", service: "HTTPS", is_v6: true,
                 pid: 4120, proc_name: "zen-bin", app_name: "Zen Browser", kind: .App,
                 rx_mbs: 3.1, tx_mbs: 0.42, total_mb: 820.0, has_bytes: true
             },
             NetConnEntry {
-                id: 2, proto: "UDP", state: "UNCONN", scope: .Outbound,
-                local_addr: "0.0.0.0:41641", peer_addr: "0.0.0.0:*",
+                id: 2, proto: "UDP", state: "UNCONN", scope: .LanVpn,
+                local_addr: "[fd7a:115c:a1e0::7]:41641", peer_addr: "[fd7a:115c:a1e0::12]:41641",
+                local_port: ":41641", provider: "Tailscale", friendly_addr: "fd7a:…:12", remote_port: ":41641", service: "VPN", is_v6: true,
                 pid: 0, proc_name: "System / root", app_name: "System / root", kind: .System,
                 has_bytes: false
             },
             NetConnEntry {
-                id: 3, proto: "TCP", state: "ESTAB", scope: .Outbound,
-                local_addr: "192.168.1.42:49102", peer_addr: "35.186.224.25:443",
+                id: 3, proto: "MPTCP", state: "ESTAB", scope: .Internet,
+                local_addr: "[2800:a4:1234::a9]:49102", peer_addr: "[2607:f8b0:4005:80b::200e]:443",
+                local_port: ":49102", provider: "Google", friendly_addr: "2607:…:200e", remote_port: ":443", service: "HTTPS", is_v6: true,
                 pid: 6102, proc_name: "spotify", app_name: "Spotify", kind: .App,
                 rx_mbs: 0.48, tx_mbs: 0.04, total_mb: 165.0, has_bytes: true
             },
             NetConnEntry {
-                id: 4, proto: "RAW", state: "UNCONN", scope: .Outbound,
+                id: 4, proto: "RAW", state: "UNCONN", scope: .Internet,
                 local_addr: "0.0.0.0:1", peer_addr: "1.1.1.1:0",
+                local_port: ":1", provider: "Cloudflare", friendly_addr: "1.1.1.1", remote_port: "", service: "ICMP", is_v6: false,
                 pid: 0, proc_name: "System / root", app_name: "System / root", kind: .System,
                 has_bytes: false
             },
             NetConnEntry {
-                id: 5, proto: "TCP", state: "LISTEN", scope: .Listen,
+                id: 5, proto: "TCP", state: "ESTAB", scope: .Local,
+                local_addr: "[::1]:49152", peer_addr: "[::1]:3780",
+                local_port: ":49152", provider: "localhost", friendly_addr: "::1", remote_port: ":3780", service: "", is_v6: true,
+                pid: 4120, proc_name: "zen-bin", app_name: "Zen Browser", kind: .App,
+                rx_mbs: 0.02, tx_mbs: 0.01, total_mb: 4.0, has_bytes: true
+            },
+            NetConnEntry {
+                id: 6, proto: "TCP", state: "LISTEN", scope: .Listen,
                 local_addr: "127.0.0.1:5432", peer_addr: "0.0.0.0:*",
+                local_port: ":5432", provider: "localhost", friendly_addr: "127.0.0.1", remote_port: ":5432", service: "Postgres", is_v6: false,
                 pid: 8821, proc_name: "postgres", app_name: "postgres", kind: .Container,
                 has_bytes: false
             }

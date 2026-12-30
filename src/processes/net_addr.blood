@@ -1,0 +1,304 @@
+/// Zero-cost friendly IPv4/IPv6 formatting, IPv4-mapped IPv6 unwrapping, 4-tier RFC/IANA
+/// scope classification (`Internet`, `LanVpn`, `Local`, `Listen`), known-provider prefixes,
+/// well-known port service labels, and one-time `/etc/hosts` parsing.
+/// Runs purely in memory (~nanoseconds per socket) with 0 extra processes and 0 DNS packets.
+namespace omatop
+
+@derive(Copy, Eq, Hash, Show)
+pub enum NetConnScope {
+    Internet
+    LanVpn
+    Local
+    Listen
+}
+
+pub struct SocketEndpoint {
+    pub proto: str
+    pub state: str
+    pub local_addr: str
+    pub peer_addr: str
+}
+
+pub struct FriendlyEndpoint {
+    pub provider: str = ""
+    pub addr: str = ""
+    pub port: str = ""
+    pub service: str = ""
+    pub is_v6: bool = false
+}
+
+pub fn is_outbound_scope(scope: NetConnScope) -> bool {
+    scope == .Internet || scope == .LanVpn
+}
+
+pub fn scope_label(scope: NetConnScope) -> str {
+    match scope {
+        .Internet => "Internet"
+        .LanVpn => "LAN / VPN"
+        .Local => "Local"
+        .Listen => "Listen"
+    }
+}
+
+pub fn is_wildcard_addr(addr: str) -> bool {
+    addr.is_empty()
+        || addr == "*:*"
+        || addr == "0.0.0.0:*"
+        || addr == "[::]:*"
+        || addr == "[::0]:*"
+        || addr == "*:0"
+        || addr == "0.0.0.0:0"
+        || addr == "[::]:0"
+}
+
+priv fn strip_zone(host: str) -> (str, str) {
+    let pos_res = try host.find("%")
+    if pos_res is .Ok(idx) {
+        (host[0..idx].clone(), host[(idx + 1)..host.len()].clone())
+    } else {
+        (host.clone(), "")
+    }
+}
+
+/// Split `addr` into `(host, port, is_ipv6)`, automatically unwrapping IPv4-mapped IPv6 (`::ffff:a.b.c.d`).
+pub fn split_host_port(addr: str) -> (str, str, bool) {
+    let trimmed = addr.trim()
+    if trimmed.is_empty() { return ("", "", false) }
+    let raw_host = trimmed.clone()
+    let port = ""
+    if trimmed.starts_with("[") {
+        let br_res = try trimmed.find("]")
+        if br_res is .Ok(bi) {
+            raw_host = trimmed[1..bi].clone()
+            if bi + 2 <= trimmed.len() && trimmed.byte(bi + 1) == 58 {
+                port = trimmed[(bi + 2)..trimmed.len()].clone()
+            }
+        }
+    } else {
+        let idx = trimmed.len()
+        while idx > 0 {
+            idx -= 1
+            if trimmed.byte(idx) == 58 {
+                raw_host = trimmed[0..idx].clone()
+                port = trimmed[(idx + 1)..trimmed.len()].clone()
+                break
+            }
+        }
+    }
+
+    // Unwrap dual-stack IPv4-mapped IPv6 (`::ffff:162.125.19.131` -> `162.125.19.131`)
+    let low = raw_host.lower()
+    if low.starts_with("::ffff:") && raw_host.len() > 7 {
+        let mapped = raw_host[7..raw_host.len()].clone()
+        if mapped.contains(".") {
+            return (mapped, port, false)
+        }
+    }
+    let is_v6 = raw_host.contains(":")
+    (raw_host, port, is_v6)
+}
+
+priv fn parse_ipv4_prefix2(host: str) -> Option<(u64, u64)> {
+    let d1_res = try host.find(".")
+    let .Ok(i1) = d1_res else { return .None }
+    let o1 = parse_u64_opt(host[0..i1].clone()) ?? return .None
+    let rest = host[(i1 + 1)..host.len()].clone()
+    let d2_res = try rest.find(".")
+    let .Ok(i2) = d2_res else { return .None }
+    let o2 = parse_u64_opt(rest[0..i2].clone()) ?? return .None
+    .Some((o1, o2))
+}
+
+priv fn is_loopback_host(host: str, zone: str) -> bool {
+    if zone == "lo" { return true }
+    let low = host.lower()
+    low == "::1" || low == "0:0:0:0:0:0:0:1" || low.starts_with("127.")
+}
+
+pub fn is_loopback_addr(addr: str) -> bool {
+    let (host_z, _, _) = split_host_port(addr)
+    let (host, zone) = strip_zone(host_z)
+    is_loopback_host(host, zone)
+}
+
+priv fn is_ipv4_lan_or_vpn(host: str) -> bool {
+    if host == "255.255.255.255" { return true }
+    let .Some((o1, o2)) = parse_ipv4_prefix2(host) else { return false }
+    if o1 == 10 { return true }
+    if o1 == 172 && o2 >= 16 && o2 <= 31 { return true }
+    if o1 == 192 && o2 == 168 { return true }
+    if o1 == 100 && o2 >= 64 && o2 <= 127 { return true } // Tailscale / CGNAT
+    if o1 == 169 && o2 == 254 { return true }             // Link-local
+    if o1 >= 224 && o1 <= 239 { return true }             // Multicast
+    false
+}
+
+priv fn is_ipv6_lan_or_vpn(low: str) -> bool {
+    low.starts_with("fe80:")
+        || low.starts_with("fe9")
+        || low.starts_with("fea")
+        || low.starts_with("feb")
+        || low.starts_with("fc")
+        || low.starts_with("fd")
+        || low.starts_with("ff")
+}
+
+/// Classify a socket into 4 clear scopes: `.Internet`, `.LanVpn`, `.Local`, or `.Listen`.
+pub fn socket_scope(ep: SocketEndpoint) -> NetConnScope {
+    if ep.state == "LISTEN" { return .Listen }
+    if is_wildcard_addr(ep.peer_addr) {
+        if is_loopback_addr(ep.local_addr) { return .Local }
+        if ep.proto == "UDP" || ep.proto == "RAW" || ep.proto == "SCTP" { return .LanVpn }
+        return .Listen
+    }
+    let (host_z, _, is_v6) = split_host_port(ep.peer_addr)
+    let (host, zone) = strip_zone(host_z)
+    if is_loopback_host(host, zone) { return .Local }
+    if is_v6 {
+        if is_ipv6_lan_or_vpn(host.lower()) { .LanVpn } else { .Internet }
+    } else {
+        if is_ipv4_lan_or_vpn(host) { .LanVpn } else { .Internet }
+    }
+}
+
+/// Pure parser for `/etc/hosts` (loaded once on startup; skips loopback aliases).
+pub fn parse_etc_hosts(text: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        let parts = split_ws(line)
+        if parts.len() < 2 { continue }
+        let ip = parts[0].lower()
+        let name = parts[1].clone()
+        if name.starts_with("#") || ip.starts_with("127.") || ip == "::1" || name == "localhost" {
+            continue
+        }
+        let _ = out.insert(ip, name)
+    }
+    out
+}
+
+priv fn known_provider(host: str, zone: str, is_v6: bool, hosts_map: Map<str, str>) -> str {
+    if is_loopback_host(host, zone) { return "localhost" }
+    let low = host.lower()
+    let etc_opt: Option<str> = try hosts_map.get(low)
+    if etc_opt is .Some(hn) { return hn }
+
+    if is_v6 {
+        if low.starts_with("fd7a:115c:a1e0:") { return "Tailscale" }
+        if low.starts_with("fe80:") { return "Link-local" }
+        if low.starts_with("ff") { return "Multicast" }
+        if low.starts_with("fc") || low.starts_with("fd") { return "Private LAN" }
+        if low.starts_with("2606:4700:") { return "Cloudflare" }
+        if low.starts_with("2607:f8b0:") || low.starts_with("2a00:1450:") { return "Google" }
+        if low.starts_with("2620:fe:") { return "Quad9" }
+        if low.starts_with("2606:2800:") { return "Fastly" }
+        if low.starts_with("2600:9000:") { return "CloudFront" }
+        if low.starts_with("2600:1f") || low.starts_with("2a05:d0") { return "AWS" }
+        if low.starts_with("2603:10") || low.starts_with("2a01:111:") { return "Microsoft" }
+        if low.starts_with("2a03:2880:") { return "Meta" }
+        return ""
+    }
+
+    if low == "1.1.1.1" || low == "1.0.0.1" { return "Cloudflare" }
+    if low == "8.8.8.8" || low == "8.8.4.4" { return "Google" }
+    if low == "9.9.9.9" || low.starts_with("149.112.112.") { return "Quad9" }
+    let .Some((o1, o2)) = parse_ipv4_prefix2(low) else { return "" }
+    if o1 == 100 && o2 >= 64 && o2 <= 127 { return "Tailscale" }
+    if o1 == 104 && o2 >= 16 && o2 <= 31 { return "Cloudflare" }
+    if o1 == 172 && o2 >= 64 && o2 <= 71 { return "Cloudflare" }
+    if o1 == 162 && (o2 == 158 || o2 == 159) { return "Cloudflare" }
+    if (o1 == 142 && (o2 == 250 || o2 == 251)) || (o1 == 172 && o2 == 217) || (o1 == 216 && o2 == 58) { return "Google" }
+    if (o1 == 140 && o2 == 82) || (o1 == 185 && o2 == 199) { return "GitHub" }
+    if o1 == 169 && o2 == 254 { return "Link-local" }
+    if o1 >= 224 && o1 <= 239 { return "Multicast" }
+    ""
+}
+
+/// Compact a long IPv6 address with middle-ellipsis while keeping its prefix and final segment legible.
+pub fn compact_ipv6(host: str, short_prefix: bool) -> str {
+    if host.len() <= 14 { return host.clone() }
+    let segs: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..host.len() {
+        if host.byte(i) == 58 { // ':'
+            if i > start { segs.push(host[start..i].clone()) }
+            start = i + 1
+        }
+    }
+    if start < host.len() { segs.push(host[start..host.len()].clone()) }
+    if segs.len() < 2 { return host.clone() }
+    let first = segs[0]
+    let last = segs[segs.len() - 1]
+    if !short_prefix && segs.len() >= 3 && first.len() + segs[1].len() <= 8 {
+        "${first}:${segs[1]}:…:${last}"
+    } else {
+        "${first}:…:${last}"
+    }
+}
+
+pub fn port_service_label(proto: str, port: str) -> str {
+    if proto == "RAW" || proto == "ICMP" { return "ICMP" }
+    match port {
+        "443" => if proto == "UDP" { "QUIC" } else { "HTTPS" }
+        "80" => "HTTP"
+        "53" => "DNS"
+        "853" => "DoT"
+        "22" => "SSH"
+        "5353" => "mDNS"
+        "123" => "NTP"
+        "41641" | "51820" => "VPN"
+        "5432" => "Postgres"
+        "6379" => "Redis"
+        "3306" => "MySQL"
+        "67" | "68" | "546" | "547" => "DHCP"
+        "587" | "465" | "993" => "Mail"
+        _ => ""
+    }
+}
+
+/// Extract compact `:port` for the `Local` column so `Remote destination` has full breathing room.
+pub fn format_local_port(local_addr: str) -> str {
+    let (_, port, _) = split_host_port(local_addr)
+    if !port.is_empty() && port != "*" && port != "0" { ":$port" } else { local_addr.clone() }
+}
+
+/// Build the zero-cost friendly display components for a socket's destination endpoint.
+pub fn format_friendly_endpoint(
+    ep: SocketEndpoint,
+    hosts_map: Map<str, str>,
+) -> FriendlyEndpoint {
+    let target = if is_wildcard_addr(ep.peer_addr) { ep.local_addr.clone() } else { ep.peer_addr.clone() }
+    let (host_z, port, is_v6) = split_host_port(target)
+    let (host, zone) = strip_zone(host_z)
+    let service = port_service_label(ep.proto, port)
+    let port_disp = if !port.is_empty() && port != "*" && port != "0" { ":$port" } else { "" }
+
+    if host == "*" || host == "0.0.0.0" || host == "::" || host == "::0" {
+        return FriendlyEndpoint {
+            provider: ""
+            addr: "Any"
+            port: port_disp
+            service
+            is_v6
+        }
+    }
+
+    let provider = known_provider(host, zone, is_v6, hosts_map)
+    let addr = if provider == "Link-local" && !zone.is_empty() {
+        zone.clone()
+    } else if is_v6 {
+        compact_ipv6(host, !provider.is_empty())
+    } else {
+        host.clone()
+    }
+
+    FriendlyEndpoint {
+        provider
+        addr
+        port: port_disp
+        service
+        is_v6
+    }
+}

@@ -108,13 +108,38 @@ test "per-process /proc/<pid>/io, real user@1000 cgroup names, per-socket ss par
     assert(socks_t1.len() == 8)
     assert(socket_port_hint("TCP", "127.0.0.1:3780", "127.0.0.1:49152") == "TCP :3780")
 
-    // Verify outbound vs loopback vs listen classification across all protocols
-    assert(socket_scope(SocketEndpoint { proto: "TCP", state: "ESTAB", local_addr: "192.168.1.42:55110", peer_addr: "104.18.11.66:443" }) == .Outbound)
-    assert(socket_scope(SocketEndpoint { proto: "TCP", state: "ESTAB", local_addr: "127.0.0.1:3780", peer_addr: "127.0.0.1:49152" }) == .Loopback)
+    // Verify 4-tier scope classification across IPv4, IPv6, IPv4-mapped IPv6, LAN/VPN, Local, and Listen
+    assert(socket_scope(SocketEndpoint { proto: "TCP", state: "ESTAB", local_addr: "192.168.1.42:55110", peer_addr: "104.18.11.66:443" }) == .Internet)
+    assert(socket_scope(SocketEndpoint { proto: "TCP", state: "ESTAB", local_addr: "[::ffff:192.168.1.42]:48812", peer_addr: "[::ffff:162.125.19.131]:443" }) == .Internet)
+    assert(socket_scope(SocketEndpoint { proto: "UDP", state: "UNCONN", local_addr: "[fd7a:115c:a1e0::7]:41641", peer_addr: "[fd7a:115c:a1e0::12]:41641" }) == .LanVpn)
+    assert(socket_scope(SocketEndpoint { proto: "UDP", state: "UNCONN", local_addr: "0.0.0.0:41641", peer_addr: "0.0.0.0:*" }) == .LanVpn)
+    assert(socket_scope(SocketEndpoint { proto: "TCP", state: "ESTAB", local_addr: "127.0.0.1:3780", peer_addr: "127.0.0.1:49152" }) == .Local)
+    assert(socket_scope(SocketEndpoint { proto: "UDP", state: "UNCONN", local_addr: "127.0.0.53%lo:53", peer_addr: "0.0.0.0:*" }) == .Local)
     assert(socket_scope(SocketEndpoint { proto: "TCP", state: "LISTEN", local_addr: "127.0.0.1:5432", peer_addr: "0.0.0.0:*" }) == .Listen)
-    assert(socket_scope(SocketEndpoint { proto: "UDP", state: "UNCONN", local_addr: "0.0.0.0:41641", peer_addr: "0.0.0.0:*" }) == .Outbound)
-    assert(socket_scope(SocketEndpoint { proto: "UDP", state: "UNCONN", local_addr: "127.0.0.53%lo:53", peer_addr: "0.0.0.0:*" }) == .Loopback)
-    assert(socket_scope(SocketEndpoint { proto: "RAW", state: "UNCONN", local_addr: "0.0.0.0:1", peer_addr: "1.1.1.1:0" }) == .Outbound)
+    assert(socket_scope(SocketEndpoint { proto: "RAW", state: "UNCONN", local_addr: "0.0.0.0:1", peer_addr: "1.1.1.1:0" }) == .Internet)
+
+    // Verify zero-cost friendly IPv6 formatting, ::ffff: unwrapping, /etc/hosts lookup, and provider/service labels
+    let hosts = parse_etc_hosts("# comment\n127.0.0.1 localhost\n192.168.1.10 homelab-nas\nfd00::5 omarchy-box\n")
+    let fe_cf = format_friendly_endpoint(SocketEndpoint { proto: "TCP", state: "ESTAB", local_addr: "[2800::1]:51234", peer_addr: "[2606:4700:4700::1111]:443" }, hosts)
+    assert(fe_cf.provider == "Cloudflare")
+    assert(fe_cf.addr == "2606:…:1111")
+    assert(fe_cf.port == ":443")
+    assert(fe_cf.service == "HTTPS")
+    assert(fe_cf.is_v6)
+
+    let fe_mapped = format_friendly_endpoint(SocketEndpoint { proto: "TCP", state: "ESTAB", local_addr: "[::ffff:192.168.1.42]:48812", peer_addr: "[::ffff:162.125.19.131]:443" }, hosts)
+    assert(fe_mapped.addr == "162.125.19.131")
+    assert(!fe_mapped.is_v6)
+    assert(fe_mapped.service == "HTTPS")
+
+    let fe_ll = format_friendly_endpoint(SocketEndpoint { proto: "UDP", state: "UNCONN", local_addr: "[::]:5353", peer_addr: "[fe80::1a2b:3c4d:5e6f:7890%wlp3s0]:5353" }, hosts)
+    assert(fe_ll.provider == "Link-local")
+    assert(fe_ll.addr == "wlp3s0")
+    assert(fe_ll.service == "mDNS")
+
+    let fe_hosts = format_friendly_endpoint(SocketEndpoint { proto: "TCP", state: "ESTAB", local_addr: "192.168.1.42:50000", peer_addr: "192.168.1.10:22" }, hosts)
+    assert(fe_hosts.provider == "homelab-nas")
+    assert(fe_hosts.service == "SSH")
 
     let empty_rx: Map<str, u64> = Map.new()
     let empty_tx: Map<str, u64> = Map.new()
@@ -133,12 +158,12 @@ test "per-process /proc/<pid>/io, real user@1000 cgroup names, per-socket ss par
 
     // Verify unattributed root/system outbound sockets (TCP, UDP, RAW, MPTCP) are preserved in NetConnEntry
     let snap = sample_demo_snapshot()
-    let conns1 = build_net_conn_entries(socks_t1.view_of(), snap.procs.view_of(), empty_rx, empty_tx, 1.0)
+    let conns1 = build_net_conn_entries(socks_t1.view_of(), snap.procs.view_of(), empty_rx, empty_tx, hosts, 1.0)
     assert(conns1.len() == 8)
     let outbound_cnt: u64 = 0
     let unattr_outbound: u64 = 0
     for c in conns1 {
-        if c.scope == .Outbound {
+        if is_outbound_scope(c.scope) {
             outbound_cnt += 1
             if c.pid == 0 { unattr_outbound += 1 }
         }

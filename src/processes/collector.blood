@@ -96,6 +96,8 @@ pub struct ProcTracker {
     pub prev_total_jiffies: u64 = 0
     pub uid_cache: Map<u64, str> = Map.new()
     pub uid_loaded: bool = false
+    pub hosts_cache: Map<str, str> = Map.new()
+    pub hosts_loaded: bool = false
 }
 
 pub fn proc_kind_label(k: ProcKind) -> str {
@@ -485,6 +487,13 @@ priv fn load_uid_map(mut tr: ProcTracker) needs { std.sys.Fs } {
     }
 }
 
+priv fn load_hosts_map(mut tr: ProcTracker) needs { std.sys.Fs } {
+    if tr.hosts_loaded { return }
+    tr.hosts_loaded = true
+    let txt = read_file_trimmed("/etc/hosts") ?? return
+    tr.hosts_cache = parse_etc_hosts(txt)
+}
+
 priv struct PidNetAgg {
     pub delta_rx_b: u64 = 0
     pub delta_tx_b: u64 = 0
@@ -568,12 +577,13 @@ pub fn aggregate_sockets_by_pid(
 }
 
 /// Build the full list of live network connections (all protocols, including `root`/system sockets
-/// with no visible PID) with per-socket live RX/TX rates and resolved process metadata.
+/// with no visible PID) with zero-cost friendly IPv6/IPv4 labels, 4-tier scope, and live RX/TX rates.
 pub fn build_net_conn_entries(
     sockets: [ParsedSocket],
     procs: [ProcEntry],
     prev_sock_rx: Map<str, u64>,
     prev_sock_tx: Map<str, u64>,
+    hosts_map: Map<str, str>,
     dt_sec: f64,
 ) -> Vec<NetConnEntry> {
     let pid_to_idx: Map<u64, u64> = Map.new()
@@ -614,6 +624,16 @@ pub fn build_net_conn_entries(
             }
         }
 
+        let fe = format_friendly_endpoint(
+            SocketEndpoint {
+                proto: sk.proto.clone()
+                state: sk.state.clone()
+                local_addr: sk.local_addr.clone()
+                peer_addr: sk.peer_addr.clone()
+            },
+            hosts_map,
+        )
+
         out.push(NetConnEntry {
             id: next_id
             proto: sk.proto.clone()
@@ -621,6 +641,12 @@ pub fn build_net_conn_entries(
             scope: sk.scope
             local_addr: sk.local_addr.clone()
             peer_addr: sk.peer_addr.clone()
+            local_port: format_local_port(sk.local_addr)
+            provider: fe.provider
+            friendly_addr: fe.addr
+            remote_port: fe.port
+            service: fe.service
+            is_v6: fe.is_v6
             pid
             proc_name
             app_name
@@ -642,6 +668,7 @@ pub fn collect_procs_snapshot(
     dt_sec: f64,
 ) -> (Vec<ProcEntry>, Vec<NetConnEntry>, bool) needs { std.sys.Fs, std.sys.Process } {
     load_uid_map(mut tr)
+    load_hosts_map(mut tr)
     let out: Vec<ProcEntry> = []
     let entries = match try std.sys.Fs.list("/proc") {
         .Ok(e) => e
@@ -820,6 +847,7 @@ pub fn collect_procs_snapshot(
         out.view_of(),
         tr.prev_sock_rx,
         tr.prev_sock_tx,
+        tr.hosts_cache,
         dt_sec,
     )
 

@@ -64,6 +64,7 @@ pub enum TipId {
     TabNetConns
     NetOutboundOnly
     ColProto
+    ColScope
     ColRemote
     ColLocal
     DiskActiveOnly
@@ -149,8 +150,9 @@ pub fn tip_text(id: TipId) -> str {
         .TabNetConns => "Connections: lists every individual network socket leaving the machine, including system and root-owned sockets."
         .NetOutboundOnly => "Shows only connections leaving this machine, hiding loopback (localhost) and passive listening sockets."
         .ColProto => "Protocol: transport or IP protocol used by the socket (TCP, UDP, RAW/ICMP, MPTCP, or SCTP)."
-        .ColRemote => "Remote Endpoint: destination IP address and port outside this machine (or bound external datagram address for UDP/RAW)."
-        .ColLocal => "Local Endpoint: local IP address and ephemeral or service port opened on this machine."
+        .ColScope => "Scope: Internet leaves to the public web, LAN / VPN reaches your local network or VPN, Local stays on this machine, and Listen waits for incoming connections."
+        .ColRemote => "Remote Destination: friendly provider or network label, compact IPv4/IPv6 address, port, and service. Open process details for full raw IPv6."
+        .ColLocal => "Local Port: ephemeral or service port opened on this machine for the socket."
         .DiskActiveOnly => "Filters the list to show only processes with live physical disk read or write activity."
         .NetActiveOnly => "Filters the list to show only processes with active network traffic or open connections."
         .BatDrawerTitle => "Battery & Power: all available measurements from power_supply, hwmon, powercap, and UPower."

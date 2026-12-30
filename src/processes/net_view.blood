@@ -82,7 +82,7 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
 
     let outbound_conns: u64 = 0
     for c in s.snapshot.net_conns {
-        if c.scope == .Outbound { outbound_conns += 1 }
+        if is_outbound_scope(c.scope) { outbound_conns += 1 }
     }
 
     let active_procs: u64 = 0
@@ -183,14 +183,15 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
             let tbl_title = if is_conns_mode { "Network connections" } else { "Per-process network usage" }
             let tbl_tip = if is_conns_mode { TipId.TabNetConns } else { TipId.TabNet }
             let tbl_cnt = if is_conns_mode { "${conns.len()} of ${s.snapshot.net_conns.len()}" } else { "${items.len()} of ${src.len()}" }
-            let search_ph = if is_conns_mode { "Filter IP, port, proto..." } else { "Filter process or port..." }
+            let search_ph = if is_conns_mode { "Filter IP, provider, port..." } else { "Filter process or port..." }
+            let out_icon: hero.theme.IconName = if s.net_outbound_only { .ArrowUpRight } else { .Globe }
             if wide_tb {
                 v.row("nt_tb", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     tip_text_label(s, mut v, "nt_t", tbl_title, tbl_tip, t, true)
                     hero.text(mut v, "nt_cnt", tbl_cnt, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                     hero.tabs(mut v, "nt_mode", mode_items, mode_idx, t, hero.Tabs { size: .Sm }) { nav => .SetNetMode { nav } }
                     if is_conns_mode {
-                        hero.toggle_button(mut v, "nt_out", "Outbound only", s.net_outbound_only, t, hero.Button { size: .Sm }, .ToggleNetOutboundOnly)
+                        hero.toggle_button(mut v, "nt_out", "Outbound only", s.net_outbound_only, t, hero.Button { size: .Sm, icon: .Some(out_icon), color: .Accent }, .ToggleNetOutboundOnly)
                         hero.hover_target(mut v, s.active_tip == .Some(.NetOutboundOnly)) { e => .HoverTip { tip: .NetOutboundOnly, event: e } }
                     } else {
                         hero.toggle_button(mut v, "nt_act", "Traffic only", s.net_active_only, t, hero.Button { size: .Sm }, .ToggleNetActiveOnly)
@@ -212,7 +213,7 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
                     v.row("r2", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                         hero.tabs(mut v, "nt_mode", mode_items, mode_idx, t, hero.Tabs { size: .Sm }) { nav => .SetNetMode { nav } }
                         if is_conns_mode {
-                            hero.toggle_button(mut v, "nt_out", "Outbound only", s.net_outbound_only, t, hero.Button { size: .Sm }, .ToggleNetOutboundOnly)
+                            hero.toggle_button(mut v, "nt_out", "Outbound only", s.net_outbound_only, t, hero.Button { size: .Sm, icon: .Some(out_icon), color: .Accent }, .ToggleNetOutboundOnly)
                         } else {
                             hero.toggle_button(mut v, "nt_act", "Traffic only", s.net_active_only, t, hero.Button { size: .Sm }, .ToggleNetActiveOnly)
                         }
@@ -275,7 +276,7 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
             hero.text(
                 mut v,
                 "net_note",
-                "Lists all TCP, UDP, RAW (ICMP), MPTCP & SCTP sockets via ss -tuwMSinpa (IPv4/IPv6). Other users' PIDs show as System / root unless run with CAP_SYS_PTRACE.",
+                "TCP, UDP, RAW, MPTCP & SCTP via ss -tuwMSinpa (0 DNS queries; uses static prefixes & /etc/hosts). Other users' PIDs show as System / root unless run with CAP_SYS_PTRACE.",
                 t,
                 hero.Text { size: t.font_xs, muted: true },
             )

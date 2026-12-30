@@ -597,7 +597,7 @@ pub fn draw_origin_selector_trigger(s: Model, mut v: ui.View<Msg>, t: hero.theme
 priv fn count_conns_by_filter(conns: [NetConnEntry], s: Model, f: ProcKindFilter) -> u64 {
     let n: u64 = 0
     for c in conns {
-        if s.net_outbound_only && c.scope != .Outbound { continue }
+        if s.net_outbound_only && !is_outbound_scope(c.scope) { continue }
         if !conn_matches_filter(c, f) || !conn_matches_query(c, s.search_query) { continue }
         n += 1
     }

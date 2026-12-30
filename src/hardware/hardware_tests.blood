@@ -1,4 +1,4 @@
-/// Co-located tests for Hardware thermal sensor summarization and bogus-probe filtering.
+/// Co-located tests for Hardware thermal sensor summarization and physical vs virtual network classification.
 namespace omatop
 
 test "summarize_temps aggregates raw SMC probes and filters disconnected sensors" {
@@ -15,14 +15,27 @@ test "summarize_temps aggregates raw SMC probes and filters disconnected sensors
         TempSensor { name: "Ts0S", chip: "applesmc", temp_c: 35.0 }
     ]
     let summary = summarize_temps(raw.view_of())
-    // Expect 5 distinct zones: CPU (68.5), GPU (44.0), Disco NVMe (32.0), Batería (31.0), Chasis / Palma (35.0)
+    // Expect 5 distinct zones: CPU (68.5), GPU (44.0), NVMe SSD (32.0), Battery (31.0), Chassis / Palm (35.0)
     assert(summary.len() == 5)
     let found_cpu = for t in summary {
         if t.name == "CPU" { assert(t.temp_c == 68.5); break true }
     } else { false }
     assert(found_cpu)
     let found_palm = for t in summary {
-        if t.name == "Chasis / Palma" { assert(t.temp_c == 35.0); break true }
+        if t.name == "Chassis / Palm" { assert(t.temp_c == 35.0); break true }
     } else { false }
     assert(found_palm)
+}
+
+test "is_virtual_iface_name separates physical NICs from virtual tunnels and bridges" {
+    assert(!is_virtual_iface_name("wlp3s0"))
+    assert(!is_virtual_iface_name("wlan0"))
+    assert(!is_virtual_iface_name("enp0s31f6"))
+    assert(!is_virtual_iface_name("eth0"))
+    assert(is_virtual_iface_name("tailscale0"))
+    assert(is_virtual_iface_name("docker0"))
+    assert(is_virtual_iface_name("br-02a77034aace"))
+    assert(is_virtual_iface_name("veth9a1b2c"))
+    assert(is_virtual_iface_name("wg0"))
+    assert(is_virtual_iface_name("tun0"))
 }

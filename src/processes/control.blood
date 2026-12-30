@@ -49,17 +49,17 @@ pub fn send_process_signal(pid: u64, name: str, sig: ProcessSignal) -> ControlRe
     match run_res {
         .Some(_) => {
             let verb = match sig {
-                .Terminate => "Cierre solicitado"
-                .Stop => "Proceso pausado"
-                .Continue => "Proceso reanudado"
-                .Kill => "Cierre forzado"
+                .Terminate => "Close requested"
+                .Stop => "Process paused"
+                .Continue => "Process resumed"
+                .Kill => "Force killed"
             }
             ControlResult { ok: true, title: "$verb: $name", detail: "PID $pid (${signal_label(sig)})" }
         }
         .None => ControlResult {
             ok: false
-            title: "No se pudo señalar a $name"
-            detail: "PID $pid requiere permisos o ya finalizó."
+            title: "Could not signal $name"
+            detail: "PID $pid requires elevated permissions or already exited."
         }
     }
 }
@@ -72,11 +72,11 @@ pub fn clamp_nice(val: i32) -> i32 {
 
 pub fn nice_description(ni: i32) -> str {
     let signed = if ni > 0 { "+$ni" } else { "$ni" }
-    if ni <= -10 { return "$signed · Muy alta" }
-    if ni < 0 { return "$signed · Alta" }
+    if ni <= -10 { return "$signed · Very High" }
+    if ni < 0 { return "$signed · High" }
     if ni == 0 { return "0 · Normal" }
-    if ni <= 10 { return "$signed · Baja" }
-    "$signed · 2do plano"
+    if ni <= 10 { return "$signed · Low" }
+    "$signed · Background"
 }
 
 pub fn set_process_priority(pid: u64, name: str, nice: i32) -> ControlResult needs { std.sys.Process } {
@@ -88,16 +88,16 @@ pub fn set_process_priority(pid: u64, name: str, nice: i32) -> ControlResult nee
     match run_res {
         .Some(_) => ControlResult {
             ok: true
-            title: "Prioridad actualizada: $name"
+            title: "Priority updated: $name"
             detail: "PID $pid -> ${nice_description(clamped)}"
         }
         .None => {
             let hint = if clamped < 0 {
-                "Valores negativos (< 0) requieren permisos elevados (Polkit/root) en Linux."
+                "Negative nice values (< 0) require elevated permissions (Polkit/root) on Linux."
             } else {
-                "El proceso ya terminó o pertenece a otro usuario."
+                "The process already exited or belongs to another user."
             }
-            ControlResult { ok: false, title: "No se pudo cambiar prioridad de $name", detail: hint }
+            ControlResult { ok: false, title: "Could not change priority for $name", detail: hint }
         }
     }
 }

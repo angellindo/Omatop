@@ -16,16 +16,16 @@ pub fn draw_memory_card(s: Model, mut v: ui.View<Msg>) {
 
     hero.card(mut v, "mem_card", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
         v.row("mem_head", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
-            hero.hero_icon(mut v, "ico", .Layers, 15.0, t.accent, "Memoria")
-            tip_text_label(s, mut v, "ram_t", "Memoria", .RamTitle, t, true)
+            hero.hero_icon(mut v, "ico", .Layers, 15.0, t.accent, "Memory")
+            tip_text_label(s, mut v, "ram_t", "Memory", .RamTitle, t, true)
             v.spacer("sp", .Fill, .Hug)
-            hero.chip(mut v, "avail_chip", "${(avail_pct * 100.0 + 0.5).to_u64()}% disponible", t, hero.Chip { color: tone, size: .Sm })
+            hero.chip(mut v, "avail_chip", "${(avail_pct * 100.0 + 0.5).to_u64()}% available", t, hero.Chip { color: tone, size: .Sm })
         }
 
         v.row("mem_hero", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
             hero.heading(mut v, "avail_big", fmt_kb_gb(m.available_kb), t, .H2)
-            tip_text_label(s, mut v, "avail_lbl", "disponibles", .RamAvailable, t, false)
-            hero.text(mut v, "tot_lbl", "de ${fmt_kb_gb(m.total_kb)}", t, hero.Text { size: t.font_xs, muted: true })
+            tip_text_label(s, mut v, "avail_lbl", "available", .RamAvailable, t, false)
+            hero.text(mut v, "tot_lbl", "of ${fmt_kb_gb(m.total_kb)}", t, hero.Text { size: t.font_xs, muted: true })
         }
 
         stacked_bar_rgba(mut v, "ram_stacked", apps_pct, t.accent, cache_pct, cache_rgba, 9.0, t)
@@ -42,14 +42,14 @@ pub fn draw_memory_card(s: Model, mut v: ui.View<Msg>) {
             v.col("t_cache", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets { top: 6.0, left: 8.0, right: 8.0, bottom: 6.0 }, style: v.style(inset_style(t)) }) { mut v =>
                 v.row("lh", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
                     swatch_dot(mut v, "sw", cache_rgba, 8.0, false)
-                    tip_text_label(s, mut v, "l", "Caché", .RamCache, t, false)
+                    tip_text_label(s, mut v, "l", "Cache", .RamCache, t, false)
                 }
                 hero.text(mut v, "v", fmt_kb_gb(cache_kb), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
             }
             v.col("t_free", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets { top: 6.0, left: 8.0, right: 8.0, bottom: 6.0 }, style: v.style(inset_style(t)) }) { mut v =>
                 v.row("lh", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
                     swatch_dot(mut v, "sw", t.surface_tertiary, 8.0, false)
-                    tip_text_label(s, mut v, "l", "Libre", .RamFree, t, false)
+                    tip_text_label(s, mut v, "l", "Free", .RamFree, t, false)
                 }
                 hero.text(mut v, "v", fmt_kb_gb(m.free_kb), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
             }

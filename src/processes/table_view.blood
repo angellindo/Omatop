@@ -51,7 +51,7 @@ pub fn draw_row_menu_trigger(
         hero.button_with_target(
             mut v,
             "act",
-            "Acciones",
+            "Actions",
             t,
             hero.Button {
                 variant: if open { .Secondary } else { .Ghost }
@@ -160,9 +160,9 @@ priv fn draw_table_header_row(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme
                     ui.GridTrack.Fixed { pt: 36.0 }
                 ]
                 v.grid("th", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
-                    draw_sort_header(s, mut v, "h_app", "Aplicación", .Name, .TabApps, false, t)
-                    draw_sort_header(s, mut v, "h_org", "Origen", .Origin, .ColOrigin, false, t)
-                    draw_sort_header(s, mut v, "h_st", "Estado", .State, .ColState, false, t)
+                    draw_sort_header(s, mut v, "h_app", "Application", .Name, .TabApps, false, t)
+                    draw_sort_header(s, mut v, "h_org", "Origin", .Origin, .ColOrigin, false, t)
+                    draw_sort_header(s, mut v, "h_st", "State", .State, .ColState, false, t)
                     draw_sort_header(s, mut v, "h_cpu", "CPU %", .Cpu, .ColCpu, true, t)
                     draw_sort_header(s, mut v, "h_ram", "RAM", .Ram, .ColRes, true, t)
                     draw_sort_header(s, mut v, "h_ni", "NI", .Nice, .ColNice, true, t)
@@ -177,8 +177,8 @@ priv fn draw_table_header_row(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme
                     ui.GridTrack.Fixed { pt: 36.0 }
                 ]
                 v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
-                    draw_sort_header(s, mut v, "h_app", "Aplicación", .Name, .TabApps, false, t)
-                    draw_sort_header(s, mut v, "h_org", "Origen", .Origin, .ColOrigin, false, t)
+                    draw_sort_header(s, mut v, "h_app", "Application", .Name, .TabApps, false, t)
+                    draw_sort_header(s, mut v, "h_org", "Origin", .Origin, .ColOrigin, false, t)
                     draw_sort_header(s, mut v, "h_cpu", "CPU %", .Cpu, .ColCpu, true, t)
                     draw_sort_header(s, mut v, "h_ram", "RAM", .Ram, .ColRes, true, t)
                     v.spacer("h_act", .Fill, .Hug)
@@ -198,10 +198,10 @@ priv fn draw_table_header_row(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme
                     ui.GridTrack.Fixed { pt: 36.0 }
                 ]
                 v.grid("th", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
-                    draw_static_header(s, mut v, "h_tr", "Árbol de procesos", .TabTree, false, t)
-                    draw_static_header(s, mut v, "h_org", "Origen", .ColOrigin, false, t)
+                    draw_static_header(s, mut v, "h_tr", "Process Tree", .TabTree, false, t)
+                    draw_static_header(s, mut v, "h_org", "Origin", .ColOrigin, false, t)
                     draw_static_header(s, mut v, "h_pid", "PID", .ColPid, true, t)
-                    draw_static_header(s, mut v, "h_st", "Estado", .ColState, false, t)
+                    draw_static_header(s, mut v, "h_st", "State", .ColState, false, t)
                     draw_static_header(s, mut v, "h_cpu", "CPU %", .ColCpu, true, t)
                     draw_static_header(s, mut v, "h_ram", "RAM", .ColRes, true, t)
                     v.spacer("h_act", .Fill, .Hug)
@@ -215,8 +215,8 @@ priv fn draw_table_header_row(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme
                     ui.GridTrack.Fixed { pt: 36.0 }
                 ]
                 v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
-                    draw_static_header(s, mut v, "h_tr", "Árbol", .TabTree, false, t)
-                    draw_static_header(s, mut v, "h_org", "Origen", .ColOrigin, false, t)
+                    draw_static_header(s, mut v, "h_tr", "Tree", .TabTree, false, t)
+                    draw_static_header(s, mut v, "h_org", "Origin", .ColOrigin, false, t)
                     draw_static_header(s, mut v, "h_cpu", "CPU %", .ColCpu, true, t)
                     draw_static_header(s, mut v, "h_ram", "RAM", .ColRes, true, t)
                     v.spacer("h_act", .Fill, .Hug)
@@ -237,10 +237,10 @@ priv fn draw_table_header_row(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme
                     ui.GridTrack.Fixed { pt: 36.0 }
                 ]
                 v.grid("th", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
-                    draw_sort_header(s, mut v, "h_nm", "Proceso", .Name, .TabPids, false, t)
-                    draw_sort_header(s, mut v, "h_org", "Origen", .Origin, .ColOrigin, false, t)
+                    draw_sort_header(s, mut v, "h_nm", "Process", .Name, .TabPids, false, t)
+                    draw_sort_header(s, mut v, "h_org", "Origin", .Origin, .ColOrigin, false, t)
                     draw_sort_header(s, mut v, "h_pid", "PID", .Pid, .ColPid, true, t)
-                    draw_sort_header(s, mut v, "h_st", "Estado", .State, .ColState, false, t)
+                    draw_sort_header(s, mut v, "h_st", "State", .State, .ColState, false, t)
                     draw_sort_header(s, mut v, "h_cpu", "CPU %", .Cpu, .ColCpu, true, t)
                     draw_sort_header(s, mut v, "h_res", "RAM", .Ram, .ColRes, true, t)
                     draw_sort_header(s, mut v, "h_vrt", "VIRT", .Virt, .ColVirt, true, t)
@@ -256,8 +256,8 @@ priv fn draw_table_header_row(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme
                     ui.GridTrack.Fixed { pt: 36.0 }
                 ]
                 v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
-                    draw_sort_header(s, mut v, "h_nm", "Proceso", .Name, .TabPids, false, t)
-                    draw_sort_header(s, mut v, "h_org", "Origen", .Origin, .ColOrigin, false, t)
+                    draw_sort_header(s, mut v, "h_nm", "Process", .Name, .TabPids, false, t)
+                    draw_sort_header(s, mut v, "h_org", "Origin", .Origin, .ColOrigin, false, t)
                     draw_sort_header(s, mut v, "h_cpu", "CPU %", .Cpu, .ColCpu, true, t)
                     draw_sort_header(s, mut v, "h_res", "RAM", .Ram, .ColRes, true, t)
                     v.spacer("h_act", .Fill, .Hug)
@@ -315,17 +315,17 @@ pub fn draw_empty_procs(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme) {
         "empty_procs",
         t,
         hero.EmptyState {
-            title: "Sin coincidencias"
+            title: "No matches"
             description: if active_toggle_on {
-                "No hay procesos con actividad en este intervalo. Desactiva el filtro o limpia la búsqueda."
+                "No processes with activity in this interval. Turn off the filter or clear search."
             } else {
-                "Ningún proceso coincide con el filtro actual."
+                "No processes match the current filter."
             }
             icon: .Some(.Search)
         },
     ) { mut v =>
         if has_filter {
-            hero.button(mut v, "clr", "Limpiar filtros", t, hero.Button { variant: .Outline, size: .Sm }, .ClearProcFilters)
+            hero.button(mut v, "clr", "Clear filters", t, hero.Button { variant: .Outline, size: .Sm }, .ClearProcFilters)
         }
     }
 }
@@ -543,12 +543,12 @@ priv fn draw_virtual_pids_rows(
 
 priv fn proc_filter_label(f: ProcKindFilter) -> str {
     match f {
-        .All => "Todos"
+        .All => "All"
         .Apps => "Apps"
-        .UserServices => "Serv. usuario"
-        .SystemServices => "Serv. sistema"
-        .Containers => "Contenedores"
-        .System => "Sistema"
+        .UserServices => "User Services"
+        .SystemServices => "System Services"
+        .Containers => "Containers"
+        .System => "System"
     }
 }
 
@@ -573,7 +573,7 @@ pub fn draw_origin_selector_trigger(s: Model, mut v: ui.View<Msg>, t: hero.theme
     hero.button_with_target(
         mut v,
         "orig_sel",
-        "Origen: ${proc_filter_label(s.proc_filter)}",
+        "Origin: ${proc_filter_label(s.proc_filter)}",
         t,
         hero.Button {
             variant: if open || s.proc_filter != .All { .Secondary } else { .Outline }
@@ -618,7 +618,7 @@ pub fn draw_origin_filter_popover(s: Model, mut v: ui.View<Msg>) {
         },
         .CloseOverlay,
     ) { mut v =>
-        hero.text(mut v, "hd", "Filtrar por origen", t, hero.Text { size: t.font_xs, muted: true })
+        hero.text(mut v, "hd", "Filter by origin", t, hero.Text { size: t.font_xs, muted: true })
         hero.separator(mut v, "sep", .Horizontal, t)
         let opts: [ProcKindFilter; 6] = [.All, .Apps, .UserServices, .SystemServices, .Containers, .System]
         for i in 0..6 {
@@ -645,7 +645,7 @@ pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>, full_height: bool) {
     let tab_idx: u64 = match s.proc_tab { .Apps => 0, .Tree => 1, .Pids => 2 }
     let tab_items: [hero.Item; 3] = [
         hero.Item { key: "apps", label: "Apps" },
-        hero.Item { key: "tree", label: "Árbol" },
+        hero.Item { key: "tree", label: "Tree" },
         hero.Item { key: "pids", label: "PIDs" }
     ]
     let wide_bar = v.width() >= 860.0
@@ -659,7 +659,7 @@ pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>, full_height: bool) {
         .Pids => (pids_items.len(), s.snapshot.procs.len())
         .Tree => (s.snapshot.procs.len(), s.snapshot.procs.len())
     }
-    let count_lbl = if shown_cnt == total_cnt { "$total_cnt" } else { "$shown_cnt de $total_cnt" }
+    let count_lbl = if shown_cnt == total_cnt { "$total_cnt" } else { "$shown_cnt of $total_cnt" }
 
     // Adaptive full-height list viewport based on actual window height
     let chrome_h: f32 = if wide_bar { 154.0 } else { 196.0 }
@@ -672,18 +672,18 @@ pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>, full_height: bool) {
     hero.card(mut v, "proc_card", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
         if wide_bar {
             v.row("proc_toolbar", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                tip_text_label(s, mut v, "proc_t", "Procesos", .ProcTitle, t, true)
+                tip_text_label(s, mut v, "proc_t", "Processes", .ProcTitle, t, true)
                 hero.text(mut v, "proc_cnt", count_lbl, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                 hero.tabs(mut v, "proc_tabs", tab_items, tab_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectProcTab { nav } }
                 v.spacer("sp", .Fill, .Hug)
                 if has_filter {
-                    hero.button(mut v, "clr_f", "Limpiar", t, hero.Button { variant: .Ghost, size: .Sm }, .ClearProcFilters)
+                    hero.button(mut v, "clr_f", "Clear", t, hero.Button { variant: .Ghost, size: .Sm }, .ClearProcFilters)
                 }
                 draw_origin_selector_trigger(s, mut v, t)
                 hero.search_field(
                     mut v,
                     "proc_search",
-                    "Filtrar proceso o PID...",
+                    "Filter process or PID...",
                     s.search_query,
                     t,
                     hero.Input { width: .Fixed(190.0), size: .Sm },
@@ -692,14 +692,14 @@ pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>, full_height: bool) {
         } else {
             v.col("proc_toolbar_sm", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
                 v.row("top", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                    tip_text_label(s, mut v, "proc_t", "Procesos", .ProcTitle, t, true)
+                    tip_text_label(s, mut v, "proc_t", "Processes", .ProcTitle, t, true)
                     hero.text(mut v, "proc_cnt", count_lbl, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                     v.spacer("sp", .Fill, .Hug)
                     draw_origin_selector_trigger(s, mut v, t)
                     hero.search_field(
                         mut v,
                         "proc_search",
-                        "Filtrar...",
+                        "Filter...",
                         s.search_query,
                         t,
                         hero.Input { width: .Fixed(156.0), size: .Sm },
@@ -709,7 +709,7 @@ pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>, full_height: bool) {
                     hero.tabs(mut v, "proc_tabs", tab_items, tab_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectProcTab { nav } }
                     v.spacer("sp", .Fill, .Hug)
                     if has_filter {
-                        hero.button(mut v, "clr_f", "Limpiar", t, hero.Button { variant: .Ghost, size: .Sm }, .ClearProcFilters)
+                        hero.button(mut v, "clr_f", "Clear", t, hero.Button { variant: .Ghost, size: .Sm }, .ClearProcFilters)
                     }
                 }
             }

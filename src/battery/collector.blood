@@ -249,7 +249,7 @@ pub fn collect_power_snapshot(
                 let vmax = read_u64_file("$dir/voltage_max")
                 let imax = read_u64_file("$dir/current_max")
                 let detail = if kind == "Mains" || kind == "USB" {
-                    let st = if online { "Conectado" } else { "Desconectado" }
+                    let st = if online { "Connected" } else { "Disconnected" }
                     if vmax is .Some(v) {
                         let vf = fmt_f1(v.to_f64() / 1000000.0)
                         if imax is .Some(i) {

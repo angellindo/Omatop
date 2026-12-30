@@ -4,7 +4,6 @@
 namespace omatop
 
 /// Viewport-clamped floating menu opened from each row's `⋯` button.
-/// Automatically flips above the trigger near the bottom edge and stays inside window bounds.
 pub fn draw_row_action_menu(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let proc_opt = find_proc_by_pid(s.snapshot, s.row_menu_pid)
@@ -29,21 +28,21 @@ pub fn draw_row_action_menu(s: Model, mut v: ui.View<Msg>) {
     ) { mut v =>
         hero.text(mut v, "hd", "${p.name} · PID ${p.pid}", t, hero.Text { size: t.font_xs, muted: true })
         hero.separator(mut v, "s0", .Horizontal, t)
-        left_menu_row(mut v, "m_det", "Ver detalles", "", .Some(.Info), .Normal, t, .RowMenuAction { action: .Details })
-        left_menu_row(mut v, "m_pri", "Cambiar prioridad", "NI ${p.nice}", .Some(.SlidersHorizontal), .Normal, t, .RowMenuAction { action: .Priority })
+        left_menu_row(mut v, "m_det", "View details", "", .Some(.Info), .Normal, t, .RowMenuAction { action: .Details })
+        left_menu_row(mut v, "m_pri", "Change priority", "NI ${p.nice}", .Some(.SlidersHorizontal), .Normal, t, .RowMenuAction { action: .Priority })
         left_menu_row(
             mut v,
             "m_pau",
-            if paused { "Reanudar" } else { "Pausar" },
+            if paused { "Resume" } else { "Pause" },
             if paused { "SIGCONT" } else { "SIGSTOP" },
             .Some(if paused { .Play } else { .Pause }),
             .Normal,
             t,
             .RowMenuAction { action: .TogglePause },
         )
-        left_menu_row(mut v, "m_cls", "Cerrar", "SIGTERM", .Some(.X), .Normal, t, .RowMenuAction { action: .Close })
+        left_menu_row(mut v, "m_cls", "Close", "SIGTERM", .Some(.X), .Normal, t, .RowMenuAction { action: .Close })
         hero.separator(mut v, "s1", .Horizontal, t)
-        left_menu_row(mut v, "m_frc", "Forzar cierre", "SIGKILL", .Some(.CircleAlert), .Danger, t, .RowMenuAction { action: .Force })
+        left_menu_row(mut v, "m_frc", "Force kill", "SIGKILL", .Some(.CircleAlert), .Danger, t, .RowMenuAction { action: .Force })
     }
 }
 
@@ -71,7 +70,7 @@ pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
                 hero.chip(mut v, "org", proc_kind_label(p.kind), t, hero.Chip { color: proc_kind_tone(p.kind), size: .Sm })
                 hero.chip(mut v, "st", state_chip_label(p.state), t, hero.Chip { color: state_tone(p.state), size: .Sm })
                 let id_lbl = if is_app_agg {
-                    "${p.user} · PID principal ${p.pid} (${p.proc_count} proc.)"
+                    "${p.user} · Main PID ${p.pid} (${p.proc_count} procs)"
                 } else {
                     "${p.user} · PID ${p.pid}"
                 }
@@ -80,7 +79,7 @@ pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
 
             v.col("spark_box", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
                 v.row("sh", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                    hero.text(mut v, "sl", "Uso CPU (en vivo)", t, hero.Text { size: t.font_xs, muted: true })
+                    hero.text(mut v, "sl", "CPU Usage (live)", t, hero.Text { size: t.font_xs, muted: true })
                     v.spacer("sp", .Fill, .Hug)
                     hero.text(mut v, "sv", "${fmt_f1(p.cpu_pct)}%", t, hero.Text { size: t.font_sm, face: ui.FACE_TABULAR_MONO })
                 }
@@ -94,23 +93,23 @@ pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
                         hero.Sparkline { stretch: true, height: 42.0, color: .Some(.Accent), animate: false, ground: .Some(t.surface_secondary) },
                     )
                 } else {
-                    hero.text(mut v, "wait_s", "Recopilando muestras reales...", t, hero.Text { size: t.font_xs, muted: true })
+                    hero.text(mut v, "wait_s", "Collecting live samples...", t, hero.Text { size: t.font_xs, muted: true })
                 }
             }
 
             v.col("meta", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
                 v.row("r1", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                    hero.text(mut v, "l", "RAM Real / VIRT / SHR", t, hero.Text { size: t.font_xs, muted: true })
+                    hero.text(mut v, "l", "RES / VIRT / SHR", t, hero.Text { size: t.font_xs, muted: true })
                     v.spacer("sp", .Fill, .Hug)
                     hero.text(mut v, "v", "${fmt_mb(p.res_mb)} · ${fmt_mb(p.virt_mb)} · ${fmt_mb(p.shr_mb)}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                 }
                 v.row("r2", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                    hero.text(mut v, "l", "Prioridad (Nice)", t, hero.Text { size: t.font_xs, muted: true })
+                    hero.text(mut v, "l", "Priority (Nice)", t, hero.Text { size: t.font_xs, muted: true })
                     v.spacer("sp", .Fill, .Hug)
                     hero.text(mut v, "v", nice_description(p.nice), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                 }
                 v.row("r3", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                    tip_text_label(s, mut v, "l", "Disco (Lect. · Escr.)", .ColDiskRead, t, false)
+                    tip_text_label(s, mut v, "l", "Disk (Read · Write)", .ColDiskRead, t, false)
                     v.spacer("sp", .Fill, .Hug)
                     let io_s = if p.disk_readable {
                         "${fmt_rate_mbs(p.disk_read_mbs)} · ${fmt_rate_mbs(p.disk_write_mbs)}"
@@ -118,7 +117,7 @@ pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
                     hero.text(mut v, "v", io_s, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                 }
                 v.row("r3b", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                    tip_text_label(s, mut v, "l", "Disco total · Syscalls", .ColDiskTotal, t, false)
+                    tip_text_label(s, mut v, "l", "Disk total · Syscalls", .ColDiskTotal, t, false)
                     v.spacer("sp", .Fill, .Hug)
                     let tot_io_s = if p.disk_readable {
                         "${fmt_mb(p.disk_total_mb)} · ${p.disk_syscalls}/s"
@@ -126,7 +125,7 @@ pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
                     hero.text(mut v, "v", tot_io_s, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                 }
                 v.row("r3c", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                    tip_text_label(s, mut v, "l", "Red (Desc. · Sub.)", .ColNetRx, t, false)
+                    tip_text_label(s, mut v, "l", "Network (RX · TX)", .ColNetRx, t, false)
                     v.spacer("sp", .Fill, .Hug)
                     let net_unknown = !p.net_readable && (p.is_root || !s.snapshot.ss_available)
                     let net_s = if p.net_readable {
@@ -139,23 +138,23 @@ pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
                     hero.text(mut v, "v", net_s, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                 }
                 v.row("r3d", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                    tip_text_label(s, mut v, "l", "Hilos · Sockets", .ColNetConns, t, false)
+                    tip_text_label(s, mut v, "l", "Threads · Sockets", .ColNetConns, t, false)
                     v.spacer("sp", .Fill, .Hug)
                     let socks_lbl = if !p.net_readable && (p.is_root || !s.snapshot.ss_available) && p.net_conns == 0 && p.net_listen_conns == 0 {
-                        "${p.threads} hilos · —"
+                        "${p.threads} threads · —"
                     } else if p.net_listen_conns > 0 {
-                        "${p.threads} hilos · ${p.net_conns} act. / ${p.net_listen_conns} listen"
+                        "${p.threads} threads · ${p.net_conns} active / ${p.net_listen_conns} listen"
                     } else {
-                        "${p.threads} hilos · ${p.net_conns} conex."
+                        "${p.threads} threads · ${p.net_conns} conns"
                     }
                     hero.text(mut v, "v", socks_lbl, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                 }
                 v.row("r4", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                    hero.text(mut v, "l", "Proceso padre", t, hero.Text { size: t.font_xs, muted: true })
+                    hero.text(mut v, "l", "Parent process", t, hero.Text { size: t.font_xs, muted: true })
                     v.spacer("sp", .Fill, .Hug)
                     match parent_opt {
                         .Some(par) => hero.link(mut v, "par_lnk", "${par.name} (${par.pid})", .Accent, false, t, .InspectPid { pid: par.pid })
-                        .None => hero.text(mut v, "par_root", "Raíz (${p.ppid})", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                        .None => hero.text(mut v, "par_root", "Root (${p.ppid})", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                     }
                 }
             }
@@ -163,7 +162,7 @@ pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
             if !p.net_sockets.is_empty() {
                 let total_socks = p.net_conns + p.net_listen_conns
                 v.col("socks_box", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
-                    hero.text(mut v, "st", "Conexiones (${total_socks})", t, hero.Text { size: t.font_xs, muted: true })
+                    hero.text(mut v, "st", "Connections (${total_socks})", t, hero.Text { size: t.font_xs, muted: true })
                     for i in 0..p.net_sockets.len() {
                         let sk = p.net_sockets[i]
                         let bytes_s = if sk.rx_mb + sk.tx_mb >= 0.05 {
@@ -178,19 +177,19 @@ pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
                         }
                     }
                     if total_socks > p.net_sockets.len() {
-                        hero.text(mut v, "smore", "+${total_socks - p.net_sockets.len()} conexiones más", t, hero.Text { size: t.font_xs, muted: true })
+                        hero.text(mut v, "smore", "+${total_socks - p.net_sockets.len()} more connections", t, hero.Text { size: t.font_xs, muted: true })
                     }
                 }
             }
 
             v.col("cmd_box", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                 v.row("cmd_hd", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                    hero.text(mut v, "cmd_lbl", "Comando completo", t, hero.Text { size: t.font_xs, muted: true })
+                    hero.text(mut v, "cmd_lbl", "Full command", t, hero.Text { size: t.font_xs, muted: true })
                     v.spacer("sp", .Fill, .Hug)
                     hero.button(
                         mut v,
                         "copy_cmd",
-                        "Copiar",
+                        "Copy",
                         t,
                         hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Copy) },
                         .CopyProcCmd { cmd: p.cmdline.clone() },
@@ -203,19 +202,19 @@ pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {
         hero.separator(mut v, "s_foot", .Horizontal, t)
         v.col("pd_footer", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
             v.row("acts1", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                hero.button(mut v, "b_prio", "Cambiar prioridad", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.SlidersHorizontal), full_width: true }, .OpenOverlay { kind: .PriorityModal, owner })
+                hero.button(mut v, "b_prio", "Change priority", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.SlidersHorizontal), full_width: true }, .OpenOverlay { kind: .PriorityModal, owner })
                 hero.button(
                     mut v,
                     "b_pause",
-                    if paused { "Reanudar" } else { "Pausar" },
+                    if paused { "Resume" } else { "Pause" },
                     t,
                     hero.Button { variant: .Outline, size: .Sm, icon: .Some(if paused { .Play } else { .Pause }), full_width: true },
                     .RequestAction { kind: if paused { .Resume } else { .Pause }, pid: p.pid },
                 )
             }
             v.row("acts2", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                hero.button(mut v, "b_close", "Cerrar", t, hero.Button { variant: .Outline, size: .Sm, icon: .Some(.X), full_width: true }, .RequestAction { kind: .Close, pid: p.pid })
-                hero.button(mut v, "b_force", "Forzar cierre", t, hero.Button { variant: .Danger, color: .Danger, size: .Sm, icon: .Some(.CircleAlert), full_width: true }, .RequestAction { kind: .Force, pid: p.pid })
+                hero.button(mut v, "b_close", "Close", t, hero.Button { variant: .Outline, size: .Sm, icon: .Some(.X), full_width: true }, .RequestAction { kind: .Close, pid: p.pid })
+                hero.button(mut v, "b_force", "Force kill", t, hero.Button { variant: .Danger, color: .Danger, size: .Sm, icon: .Some(.CircleAlert), full_width: true }, .RequestAction { kind: .Force, pid: p.pid })
             }
         }
     }
@@ -230,28 +229,28 @@ pub fn draw_priority_modal(s: Model, mut v: ui.View<Msg>) {
     hero.modal(
         mut v,
         "prio_modal",
-        "Prioridad de ${s.prio_name}",
+        "Priority for ${s.prio_name}",
         t,
         hero.Panel { width: mw, header_icon: .Some(.SlidersHorizontal) },
         .CloseOverlay,
     ) { mut v =>
-        hero.description(mut v, "d", "PID ${s.prio_pid} · Menor Nice otorga más CPU; mayor Nice lo envía a segundo plano.", t)
+        hero.description(mut v, "d", "PID ${s.prio_pid} · Lower Nice gives higher CPU priority; higher Nice sends it to the background.", t)
         v.row("diff_row", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 6.0, bottom: 6.0, left: 10.0, right: 10.0 }, style: v.style(inset_style(t)) }) { mut v =>
-            hero.text(mut v, "cur", "Actual: ${nice_description(s.prio_orig)}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+            hero.text(mut v, "cur", "Current: ${nice_description(s.prio_orig)}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
             hero.hero_icon(mut v, "arr", .ArrowRight, 13.0, t.accent, "")
-            hero.text(mut v, "nxt", "Nuevo: ${nice_description(ni)}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+            hero.text(mut v, "nxt", "New: ${nice_description(ni)}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
         }
         hero.columns(mut v, "presets", hero.Columns { min_width: 112.0, gap: 6.0, most: 3 }) { mut v =>
-            hero.toggle_button(mut v, "p1", "Muy alta (-15)", ni == -15, t, hero.Button { size: .Sm, full_width: true }, .SetDraftNice { value: -15.0 })
-            hero.toggle_button(mut v, "p2", "Alta (-5)", ni == -5, t, hero.Button { size: .Sm, full_width: true }, .SetDraftNice { value: -5.0 })
+            hero.toggle_button(mut v, "p1", "Very High (-15)", ni == -15, t, hero.Button { size: .Sm, full_width: true }, .SetDraftNice { value: -15.0 })
+            hero.toggle_button(mut v, "p2", "High (-5)", ni == -5, t, hero.Button { size: .Sm, full_width: true }, .SetDraftNice { value: -5.0 })
             hero.toggle_button(mut v, "p3", "Normal (0)", ni == 0, t, hero.Button { size: .Sm, full_width: true }, .SetDraftNice { value: 0.0 })
-            hero.toggle_button(mut v, "p4", "Baja (+10)", ni == 10, t, hero.Button { size: .Sm, full_width: true }, .SetDraftNice { value: 10.0 })
-            hero.toggle_button(mut v, "p5", "2do plano (+19)", ni == 19, t, hero.Button { size: .Sm, full_width: true }, .SetDraftNice { value: 19.0 })
+            hero.toggle_button(mut v, "p4", "Low (+10)", ni == 10, t, hero.Button { size: .Sm, full_width: true }, .SetDraftNice { value: 10.0 })
+            hero.toggle_button(mut v, "p5", "Background (+19)", ni == 19, t, hero.Button { size: .Sm, full_width: true }, .SetDraftNice { value: 19.0 })
         }
         hero.slider(
             mut v,
             "nice_slider",
-            "Nivel exacto: ${nice_description(ni)}",
+            "Exact level: ${nice_description(ni)}",
             s.prio_draft,
             t,
             hero.Slider { min: -20.0, max: 19.0, step: 1.0, width: sw },
@@ -263,8 +262,8 @@ pub fn draw_priority_modal(s: Model, mut v: ui.View<Msg>) {
                 "root_hint",
                 t,
                 hero.Alert {
-                    title: "Requiere permisos de administrador"
-                    description: "Valores Nice negativos (< 0) necesitan elevación (Polkit / root) en Linux."
+                    title: "Requires administrator privileges"
+                    description: "Negative Nice values (< 0) require elevated privileges (Polkit / root) on Linux."
                     color: .Warning
                 },
                 .None,
@@ -273,8 +272,8 @@ pub fn draw_priority_modal(s: Model, mut v: ui.View<Msg>) {
 
         hero.card_footer(mut v) { mut v =>
             v.spacer("sp", .Fill, .Hug)
-            hero.button(mut v, "cancel", "Cancelar", t, hero.Button { variant: .Tertiary }, .CloseOverlay)
-            hero.button(mut v, "apply", "Aplicar prioridad", t, hero.Button {}, .ApplyPriority)
+            hero.button(mut v, "cancel", "Cancel", t, hero.Button { variant: .Tertiary }, .CloseOverlay)
+            hero.button(mut v, "apply", "Apply priority", t, hero.Button {}, .ApplyPriority)
         }
     }
 }
@@ -282,33 +281,33 @@ pub fn draw_priority_modal(s: Model, mut v: ui.View<Msg>) {
 pub fn draw_confirm_dialog(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let warn_prefix = if s.confirm_critical {
-        "[PROCESO CRÍTICO DEL SISTEMA] Pertenece a root o al compositor gráfico; modificarlo puede cerrar tu sesión.\n\n"
+        "[CRITICAL SYSTEM PROCESS] Owned by root or the desktop compositor; modifying it may terminate your graphical session.\n\n"
     } else {
         ""
     }
     let (title, detail, confirm_lbl, base_destructive) = match s.confirm_kind {
         .Close => (
-            "¿Cerrar ${s.confirm_name}?",
-            "${warn_prefix}Se enviará SIGTERM (15) al PID ${s.confirm_pid} para que guarde su estado y cierre limpiamente.",
-            "Confirmar cierre",
+            "Close ${s.confirm_name}?",
+            "${warn_prefix}Sends SIGTERM (15) to PID ${s.confirm_pid} so it can save state and exit cleanly.",
+            "Confirm close",
             false
         )
         .Pause => (
-            "¿Pausar ${s.confirm_name}?",
-            "${warn_prefix}Se enviará SIGSTOP (19) al PID ${s.confirm_pid} para congelarlo temporalmente y liberar CPU.",
-            "Confirmar pausa",
+            "Pause ${s.confirm_name}?",
+            "${warn_prefix}Sends SIGSTOP (19) to PID ${s.confirm_pid} to freeze it temporarily and free CPU.",
+            "Confirm pause",
             false
         )
         .Resume => (
-            "¿Reanudar ${s.confirm_name}?",
-            "Se enviará SIGCONT (18) al PID ${s.confirm_pid} para continuar su ejecución.",
-            "Confirmar reanudar",
+            "Resume ${s.confirm_name}?",
+            "Sends SIGCONT (18) to PID ${s.confirm_pid} to resume execution.",
+            "Confirm resume",
             false
         )
         .Force => (
-            "¿Forzar cierre de ${s.confirm_name}?",
-            "${warn_prefix}Se enviará SIGKILL (9) al PID ${s.confirm_pid}. El programa se detendrá de golpe y se perderán cambios sin guardar.",
-            "Forzar cierre",
+            "Force kill ${s.confirm_name}?",
+            "${warn_prefix}Sends SIGKILL (9) to PID ${s.confirm_pid}. The process will stop immediately and unsaved work will be lost.",
+            "Force kill",
             true
         )
     }
@@ -317,7 +316,7 @@ pub fn draw_confirm_dialog(s: Model, mut v: ui.View<Msg>) {
         mut v,
         "confirm_dlg",
         t,
-        hero.AlertDialog { title, detail, confirm: confirm_lbl, cancel: "Cancelar", destructive },
+        hero.AlertDialog { title, detail, confirm: confirm_lbl, cancel: "Cancel", destructive },
         .CloseOverlay,
         .ConfirmAction,
     )

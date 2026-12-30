@@ -26,6 +26,7 @@ pub struct DiskInfo {
 pub struct NetInfo {
     pub iface: str
     pub operstate: str
+    pub physical: bool = true
     pub rx_mbs: f64 = 0.0
     pub tx_mbs: f64 = 0.0
     pub total_rx_mb: f64 = 0.0
@@ -70,7 +71,7 @@ pub fn collect_gpus() -> Vec<GpuInfo> needs { std.sys.Fs } {
         if !dev_exists { continue }
         let rt_status = read_file_trimmed("$dev/power/runtime_status") ?? "active"
         if rt_status == "suspended" {
-            out.push(GpuInfo { name: "GPU ($name · suspendida)", card_id: name.clone(), suspended: true })
+            out.push(GpuInfo { name: "GPU ($name · suspended)", card_id: name.clone(), suspended: true })
             continue
         }
         let vendor = read_file_trimmed("$dev/vendor") ?? ""
@@ -210,15 +211,29 @@ pub fn collect_disks(mut hw: HardwareTracker, dt_sec: f64) -> Vec<DiskInfo> need
     out
 }
 
-priv fn is_virtual_down_iface(iface: str, state: str, rx_mb: f64, tx_mb: f64) -> bool {
-    if state == "up" || rx_mb > 0.05 || tx_mb > 0.05 { return false }
-    iface.starts_with("br-") || iface.starts_with("docker") || iface.starts_with("veth") || iface.starts_with("virbr")
+/// Returns true for known Linux virtual/software network interface prefixes.
+pub fn is_virtual_iface_name(iface: str) -> bool {
+    iface == "lo"
+        || iface.starts_with("docker")
+        || iface.starts_with("br-")
+        || iface.starts_with("veth")
+        || iface.starts_with("virbr")
+        || iface.starts_with("tailscale")
+        || iface.starts_with("wg")
+        || iface.starts_with("tun")
+        || iface.starts_with("tap")
+        || iface.starts_with("podman")
+        || iface.starts_with("cni")
+        || iface.starts_with("flannel")
+        || iface.starts_with("cali")
+        || iface.starts_with("dummy")
+        || iface.starts_with("bond")
 }
 
 pub fn collect_nets(mut hw: HardwareTracker, dt_sec: f64) -> Vec<NetInfo> needs { std.sys.Fs } {
-    let active: Vec<NetInfo> = []
+    let active_phys: Vec<NetInfo> = []
     let other: Vec<NetInfo> = []
-    let txt = read_file_trimmed("/proc/net/dev") ?? return active
+    let txt = read_file_trimmed("/proc/net/dev") ?? return active_phys
     for line in txt.lines() {
         let colon = try line.find(":")
         let .Ok(cp) = colon else { continue }
@@ -229,12 +244,16 @@ pub fn collect_nets(mut hw: HardwareTracker, dt_sec: f64) -> Vec<NetInfo> needs 
         let rx = parse_u64_opt(nums[0]) ?? 0
         let tx = parse_u64_opt(nums[8]) ?? 0
         let state = read_file_trimmed("/sys/class/net/$iface/operstate") ?? "unknown"
+        let has_hw_dev = std.sys.Fs.exists("/sys/class/net/$iface/device") ?? false
+        let physical = has_hw_dev && !is_virtual_iface_name(iface)
         let tot_rx = rx.to_f64() / 1048576.0
         let tot_tx = tx.to_f64() / 1048576.0
-        if is_virtual_down_iface(iface, state, tot_rx, tot_tx) { continue }
+        // Skip silent ephemeral container veth links that are down with zero traffic
+        if iface.starts_with("veth") && state != "up" && tot_rx < 0.05 && tot_tx < 0.05 { continue }
         let info = NetInfo {
             iface: iface.clone()
             operstate: state.clone()
+            physical
             total_rx_mb: tot_rx
             total_tx_mb: tot_tx
         }
@@ -247,8 +266,8 @@ pub fn collect_nets(mut hw: HardwareTracker, dt_sec: f64) -> Vec<NetInfo> needs 
             }
         }
         hw.prev_nets.insert(iface.clone(), NetRaw { rx_bytes: rx, tx_bytes: tx })
-        if state == "up" { active.push(move info) } else { other.push(move info) }
+        if physical && state == "up" { active_phys.push(move info) } else { other.push(move info) }
     }
-    for n in other { active.push(n.clone()) }
-    active
+    for n in other { active_phys.push(n.clone()) }
+    active_phys
 }

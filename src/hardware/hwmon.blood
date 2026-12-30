@@ -99,10 +99,10 @@ priv fn classify_temp_group(s: TempSensor) -> (str, str) {
         return ("GPU", c.clone())
     }
     if c == "nvme" || c.starts_with("drivetemp") {
-        return ("Disco NVMe", c.clone())
+        return ("NVMe SSD", c.clone())
     }
-    if c.starts_with("BAT") || n.contains("BAT") || n.contains("Bater") {
-        return ("Batería", c.clone())
+    if c.starts_with("BAT") || n.contains("BAT") || n.contains("Batter") {
+        return ("Battery", c.clone())
     }
     if c == "iwlwifi_1" || c.starts_with("iwlwifi") || n.contains("Wi-Fi") {
         return ("Wi-Fi", c.clone())
@@ -110,14 +110,14 @@ priv fn classify_temp_group(s: TempSensor) -> (str, str) {
     if c == "applesmc" {
         if n.starts_with("TC") { return ("CPU (SMC)", "applesmc") }
         if n.starts_with("TG") { return ("GPU (SMC)", "applesmc") }
-        if n.starts_with("TB") { return ("Batería", "applesmc") }
+        if n.starts_with("TB") { return ("Battery", "applesmc") }
         if n.starts_with("TW") { return ("Wi-Fi", "applesmc") }
-        if n.starts_with("TM") || n.starts_with("Tm") { return ("Memoria / Placa", "applesmc") }
-        if n.starts_with("Ts") || n.starts_with("Tp") || n.starts_with("TA") { return ("Chasis / Palma", "applesmc") }
-        return ("VRM / Placa", "applesmc")
+        if n.starts_with("TM") || n.starts_with("Tm") { return ("Memory / Board", "applesmc") }
+        if n.starts_with("Ts") || n.starts_with("Tp") || n.starts_with("TA") { return ("Chassis / Palm", "applesmc") }
+        return ("VRM / Board", "applesmc")
     }
     if c == "acpitz" {
-        return ("Placa (ACPI)", "acpitz")
+        return ("Board (ACPI)", "acpitz")
     }
     (n.clone(), c.clone())
 }

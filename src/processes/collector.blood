@@ -101,11 +101,11 @@ pub struct ProcTracker {
 pub fn proc_kind_label(k: ProcKind) -> str {
     match k {
         .App => "App"
-        .UserService => "Serv. usuario"
-        .SystemService => "Serv. sistema"
-        .Container => "Contenedor"
+        .UserService => "User Service"
+        .SystemService => "System Service"
+        .Container => "Container"
         .Flatpak => "Flatpak"
-        .System => "Sistema"
+        .System => "System"
     }
 }
 

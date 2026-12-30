@@ -1,16 +1,6 @@
-/// Battery & Energy `hero.drawer` displaying ALL available sysfs, hwmon, powercap, and UPower metrics
-/// with consistent Spanish labels, truthful partial-wattage scaling, and non-animated sparklines.
+/// Battery & Power `hero.drawer` displaying ALL available sysfs, hwmon, powercap, and UPower metrics
+/// with consistent English labels, truthful partial-wattage scaling, and non-animated sparklines.
 namespace omatop
-
-priv fn translate_bat_status(raw: str) -> str {
-    match raw {
-        "Full" => "Cargada"
-        "Charging" => "Cargando"
-        "Discharging" => "Descargando"
-        "Not charging" => "En reposo"
-        _ => raw.clone()
-    }
-}
 
 pub fn draw_battery_drawer(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
@@ -18,7 +8,7 @@ pub fn draw_battery_drawer(s: Model, mut v: ui.View<Msg>) {
     hero.drawer(
         mut v,
         "bat_drawer",
-        "Batería y Energía",
+        "Battery & Power",
         .Right,
         t,
         hero.Panel { width: dw, header_icon: .Some(.Zap), padding: 16.0, gap: 12.0 },
@@ -26,7 +16,7 @@ pub fn draw_battery_drawer(s: Model, mut v: ui.View<Msg>) {
     ) { mut v =>
         v.scroll("bat_scroll", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
             if s.snapshot.power.batteries.is_empty() {
-                hero.text(mut v, "no_bat", "No se detectó batería interna (equipo de escritorio o VM).", t, hero.Text { size: t.font_xs, muted: true })
+                hero.text(mut v, "no_bat", "No internal battery detected (desktop or VM).", t, hero.Text { size: t.font_xs, muted: true })
             } else {
                 for i in 0..s.snapshot.power.batteries.len() {
                     let b = s.snapshot.power.batteries[i]
@@ -44,7 +34,7 @@ pub fn draw_battery_drawer(s: Model, mut v: ui.View<Msg>) {
                         v.row("hero_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                             hero.heading(mut v, "pct", "${b.capacity_pct}%", t, .H2)
                             let st_tone: hero.core.Color = if b.status == "Charging" { .Success } else if b.status == "Discharging" { .Warning } else { .Default }
-                            hero.chip(mut v, "st", translate_bat_status(b.status), t, hero.Chip { color: st_tone, size: .Sm })
+                            hero.chip(mut v, "st", b.status, t, hero.Chip { color: st_tone, size: .Sm })
                             v.spacer("sp", .Fill, .Hug)
                             if b.time_remaining_min is .Some(mins) {
                                 hero.text(mut v, "rem", "~${fmt_minutes(mins)}", t, hero.Text { size: t.font_sm, face: ui.FACE_TABULAR_MONO })
@@ -68,7 +58,7 @@ pub fn draw_battery_drawer(s: Model, mut v: ui.View<Msg>) {
                         if b.end_threshold is .Some(end_t) {
                             let start_s = match b.start_threshold { .Some(st) => "$st–", .None => "" }
                             v.row("thresh", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                                tip_text_label(s, mut v, "tl", "Umbrales de carga", .BatThreshold, t, false)
+                                tip_text_label(s, mut v, "tl", "Charge thresholds", .BatThreshold, t, false)
                                 v.spacer("sp", .Fill, .Hug)
                                 hero.text(mut v, "tv", "${start_s}${end_t}%", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                             }
@@ -76,23 +66,23 @@ pub fn draw_battery_drawer(s: Model, mut v: ui.View<Msg>) {
 
                         hero.separator(mut v, "s1", .Horizontal, t)
                         if b.health_pct is .Some(h) {
-                            let des_s = match b.energy_design_wh { .Some(d) => " (diseño ${fmt_f1(d)} Wh)", .None => "" }
+                            let des_s = match b.energy_design_wh { .Some(d) => " (design ${fmt_f1(d)} Wh)", .None => "" }
                             v.row("hlth", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                                tip_text_label(s, mut v, "l", "Salud de celdas", .BatHealth, t, false)
+                                tip_text_label(s, mut v, "l", "Cell health", .BatHealth, t, false)
                                 v.spacer("sp", .Fill, .Hug)
                                 hero.text(mut v, "v", "${fmt_f1(h)}%$des_s", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                             }
                         }
                         if b.cycle_count is .Some(cc) {
                             v.row("cyc", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                                tip_text_label(s, mut v, "l", "Ciclos de carga", .BatCycles, t, false)
+                                tip_text_label(s, mut v, "l", "Charge cycles", .BatCycles, t, false)
                                 v.spacer("sp", .Fill, .Hug)
-                                hero.text(mut v, "v", "$cc ciclos", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+                                hero.text(mut v, "v", "$cc cycles", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                             }
                         }
                         if b.charge_type is .Some(ct) {
                             v.row("ct", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                                tip_text_label(s, mut v, "l", "Modo de carga", .BatChargeType, t, false)
+                                tip_text_label(s, mut v, "l", "Charge mode", .BatChargeType, t, false)
                                 v.spacer("sp", .Fill, .Hug)
                                 hero.text(mut v, "v", ct, t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
                             }
@@ -100,23 +90,23 @@ pub fn draw_battery_drawer(s: Model, mut v: ui.View<Msg>) {
 
                         hero.separator(mut v, "s2", .Horizontal, t)
                         if b.voltage_now_v is .Some(vn) {
-                            let min_s = match b.voltage_min_v { .Some(vm) => " (mín ${fmt_f2(vm)} V)", .None => "" }
+                            let min_s = match b.voltage_min_v { .Some(vm) => " (min ${fmt_f2(vm)} V)", .None => "" }
                             v.row("volt", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                                tip_text_label(s, mut v, "l", "Voltaje actual", .BatVoltage, t, false)
+                                tip_text_label(s, mut v, "l", "Current voltage", .BatVoltage, t, false)
                                 v.spacer("sp", .Fill, .Hug)
                                 hero.text(mut v, "v", "${fmt_f2(vn)} V$min_s", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                             }
                         }
                         if b.current_now_a is .Some(ca) {
                             v.row("curr", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                                tip_text_label(s, mut v, "l", "Corriente", .BatCurrent, t, false)
+                                tip_text_label(s, mut v, "l", "Current", .BatCurrent, t, false)
                                 v.spacer("sp", .Fill, .Hug)
                                 hero.text(mut v, "v", "${fmt_f2(ca)} A", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                             }
                         }
                         if b.temp_c is .Some(tc) {
                             v.row("tbat", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                                tip_text_label(s, mut v, "l", "Temp. batería", .BatTempPack, t, false)
+                                tip_text_label(s, mut v, "l", "Battery temp", .BatTempPack, t, false)
                                 v.spacer("sp", .Fill, .Hug)
                                 hero.text(mut v, "v", "${fmt_f1(tc)} °C", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                             }
@@ -127,7 +117,7 @@ pub fn draw_battery_drawer(s: Model, mut v: ui.View<Msg>) {
 
             if s.snapshot.power.platform_profile is .Some(prof) {
                 v.row("prof_row", ui.Box { w: .Fill, align: .Center, pad: ui.Insets { top: 4.0, bottom: 4.0, left: 2.0, right: 2.0 } }) { mut v =>
-                    tip_text_label(s, mut v, "l", "Perfil energético", .BatProfile, t, false)
+                    tip_text_label(s, mut v, "l", "Power profile", .BatProfile, t, false)
                     v.spacer("sp", .Fill, .Hug)
                     hero.chip(mut v, "v", prof, t, hero.Chip { color: .Accent, size: .Sm })
                 }
@@ -135,7 +125,7 @@ pub fn draw_battery_drawer(s: Model, mut v: ui.View<Msg>) {
 
             v.col("pwr_box", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
                 v.row("pwr_head", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                    let pwr_title = if s.snapshot.power.partial_watts { "Consumo medible (parcial)" } else { "Consumo en vivo" }
+                    let pwr_title = if s.snapshot.power.partial_watts { "Measurable power (partial)" } else { "Live power" }
                     tip_text_label(s, mut v, "l", pwr_title, .WattageHeader, t, true)
                     v.spacer("sp", .Fill, .Hug)
                     let tw = match s.snapshot.power.total_watts { .Some(w) => "${fmt_f1(w)} W", .None => "-" }
@@ -144,12 +134,11 @@ pub fn draw_battery_drawer(s: Model, mut v: ui.View<Msg>) {
                 hero.sparkline(
                     mut v,
                     "watt_spark",
-                    "Consumo",
+                    "Power",
                     s.watt_spark_data,
                     t,
                     hero.Sparkline { stretch: true, height: 42.0, color: .Some(.Warning), animate: false, ground: .Some(t.surface_secondary) },
                 )
-                // When only partial domains are readable on AC (e.g. AMD GPU PPT alone), scale against 28 W ref
                 let denom = if s.snapshot.power.partial_watts {
                     std.f64.max(28.0, s.snapshot.power.total_watts ?? 28.0)
                 } else {
@@ -171,7 +160,7 @@ pub fn draw_battery_drawer(s: Model, mut v: ui.View<Msg>) {
 
             if !s.snapshot.power.sources.is_empty() {
                 v.col("src_box", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
-                    tip_text_label(s, mut v, "src_t", "Cargadores y periféricos", .BatPeripherals, t, true)
+                    tip_text_label(s, mut v, "src_t", "Chargers & peripherals", .BatPeripherals, t, true)
                     for i in 0..s.snapshot.power.sources.len() {
                         let src = s.snapshot.power.sources[i]
                         v.col_ix(400 + i, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
@@ -183,7 +172,7 @@ pub fn draw_battery_drawer(s: Model, mut v: ui.View<Msg>) {
                             }
                             if src.temp_c is .Some(tc) {
                                 v.row("st", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                                    tip_text_label(s, mut v, "l", "Temp. circuito carga", .BatTempIc, t, false)
+                                    tip_text_label(s, mut v, "l", "Charger IC temp", .BatTempIc, t, false)
                                     v.spacer("sp", .Fill, .Hug)
                                     hero.text(mut v, "v", "${fmt_f1(tc)} °C", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                                 }

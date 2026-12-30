@@ -79,7 +79,7 @@ priv fn draw_tree_name_cell(mut v: ui.View<Msg>, r: TreeRow, p: ProcEntry, t: he
                     hero.button(
                         mut v,
                         "exp",
-                        if r.collapsed { "Expandir" } else { "Contraer" },
+                        if r.collapsed { "Expand" } else { "Collapse" },
                         t,
                         hero.Button {
                             variant: .Ghost
@@ -102,7 +102,7 @@ priv fn draw_tree_name_cell(mut v: ui.View<Msg>, r: TreeRow, p: ProcEntry, t: he
                 }
                 if r.has_children && r.collapsed && r.subtree_procs > 1 {
                     let hidden = r.subtree_procs - 1
-                    let lbl = if hidden == 1 { "1 subproceso" } else { "$hidden subprocesos" }
+                    let lbl = if hidden == 1 { "1 subprocess" } else { "$hidden subprocesses" }
                     hero.chip(mut v, "sub", lbl, t, hero.Chip { color: .Default, size: .Sm })
                 }
             }
@@ -145,13 +145,13 @@ pub fn draw_virtual_tree_rows(s: Model, mut v: ui.View<Msg>, list_h: f32, t: her
             "empty_tree",
             t,
             hero.EmptyState {
-                title: "Sin coincidencias"
-                description: "Ningún proceso coincide con el filtro actual."
+                title: "No matches"
+                description: "No processes match the current filter."
                 icon: .Some(.Search)
             },
         ) { mut v =>
             if s.proc_filter != .All || !s.search_query.trim().is_empty() {
-                hero.button(mut v, "clr", "Limpiar filtros", t, hero.Button { variant: .Outline, size: .Sm }, .ClearProcFilters)
+                hero.button(mut v, "clr", "Clear filters", t, hero.Button { variant: .Outline, size: .Sm }, .ClearProcFilters)
             }
         }
         return

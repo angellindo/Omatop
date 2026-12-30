@@ -1,19 +1,13 @@
-/// Hardware views: independent GPU, Disk (with capacity & sparkline), Network (with collapsed inactive ifaces),
-/// compact Fans & Curated Thermal Sensors (sorted hottest-first), and All-Sensors `hero.drawer`.
+/// Hardware views: independent GPU, Disk (with capacity & sparkline), Network (active physical NICs
+/// only on Summary; all virtual/inactive interfaces live in the Network tab), compact Fans & Curated
+/// Thermal Sensors, and All-Sensors `hero.drawer`.
 namespace omatop
 
-priv fn translate_fan_name(raw: str) -> str {
-    let tr = raw.trim()
-    if tr == "Left side" { return "Izquierdo" }
-    if tr == "Right side" { return "Derecho" }
-    raw.clone()
-}
-
 pub fn translate_net_state(st: str, iface: str) -> str {
-    if st == "up" { return "Activa" }
-    if st == "down" { return "Sin enlace" }
+    if st == "up" { return "Up" }
+    if st == "down" { return "Down" }
     if iface.starts_with("tailscale") || iface.starts_with("wg") || iface.starts_with("tun") {
-        return "Túnel VPN"
+        return "VPN Tunnel"
     }
     "Virtual"
 }
@@ -42,23 +36,22 @@ pub fn draw_gpu_card(s: Model, mut v: ui.View<Msg>) {
             hero.hero_icon(mut v, "ico", .Monitor, 15.0, t.accent, "GPU")
             tip_text_label(s, mut v, "gpu_t", "GPU", .GpuTitle, t, true)
             v.spacer("sp", .Fill, .Hug)
-            let cnt_lbl = if s.snapshot.gpus.len() == 1 { "1 detectada" } else { "${s.snapshot.gpus.len()} detectadas" }
+            let cnt_lbl = if s.snapshot.gpus.len() == 1 { "1 detected" } else { "${s.snapshot.gpus.len()} detected" }
             hero.text(mut v, "cnt", cnt_lbl, t, hero.Text { size: t.font_xs, muted: true })
         }
 
         if s.snapshot.gpus.is_empty() {
-            hero.empty_state(mut v, "no_gpu", t, hero.EmptyState { title: "Sin GPU DRM", description: "No se detectaron tarjetas gráficas.", icon: .Some(.Monitor) }) { _ => () }
+            hero.empty_state(mut v, "no_gpu", t, hero.EmptyState { title: "No DRM GPU", description: "No graphics adapters detected.", icon: .Some(.Monitor) }) { _ => () }
         } else {
             for i in 0..s.snapshot.gpus.len() {
                 let g = s.snapshot.gpus[i]
                 let has_rich = g.vram_used_mb.is_some() || g.temp_c.is_some() || g.watts.is_some() || g.busy_pct.is_some()
                 if !has_rich {
-                    // Compact 1-line row for integrated or suspended GPUs without dedicated VRAM telemetry
                     v.row_ix(i, ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 10.0, bottom: 6.0 }, style: v.style(inset_style(t)) }) { mut v =>
-                        let note = if g.suspended { "${g.name} · suspendida" } else { "${g.name} · integrada" }
+                        let note = if g.suspended { "${g.name} · suspended" } else { "${g.name} · integrated" }
                         hero.text(mut v, "nm", note, t, hero.Text { size: t.font_xs, muted: true })
                         v.spacer("sp", .Fill, .Hug)
-                        hero.chip(mut v, "st", if g.suspended { "En reposo" } else { "Activa" }, t, hero.Chip { color: .Default, size: .Sm })
+                        hero.chip(mut v, "st", if g.suspended { "Idle" } else { "Active" }, t, hero.Chip { color: .Default, size: .Sm })
                     }
                 } else {
                     v.col_ix(i, ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
@@ -67,7 +60,7 @@ pub fn draw_gpu_card(s: Model, mut v: ui.View<Msg>) {
                             v.spacer("sp", .Fill, .Hug)
                             let (status_s, tone): (str, hero.core.Color) = match g.busy_pct {
                                 .Some(b) => ("${fmt_f1(b)}%", if b > 80.0 { .Warning } else { .Success })
-                                .None => ("Activa", .Success)
+                                .None => ("Active", .Success)
                             }
                             hero.chip(mut v, "st", status_s, t, hero.Chip { color: tone, size: .Sm })
                         }
@@ -95,13 +88,13 @@ pub fn draw_gpu_card(s: Model, mut v: ui.View<Msg>) {
                             }
                             if g.watts is .Some(w) {
                                 v.row("wt", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
-                                    hero.text(mut v, "l", "Potencia", t, hero.Text { size: t.font_xs, muted: true })
+                                    hero.text(mut v, "l", "Power", t, hero.Text { size: t.font_xs, muted: true })
                                     hero.text(mut v, "v", "${fmt_f1(w)} W", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                                 }
                             }
                             if g.gtt_used_mb is .Some(gu) {
                                 v.row("gt", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
-                                    tip_text_label(s, mut v, "l", "Compartida", .GpuGtt, t, false)
+                                    tip_text_label(s, mut v, "l", "Shared", .GpuGtt, t, false)
                                     hero.text(mut v, "v", fmt_mb(gu.to_f64()), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                                 }
                             }
@@ -113,20 +106,20 @@ pub fn draw_gpu_card(s: Model, mut v: ui.View<Msg>) {
     }
 }
 
-/// Independent Disk / Storage card with partition capacity, adaptive units, and activity sparkline.
+/// Independent Disk / Storage card with partition capacity, adaptive units, sparkline, and View processes link.
 pub fn draw_disk_card(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     hero.card(mut v, "disk_card", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
         v.row("disk_head", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
-            hero.hero_icon(mut v, "ico", .HardDrive, 15.0, t.accent, "Disco")
-            tip_text_label(s, mut v, "disk_t", "Disco", .DiskTitle, t, true)
-            let cnt_lbl = if s.snapshot.disks.len() == 1 { "1 unidad" } else { "${s.snapshot.disks.len()} unidades" }
+            hero.hero_icon(mut v, "ico", .HardDrive, 15.0, t.accent, "Disk")
+            tip_text_label(s, mut v, "disk_t", "Disk", .DiskTitle, t, true)
+            let cnt_lbl = if s.snapshot.disks.len() == 1 { "1 drive" } else { "${s.snapshot.disks.len()} drives" }
             hero.text(mut v, "cnt", cnt_lbl, t, hero.Text { size: t.font_xs, muted: true })
             v.spacer("sp", .Fill, .Hug)
             hero.button(
                 mut v,
                 "disk_go_procs",
-                "Ver procesos",
+                "View processes",
                 t,
                 hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.ArrowRight), trailing: true },
                 .JumpToDisk,
@@ -134,7 +127,7 @@ pub fn draw_disk_card(s: Model, mut v: ui.View<Msg>) {
         }
 
         if s.snapshot.disks.is_empty() {
-            hero.empty_state(mut v, "no_disk", t, hero.EmptyState { title: "Sin discos", description: "No se detectaron unidades físicas.", icon: .Some(.HardDrive) }) { _ => () }
+            hero.empty_state(mut v, "no_disk", t, hero.EmptyState { title: "No drives", description: "No physical storage drives detected.", icon: .Some(.HardDrive) }) { _ => () }
         } else {
             for i in 0..s.snapshot.disks.len() {
                 let d = s.snapshot.disks[i]
@@ -143,7 +136,7 @@ pub fn draw_disk_card(s: Model, mut v: ui.View<Msg>) {
                     v.row("top", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                         hero.text(mut v, "nm", d.device, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                         v.spacer("sp", .Fill, .Hug)
-                        tip_text_label(s, mut v, "al", "Activo", .DiskActive, t, false)
+                        tip_text_label(s, mut v, "al", "Active", .DiskActive, t, false)
                         hero.chip(mut v, "av", "${fmt_f1(d.active_pct)}%", t, hero.Chip { color: act_tone, size: .Sm })
                     }
 
@@ -153,9 +146,9 @@ pub fn draw_disk_card(s: Model, mut v: ui.View<Msg>) {
                             let free_gb = if tgb > ugb { tgb - ugb } else { 0.0 }
                             v.col("cap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
                                 v.row("ch", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                                    hero.text(mut v, "cl", "Espacio /", t, hero.Text { size: t.font_xs, muted: true })
+                                    hero.text(mut v, "cl", "Space /", t, hero.Text { size: t.font_xs, muted: true })
                                     v.spacer("sp", .Fill, .Hug)
-                                    hero.text(mut v, "cv", "${(ugb + 0.5).to_u64()} / ${(tgb + 0.5).to_u64()} GB · ${(free_gb + 0.5).to_u64()} libre", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+                                    hero.text(mut v, "cv", "${(ugb + 0.5).to_u64()} / ${(tgb + 0.5).to_u64()} GB · ${(free_gb + 0.5).to_u64()} free", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                                 }
                                 fluid_bar(mut v, "cbar", frac, 6.0, if frac > 0.90 { .Danger } else if frac > 0.78 { .Warning } else { .Accent }, t)
                             }
@@ -165,11 +158,11 @@ pub fn draw_disk_card(s: Model, mut v: ui.View<Msg>) {
                     let three: [ui.GridTrack; 3] = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]
                     v.grid("stats", ui.Box { w: .Fill, gap: 6.0 }, three) { mut v =>
                         v.col("r", ui.Box { gap: 1.0 }) { mut v =>
-                            tip_text_label(s, mut v, "l", "Lectura", .DiskRead, t, false)
+                            tip_text_label(s, mut v, "l", "Read", .DiskRead, t, false)
                             hero.text(mut v, "v", fmt_rate_mbs(d.read_mbs), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                         }
                         v.col("w", ui.Box { gap: 1.0 }) { mut v =>
-                            tip_text_label(s, mut v, "l", "Escritura", .DiskWrite, t, false)
+                            tip_text_label(s, mut v, "l", "Write", .DiskWrite, t, false)
                             hero.text(mut v, "v", fmt_rate_mbs(d.write_mbs), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                         }
                         v.col("io", ui.Box { gap: 1.0 }) { mut v =>
@@ -179,7 +172,7 @@ pub fn draw_disk_card(s: Model, mut v: ui.View<Msg>) {
                     }
 
                     if i == 0 {
-                        hero.sparkline(mut v, "d_spk", "Actividad disco", s.disk_spark_data, t, hero.Sparkline { stretch: true, height: 26.0, color: .Some(.Accent), animate: false, ground: .Some(t.surface_secondary) })
+                        hero.sparkline(mut v, "d_spk", "Disk activity", s.disk_spark_data, t, hero.Sparkline { stretch: true, height: 26.0, color: .Some(.Accent), animate: false, ground: .Some(t.surface_secondary) })
                     }
                 }
             }
@@ -187,93 +180,68 @@ pub fn draw_disk_card(s: Model, mut v: ui.View<Msg>) {
     }
 }
 
-/// Independent Network card: active interfaces prominently with sparkline; secondary/down collapsed.
+/// Summary Network card: strictly shows ACTIVE PHYSICAL interfaces (`n.physical && n.operstate == "up"`).
+/// Any virtual, tunnel, bridge, or inactive device is shown directly in the dedicated `Network` tab.
 pub fn draw_network_card(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
-    let active_nets: Vec<NetInfo> = []
-    let secondary_nets: Vec<NetInfo> = []
+    let active_phys: Vec<NetInfo> = []
     for n in s.snapshot.nets {
-        if n.operstate == "up" { active_nets.push(n.clone()) }
-        else { secondary_nets.push(n.clone()) }
-    }
-    if active_nets.is_empty() && !secondary_nets.is_empty() {
-        active_nets.push(secondary_nets[0].clone())
-        secondary_nets = secondary_nets.slice(1, secondary_nets.len())
+        if n.physical && n.operstate == "up" {
+            active_phys.push(n.clone())
+        }
     }
 
     hero.card(mut v, "net_card", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
         v.row("net_head", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
-            hero.hero_icon(mut v, "ico", .Wifi, 15.0, t.accent, "Red")
-            tip_text_label(s, mut v, "net_t", "Red", .NetTitle, t, true)
-            let cnt_lbl = if active_nets.len() == 1 { "1 activa" } else { "${active_nets.len()} activas" }
+            hero.hero_icon(mut v, "ico", .Wifi, 15.0, t.accent, "Network")
+            tip_text_label(s, mut v, "net_t", "Network", .NetTitle, t, true)
+            let cnt_lbl = if active_phys.len() == 1 { "1 physical" } else { "${active_phys.len()} physical" }
             hero.text(mut v, "cnt", cnt_lbl, t, hero.Text { size: t.font_xs, muted: true })
             v.spacer("sp", .Fill, .Hug)
             hero.button(
                 mut v,
                 "net_go_procs",
-                "Ver procesos",
+                "View processes",
                 t,
                 hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.ArrowRight), trailing: true },
                 .JumpToNetwork,
             )
         }
 
-        if active_nets.is_empty() {
-            hero.empty_state(mut v, "no_net", t, hero.EmptyState { title: "Sin red activa", description: "No hay interfaces conectadas.", icon: .Some(.WifiOff) }) { _ => () }
+        if active_phys.is_empty() {
+            hero.empty_state(
+                mut v,
+                "no_net",
+                t,
+                hero.EmptyState {
+                    title: "No active physical network"
+                    description: "Virtual and inactive interfaces are listed in the Network tab."
+                    icon: .Some(.WifiOff)
+                },
+            ) { _ => () }
         } else {
-            for i in 0..active_nets.len() {
-                let n = active_nets[i]
-                let is_up = n.operstate == "up"
+            for i in 0..active_phys.len() {
+                let n = active_phys[i]
                 v.col_ix(i, ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
                     v.row("top", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
                         hero.text(mut v, "nm", n.iface, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
-                        hero.chip(mut v, "st", translate_net_state(n.operstate, n.iface), t, hero.Chip { color: if is_up { .Success } else { .Default }, size: .Sm })
+                        hero.chip(mut v, "st", "Up", t, hero.Chip { color: .Success, size: .Sm })
                         v.spacer("sp", .Fill, .Hug)
                         hero.text(mut v, "tot", "↓${fmt_mb(n.total_rx_mb)} · ↑${fmt_mb(n.total_tx_mb)}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                     }
                     let two: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]
                     v.grid("spd", ui.Box { w: .Fill, gap: 8.0 }, two) { mut v =>
                         v.col("rx", ui.Box { gap: 1.0 }) { mut v =>
-                            tip_text_label(s, mut v, "l", "Descarga (RX)", .NetRx, t, false)
+                            tip_text_label(s, mut v, "l", "Download (RX)", .NetRx, t, false)
                             hero.text(mut v, "v", fmt_rate_mbs(n.rx_mbs), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                         }
                         v.col("tx", ui.Box { gap: 1.0 }) { mut v =>
-                            tip_text_label(s, mut v, "l", "Subida (TX)", .NetTx, t, false)
+                            tip_text_label(s, mut v, "l", "Upload (TX)", .NetTx, t, false)
                             hero.text(mut v, "v", fmt_rate_mbs(n.tx_mbs), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                         }
                     }
                     if i == 0 {
-                        hero.sparkline(mut v, "n_spk", "Tráfico de red", s.net_spark_data, t, hero.Sparkline { stretch: true, height: 26.0, color: .Some(.Success), animate: false, ground: .Some(t.surface_secondary) })
-                    }
-                }
-            }
-        }
-
-        if !secondary_nets.is_empty() {
-            let sec_lbl = if secondary_nets.len() == 1 {
-                "1 interfaz secundaria"
-            } else {
-                "${secondary_nets.len()} interfaces secundarias"
-            }
-            hero.button(
-                mut v,
-                "sec_toggle",
-                sec_lbl,
-                t,
-                hero.Button {
-                    variant: .Ghost
-                    size: .Sm
-                    icon: .Some(if s.show_inactive_nets { .ChevronDown } else { .ChevronRight })
-                },
-                .ToggleInactiveNets,
-            )
-            if s.show_inactive_nets {
-                for j in 0..secondary_nets.len() {
-                    let sn = secondary_nets[j]
-                    v.row_ix(50 + j, ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 4.0, left: 8.0, right: 8.0, bottom: 4.0 }, style: v.style(inset_style(t)) }) { mut v =>
-                        hero.text(mut v, "nm", sn.iface, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
-                        v.spacer("sp", .Fill, .Hug)
-                        hero.text(mut v, "st", "${translate_net_state(sn.operstate, sn.iface)} · ↓${fmt_mb(sn.total_rx_mb)}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                        hero.sparkline(mut v, "n_spk", "Network traffic", s.net_spark_data, t, hero.Sparkline { stretch: true, height: 26.0, color: .Some(.Success), animate: false, ground: .Some(t.surface_secondary) })
                     }
                 }
             }
@@ -281,7 +249,7 @@ pub fn draw_network_card(s: Model, mut v: ui.View<Msg>) {
     }
 }
 
-/// Compact Fans & Curated Thermal Sensors card (sorted hottest-first; `Ver todos` opens a drawer).
+/// Compact Fans & Curated Thermal Sensors card (sorted hottest-first; `View all` opens a drawer).
 pub fn draw_sensors_card(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let summary = summarize_temps(s.snapshot.temps.view_of())
@@ -291,12 +259,12 @@ pub fn draw_sensors_card(s: Model, mut v: ui.View<Msg>) {
 
     hero.card(mut v, "sensors_card", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
         v.row("sens_head", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
-            hero.hero_icon(mut v, "ico", .Activity, 15.0, t.accent, "Sensores")
-            tip_text_label(s, mut v, "sens_t", "Ventiladores y Temperaturas", .SensorsTitle, t, true)
+            hero.hero_icon(mut v, "ico", .Activity, 15.0, t.accent, "Sensors")
+            tip_text_label(s, mut v, "sens_t", "Fans & Temperatures", .SensorsTitle, t, true)
             hero.text(
                 mut v,
                 "sens_cnt",
-                "${s.snapshot.fans.len()} vent. · ${summary.len()} zonas",
+                "${s.snapshot.fans.len()} fans · ${summary.len()} zones",
                 t,
                 hero.Text { size: t.font_xs, muted: true },
             )
@@ -305,7 +273,7 @@ pub fn draw_sensors_card(s: Model, mut v: ui.View<Msg>) {
                 hero.button(
                     mut v,
                     "all_temps_btn",
-                    "Ver todos (${s.snapshot.temps.len()})",
+                    "View all (${s.snapshot.temps.len()})",
                     t,
                     hero.Button { variant: .Outline, size: .Sm },
                     .OpenOverlay { kind: .SensorsDrawer, owner },
@@ -331,9 +299,9 @@ pub fn draw_sensors_card(s: Model, mut v: ui.View<Msg>) {
 
 priv fn draw_fans_panel(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme) {
     v.col("fans_col", ui.Box { w: .Fill, gap: 7.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
-        tip_text_label(s, mut v, "fans_t", "Ventiladores", .FansTitle, t, false)
+        tip_text_label(s, mut v, "fans_t", "Fans", .FansTitle, t, false)
         if s.snapshot.fans.is_empty() {
-            hero.text(mut v, "no_fans", "Sin ventiladores hwmon detectados.", t, hero.Text { size: t.font_xs, muted: true })
+            hero.text(mut v, "no_fans", "No hwmon fans detected.", t, hero.Text { size: t.font_xs, muted: true })
         } else {
             for i in 0..s.snapshot.fans.len() {
                 let f = s.snapshot.fans[i]
@@ -341,7 +309,7 @@ priv fn draw_fans_panel(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme) {
                 let pct_i = (frac * 100.0 + 0.5).to_u64()
                 v.col_ix(i, ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                     v.row("fh", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                        hero.text(mut v, "fn", translate_fan_name(f.name), t, hero.Text { size: t.font_xs, muted: true })
+                        hero.text(mut v, "fn", f.name, t, hero.Text { size: t.font_xs, muted: true })
                         v.spacer("sp", .Fill, .Hug)
                         hero.text(mut v, "fv", "${f.rpm} RPM · $pct_i%", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                     }
@@ -361,9 +329,9 @@ priv fn temp_color_for(ts: TempSensor, t: hero.theme.Theme) -> Option<hero.core.
 
 priv fn draw_temps_panel(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme, temps: [TempSensor]) {
     v.col("temps_col", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
-        tip_text_label(s, mut v, "temps_t", "Temperaturas principales", .TempsTitle, t, false)
+        tip_text_label(s, mut v, "temps_t", "Key temperatures", .TempsTitle, t, false)
         if temps.is_empty() {
-            hero.text(mut v, "no_temps", "Sin sondas térmicas hwmon detectadas.", t, hero.Text { size: t.font_xs, muted: true })
+            hero.text(mut v, "no_temps", "No hwmon thermal sensors detected.", t, hero.Text { size: t.font_xs, muted: true })
         } else {
             let two: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]
             v.grid("temp_rows", ui.Box { w: .Fill, gap: 6.0 }, two) { mut v =>
@@ -396,7 +364,7 @@ pub fn draw_all_sensors_drawer(s: Model, mut v: ui.View<Msg>) {
     hero.drawer(
         mut v,
         "sensors_drawer",
-        "Todos los sensores (${all.len()})",
+        "All Sensors (${all.len()})",
         .Right,
         t,
         hero.Panel { width: dw, header_icon: .Some(.Activity), padding: 16.0, gap: 10.0 },

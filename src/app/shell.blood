@@ -1,4 +1,4 @@
-/// Application shell: restrained Topbar with navigation tabs (`Resumen | Procesos | Disco | Red`),
+/// Application shell: restrained Topbar with navigation tabs (`Summary | Processes | Disk | Network`),
 /// responsive 2-pane split (`>=1400pt`) or tabbed single-scroll workspace, and root overlay stack.
 namespace omatop
 
@@ -7,7 +7,7 @@ priv fn energy_pill_label(s: Model) -> str {
     if !pwr.batteries.is_empty() {
         let bat = pwr.batteries[0]
         if pwr.on_ac {
-            return "${bat.capacity_pct}% · En CA"
+            return "${bat.capacity_pct}% · On AC"
         }
         if pwr.total_watts is .Some(w) {
             if !pwr.partial_watts {
@@ -19,7 +19,7 @@ priv fn energy_pill_label(s: Model) -> str {
     if pwr.total_watts is .Some(w) {
         return if pwr.partial_watts { "GPU ${fmt_f1(w)} W" } else { "${fmt_f1(w)} W" }
     }
-    "Energía"
+    "Power"
 }
 
 priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
@@ -63,9 +63,9 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
                 _ => 0
             }
             let nav_items: [hero.Item; 3] = [
-                hero.Item { key: "summary", label: "Resumen" },
-                hero.Item { key: "disk", label: "Disco" },
-                hero.Item { key: "net", label: "Red" }
+                hero.Item { key: "summary", label: "Summary" },
+                hero.Item { key: "disk", label: "Disk" },
+                hero.Item { key: "net", label: "Network" }
             ]
             hero.tabs(mut v, "main_nav_split", nav_items, nav_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectMainView { nav, is_split: true } }
         } else {
@@ -76,10 +76,10 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
                 .Network => 3
             }
             let nav_items: [hero.Item; 4] = [
-                hero.Item { key: "summary", label: "Resumen" },
-                hero.Item { key: "procs", label: "Procesos" },
-                hero.Item { key: "disk", label: "Disco" },
-                hero.Item { key: "net", label: "Red" }
+                hero.Item { key: "summary", label: "Summary" },
+                hero.Item { key: "procs", label: "Processes" },
+                hero.Item { key: "disk", label: "Disk" },
+                hero.Item { key: "net", label: "Network" }
             ]
             hero.tabs(mut v, "main_nav", nav_items, nav_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectMainView { nav, is_split: false } }
         }
@@ -107,7 +107,7 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
         hero.button(
             mut v,
             "settings_btn",
-            "Configuración",
+            "Settings",
             t,
             hero.Button {
                 variant: if s.overlay == .Settings { .Secondary } else { .Outline }
@@ -125,12 +125,12 @@ priv fn draw_top5_summary_card(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     hero.card(mut v, "top5_card", t, hero.Card { padding: 12.0, gap: 8.0 }) { mut v =>
         v.row("t5_hd", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            hero.text(mut v, "ttl", "Top procesos ahora", t, hero.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD })
+            hero.text(mut v, "ttl", "Top processes now", t, hero.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD })
             v.spacer("sp", .Fill, .Hug)
             hero.button(
                 mut v,
                 "go_procs",
-                "Ver todos (${s.snapshot.procs.len()})",
+                "View all (${s.snapshot.procs.len()})",
                 t,
                 hero.Button { variant: .Outline, size: .Sm, icon: .Some(.ArrowRight), trailing: true },
                 .JumpToProcesses,
@@ -142,7 +142,7 @@ priv fn draw_top5_summary_card(s: Model, mut v: ui.View<Msg>) {
             let row_st = ui.Style { hover_bg: .Some(hero.ink(t.fill)), radius: 4.0 }
             v.row_ix(p.pid, ui.Box { w: .Fill, h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets { left: 6.0, right: 6.0, top: 0.0, bottom: 0.0 }, style: v.style(row_st) }) { mut v =>
                 swatch_dot(mut v, "dot", proc_kind_rgba(p.kind, t), 6.0, true)
-                hero.link(mut v, "nm", p.name, .Default, false, t, .InspectPid { pid: p.pid })
+                hero.link(mut v, "nm", p.name, .Default, false, t, .InspectApp { pid: p.pid, app: p.cgroup_app.clone() })
                 v.spacer("sp", .Fill, .Hug)
                 hero.text(mut v, "cpu", "${fmt_f1(p.cpu_pct)}%", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                 hero.text(mut v, "ram", fmt_mb(p.res_mb), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })

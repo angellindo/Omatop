@@ -187,14 +187,14 @@ pub struct Model {
 
 pub fn state_chip_label(s: str) -> str {
     match s {
-        "R" => "R · Activo"
-        "S" => "Espera"
-        "I" => "Inactivo"
-        "T" => "T · Pausado"
-        "t" => "t · Depurando"
-        "D" => "D · Disco"
+        "R" => "R · Active"
+        "S" => "Sleeping"
+        "I" => "Idle"
+        "T" => "T · Paused"
+        "t" => "t · Tracing"
+        "D" => "D · Disk"
         "Z" => "Z · Zombie"
-        "X" => "X · Finalizado"
+        "X" => "X · Dead"
         _ => s.clone()
     }
 }
@@ -210,7 +210,7 @@ pub fn state_tone(s: str) -> hero.core.Color {
 }
 
 priv fn fmt_history_tick(secs_ago: u64) -> str {
-    if secs_ago == 0 { return "Ahora" }
+    if secs_ago == 0 { return "Now" }
     if secs_ago < 60 { return "-${secs_ago}s" }
     let m = secs_ago / 60
     let s = secs_ago % 60
@@ -252,7 +252,7 @@ priv fn build_cpu_chart_data(
         if s.nice_pct >= 0.1 { has_nice = true }
     }
     if cats.is_empty() {
-        cats.push("Ahora")
+        cats.push("Now")
         user_vals.push(0.0)
         sys_vals.push(0.0)
         io_vals.push(0.0)
@@ -261,8 +261,8 @@ priv fn build_cpu_chart_data(
 
     let series: Vec<hero.ChartSeries> = [
         hero.ChartSeries { label: "Apps (user)", values: move user_vals },
-        hero.ChartSeries { label: "Sistema (sys)", values: move sys_vals },
-        hero.ChartSeries { label: "Disco (iowait)", values: move io_vals }
+        hero.ChartSeries { label: "System (sys)", values: move sys_vals },
+        hero.ChartSeries { label: "Disk (iowait)", values: move io_vals }
     ]
     let colors: Vec<Option<hero.core.RgbaColor>> = [
         .Some(t.accent),
@@ -270,7 +270,7 @@ priv fn build_cpu_chart_data(
         .Some(t.warning)
     ]
     if has_nice {
-        series.push(hero.ChartSeries { label: "2do plano (nice)", values: move nice_vals })
+        series.push(hero.ChartSeries { label: "Background (nice)", values: move nice_vals })
         colors.push(.Some(t.muted))
     }
     hero.ChartData.new(move cats, move series, .Fixed { places: 0 })
@@ -303,7 +303,7 @@ priv fn build_rw_chart_data(
         if b > max_v { max_v = b }
     }
     if cats.is_empty() {
-        cats.push("Ahora")
+        cats.push("Now")
         va.push(0.0)
         vb.push(0.0)
     }
@@ -411,11 +411,11 @@ pub fn update_proc_spark(mut s: Model, pid: u64) {
     match pts_opt {
         .Some(pts) => {
             s.proc_spark_samples = pts.len()
-            s.proc_spark_data = build_spark_data("CPU proceso", pts.view_of(), "%")
+            s.proc_spark_data = build_spark_data("Process CPU", pts.view_of(), "%")
         }
         .None => {
             s.proc_spark_samples = 0
-            s.proc_spark_data = build_spark_data("CPU proceso", [0.0], "%")
+            s.proc_spark_data = build_spark_data("Process CPU", [0.0], "%")
         }
     }
 }
@@ -433,9 +433,21 @@ priv fn disk_rw_totals(snap: SystemSnapshot) -> (f64, f64) {
 priv fn net_rxtx_totals(snap: SystemSnapshot) -> (f64, f64) {
     let rx = 0.0
     let tx = 0.0
+    let has_phys_up = false
     for n in snap.nets {
-        rx += n.rx_mbs
-        tx += n.tx_mbs
+        if n.physical && n.operstate == "up" {
+            rx += n.rx_mbs
+            tx += n.tx_mbs
+            has_phys_up = true
+        }
+    }
+    if !has_phys_up {
+        for n in snap.nets {
+            if n.operstate == "up" {
+                rx += n.rx_mbs
+                tx += n.tx_mbs
+            }
+        }
     }
     (rx, tx)
 }
@@ -443,8 +455,8 @@ priv fn net_rxtx_totals(snap: SystemSnapshot) -> (f64, f64) {
 priv fn rebuild_all_charts(mut s: Model) {
     let step = s.refresh_ms / 1000
     s.cpu_chart_data = build_cpu_chart_data(s.cpu_history.view_of(), step, s.history_mode, s.rewind_min, s.theme)
-    s.disk_rw_chart_data = build_rw_chart_data(s.disk_rw_history.view_of(), step, "Lectura", s.theme.accent, "Escritura", s.theme.warning)
-    s.net_rw_chart_data = build_rw_chart_data(s.net_rw_history.view_of(), step, "Descarga (RX)", s.theme.success, "Subida (TX)", s.theme.accent)
+    s.disk_rw_chart_data = build_rw_chart_data(s.disk_rw_history.view_of(), step, "Read", s.theme.accent, "Write", s.theme.warning)
+    s.net_rw_chart_data = build_rw_chart_data(s.net_rw_history.view_of(), step, "Download (RX)", s.theme.success, "Upload (TX)", s.theme.accent)
 }
 
 pub fn apply_snapshot(mut s: Model, move snap: SystemSnapshot) {
@@ -460,7 +472,7 @@ pub fn apply_snapshot(mut s: Model, move snap: SystemSnapshot) {
         if s.watt_history.len() > 30 {
             s.watt_history = s.watt_history.slice(s.watt_history.len() - 30, s.watt_history.len())
         }
-        s.watt_spark_data = build_spark_data("Consumo", s.watt_history.view_of(), " W")
+        s.watt_spark_data = build_spark_data("Power", s.watt_history.view_of(), " W")
     }
 
     let (dr, dw) = disk_rw_totals(snap)
@@ -468,24 +480,24 @@ pub fn apply_snapshot(mut s: Model, move snap: SystemSnapshot) {
     if s.disk_history.len() > 24 {
         s.disk_history = s.disk_history.slice(s.disk_history.len() - 24, s.disk_history.len())
     }
-    s.disk_spark_data = build_spark_data("Disco", s.disk_history.view_of(), " MB/s")
+    s.disk_spark_data = build_spark_data("Disk", s.disk_history.view_of(), " MB/s")
     s.disk_rw_history.push((dr, dw))
     if s.disk_rw_history.len() > 30 {
         s.disk_rw_history = s.disk_rw_history.slice(s.disk_rw_history.len() - 30, s.disk_rw_history.len())
     }
-    s.disk_rw_chart_data = build_rw_chart_data(s.disk_rw_history.view_of(), s.refresh_ms / 1000, "Lectura", s.theme.accent, "Escritura", s.theme.warning)
+    s.disk_rw_chart_data = build_rw_chart_data(s.disk_rw_history.view_of(), s.refresh_ms / 1000, "Read", s.theme.accent, "Write", s.theme.warning)
 
     let (nrx, ntx) = net_rxtx_totals(snap)
     s.net_history.push(nrx + ntx)
     if s.net_history.len() > 24 {
         s.net_history = s.net_history.slice(s.net_history.len() - 24, s.net_history.len())
     }
-    s.net_spark_data = build_spark_data("Red", s.net_history.view_of(), " MB/s")
+    s.net_spark_data = build_spark_data("Network", s.net_history.view_of(), " MB/s")
     s.net_rw_history.push((nrx, ntx))
     if s.net_rw_history.len() > 30 {
         s.net_rw_history = s.net_rw_history.slice(s.net_rw_history.len() - 30, s.net_rw_history.len())
     }
-    s.net_rw_chart_data = build_rw_chart_data(s.net_rw_history.view_of(), s.refresh_ms / 1000, "Descarga (RX)", s.theme.success, "Subida (TX)", s.theme.accent)
+    s.net_rw_chart_data = build_rw_chart_data(s.net_rw_history.view_of(), s.refresh_ms / 1000, "Download (RX)", s.theme.success, "Upload (TX)", s.theme.accent)
 
     record_proc_history(mut s, snap.procs.view_of())
     s.snapshot = move snap
@@ -503,12 +515,12 @@ pub fn Model.from_snapshot(move snap: SystemSnapshot, move resolved: ThemeResolu
     let net_hist: Vec<f64> = [nrx + ntx]
     let net_rw_hist: Vec<(f64, f64)> = [(nrx, ntx)]
     let cpu_chart = build_cpu_chart_data(cpu_hist.view_of(), 2, false, 0.0, resolved.theme)
-    let watt_spark = build_spark_data("Consumo", watt_hist.view_of(), " W")
-    let disk_spark = build_spark_data("Disco", disk_hist.view_of(), " MB/s")
-    let disk_rw_chart = build_rw_chart_data(disk_rw_hist.view_of(), 2, "Lectura", resolved.theme.accent, "Escritura", resolved.theme.warning)
-    let net_spark = build_spark_data("Red", net_hist.view_of(), " MB/s")
-    let net_rw_chart = build_rw_chart_data(net_rw_hist.view_of(), 2, "Descarga (RX)", resolved.theme.success, "Subida (TX)", resolved.theme.accent)
-    let proc_spark = build_spark_data("CPU proceso", [0.0], "%")
+    let watt_spark = build_spark_data("Power", watt_hist.view_of(), " W")
+    let disk_spark = build_spark_data("Disk", disk_hist.view_of(), " MB/s")
+    let disk_rw_chart = build_rw_chart_data(disk_rw_hist.view_of(), 2, "Read", resolved.theme.accent, "Write", resolved.theme.warning)
+    let net_spark = build_spark_data("Network", net_hist.view_of(), " MB/s")
+    let net_rw_chart = build_rw_chart_data(net_rw_hist.view_of(), 2, "Download (RX)", resolved.theme.success, "Upload (TX)", resolved.theme.accent)
+    let proc_spark = build_spark_data("Process CPU", [0.0], "%")
     let proc_hist: Map<u64, Vec<f64>> = Map.new()
     for p in snap.procs {
         let _ = proc_hist.insert(p.pid, [p.cpu_pct])
@@ -556,13 +568,13 @@ pub fn Model.new_demo() -> Model {
     ]
     m.cpu_history = move demo_cpu
     m.disk_history = [18.0, 24.0, 32.0, 29.0, 40.0]
-    m.disk_spark_data = build_spark_data("Disco", m.disk_history.view_of(), " MB/s")
+    m.disk_spark_data = build_spark_data("Disk", m.disk_history.view_of(), " MB/s")
     m.disk_rw_history = [(12.0, 6.0), (18.0, 8.0), (24.0, 10.0), (21.0, 9.0), (28.0, 12.0)]
     m.net_history = [1.8, 3.1, 4.4, 3.9, 4.8]
-    m.net_spark_data = build_spark_data("Red", m.net_history.view_of(), " MB/s")
+    m.net_spark_data = build_spark_data("Network", m.net_history.view_of(), " MB/s")
     m.net_rw_history = [(1.4, 0.3), (2.5, 0.5), (3.8, 0.6), (3.2, 0.5), (4.2, 0.6)]
     m.watt_history = [13.9, 14.4, 15.2, 14.6, 14.8]
-    m.watt_spark_data = build_spark_data("Consumo", m.watt_history.view_of(), " W")
+    m.watt_spark_data = build_spark_data("Power", m.watt_history.view_of(), " W")
     rebuild_all_charts(mut m)
     m
 }
@@ -859,7 +871,7 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.host_mode {
                 s.pending_effects.push(.SetPriority { pid, name: name.clone(), nice: ni })
             } else {
-                push_toast_timed(mut s, "Prioridad actualizada: $name", "PID $pid -> ${nice_description(ni)}", .Success, mut cmds)
+                push_toast_timed(mut s, "Priority updated: $name", "PID $pid -> ${nice_description(ni)}", .Success, mut cmds)
             }
             close_overlay(mut s, mut cmds)
         }
@@ -885,19 +897,19 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                             if s.snapshot.procs[i].pid == pid { s.snapshot.procs[i].state = "T" }
                         }
                         s.snapshot.apps = group_processes_by_app(s.snapshot.procs.view_of())
-                        push_toast_timed(mut s, "Pausado: $name", "PID $pid (SIGSTOP)", .Warning, mut cmds)
+                        push_toast_timed(mut s, "Paused: $name", "PID $pid (SIGSTOP)", .Warning, mut cmds)
                     }
                     .Resume => {
                         for i in 0..s.snapshot.procs.len() {
                             if s.snapshot.procs[i].pid == pid { s.snapshot.procs[i].state = "S" }
                         }
                         s.snapshot.apps = group_processes_by_app(s.snapshot.procs.view_of())
-                        push_toast_timed(mut s, "Reanudado: $name", "PID $pid (SIGCONT)", .Success, mut cmds)
+                        push_toast_timed(mut s, "Resumed: $name", "PID $pid (SIGCONT)", .Success, mut cmds)
                     }
                     .Close | .Force => {
                         s.snapshot.procs.retain { p => p.pid != pid }
                         s.snapshot.apps = group_processes_by_app(s.snapshot.procs.view_of())
-                        push_toast_timed(mut s, if s.confirm_kind == .Force { "Forzado: $name" } else { "Cerrado: $name" }, "PID $pid", .Accent, mut cmds)
+                        push_toast_timed(mut s, if s.confirm_kind == .Force { "Force killed: $name" } else { "Closed: $name" }, "PID $pid", .Accent, mut cmds)
                     }
                 }
             }
@@ -907,7 +919,7 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.host_mode {
                 s.pending_effects.push(.CopyClipboard { text: cmd.clone() })
             } else {
-                push_toast_timed(mut s, "Comando copiado", cmd, .Success, mut cmds)
+                push_toast_timed(mut s, "Command copied", cmd, .Success, mut cmds)
             }
         }
         .CpuChartEvent { event } => s.cpu_chart_state.apply(event)

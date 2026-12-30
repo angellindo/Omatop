@@ -69,7 +69,7 @@ All `.blood` files under `src/` share `namespace omatop` without child `package.
   1. Add fields and pure parser in the owning slice's `collector.blood` (e.g., `src/battery/collector.blood` or `src/hardware/hwmon.blood`).
   2. Add unit test in that slice's `*_tests.blood` and populate sample data in `src/app/demo_fixture.blood` (`--demo`).
   3. Render it in the slice's `view.blood` / `drawer.blood`, omitting it automatically when absent (`Option.None`).
-  4. If introducing a new technical label, add a `TipId` variant and 1–2 sentence Spanish explanation in `src/shared/tooltips.blood`.
+  4. If introducing a new technical label, add a `TipId` variant and 1–2 sentence English explanation in `src/shared/tooltips.blood`.
 * **Add a new overlay, drawer, or modal:**
   1. Add a variant to `OverlayKind` in `src/app/state.blood`.
   2. Mount it in `draw_overlay_stack()` in `src/app/shell.blood` (overlays must stay last in the root `v.stack`) and restore focus via `s.overlay_state.dismiss(mut cmds)`.
@@ -82,10 +82,10 @@ All `.blood` files under `src/` share `namespace omatop` without child `package.
 
 ## 4. Product & UX Invariants
 
-1. **Tooltips ONLY on titles and technical labels:** Explain **what the concept is** in 1–2 concise Spanish sentences. Never repeat live numeric values or add "when to worry" blocks; numeric values stay self-explanatory.
+1. **Tooltips ONLY on titles and technical labels:** Explain **what the concept is** in 1–2 concise English sentences. Never repeat live numeric values or add "when to worry" blocks; numeric values stay self-explanatory.
 2. **All available measurements:** Discover fans, thermal sensors, GPUs, disks, network interfaces, batteries, RAPL domains, and UPower peripherals dynamically — never hardcode fixed counts; hide only metrics the hardware does not expose.
 3. **Never wake suspended discrete GPUs:** Always inspect `/sys/class/drm/card*/device/power/runtime_status` before reading GPU telemetry.
-4. **Safe process control:** `Cerrar` (`SIGTERM`), `Pausar`/`Reanudar` (`SIGSTOP`/`SIGCONT`), and `Forzar` (`SIGKILL`) live inside the unified action menu (`Acciones · ⋯`) + process drawer and MUST pass through `hero.alert_dialog` confirmation (with a critical-process warning for `root`, PID `<= 2`, `Hyprland`, `systemd`, `omarchy-shell`). Priority (`Nice`) opens its dedicated `hero.modal`.
+4. **Safe process control:** `Close` (`SIGTERM`), `Pause`/`Resume` (`SIGSTOP`/`SIGCONT`), and `Force kill` (`SIGKILL`) live inside each row's action menu (`⋯`) + process drawer and MUST pass through `hero.alert_dialog` confirmation (with a critical-process warning for `root`, PID `<= 2`, `Hyprland`, `systemd`, `omarchy-shell`). Priority (`Nice`) opens its dedicated `hero.modal`.
 5. **Omarchy theme parity:** Read `~/.local/state/omarchy/current/theme/colors.toml` (4.0 Quattro) first, then `~/.config/omarchy/current/theme/colors.toml` (3.x). Keep UI clean and avoid heavy blur backdrops.
 6. **Zero permanent vertical clutter above the process table:** Process details belong exclusively in the right slide-over `hero.drawer`.
 

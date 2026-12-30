@@ -28,12 +28,12 @@ pub fn draw_settings_modal(s: Model, mut v: ui.View<Msg>) {
     hero.modal(
         mut v,
         "settings_modal",
-        "Configuración",
+        "Settings",
         t,
         hero.Panel { width: mw, header_icon: .Some(.Settings) },
         .CloseOverlay,
     ) { mut v =>
-        hero.description(mut v, "th_d", "Tema visual (en modo Auto sincroniza con colors.toml de Omarchy 4.0 / 3.x):", t)
+        hero.description(mut v, "th_d", "Color theme (Auto mode syncs live with Omarchy 4.0 / 3.x colors.toml):", t)
         hero.radio_group(
             mut v,
             "theme_rg",
@@ -44,7 +44,7 @@ pub fn draw_settings_modal(s: Model, mut v: ui.View<Msg>) {
         ) { nav => .SelectThemeIndex { nav } }
 
         hero.separator(mut v, "sep", .Horizontal, t)
-        hero.description(mut v, "rf_d", "Intervalo de actualización de sensores y procesos:", t)
+        hero.description(mut v, "rf_d", "Sensor and process refresh interval:", t)
         v.row("rf_row", ui.Box { gap: 8.0 }) { mut v =>
             hero.toggle_button(mut v, "r1", "1.0 s", s.refresh_ms == 1000, t, hero.Button { size: .Sm }, .SetRefreshMs { ms: 1000 })
             hero.toggle_button(mut v, "r2", "2.0 s", s.refresh_ms == 2000, t, hero.Button { size: .Sm }, .SetRefreshMs { ms: 2000 })
@@ -53,7 +53,7 @@ pub fn draw_settings_modal(s: Model, mut v: ui.View<Msg>) {
 
         hero.card_footer(mut v) { mut v =>
             v.spacer("sp", .Fill, .Hug)
-            hero.button(mut v, "done", "Listo", t, hero.Button {}, .CloseOverlay)
+            hero.button(mut v, "done", "Done", t, hero.Button {}, .CloseOverlay)
         }
     }
 }

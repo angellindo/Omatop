@@ -1,4 +1,4 @@
-/// Dedicated `Disco` tab: physical drive summary + live R/W chart + virtualized per-process Disk I/O table.
+/// Dedicated `Disk` tab: physical drive summary + live R/W chart + virtualized per-process Disk I/O table.
 namespace omatop
 
 priv fn disk_row_stride() -> f32 { 36.0 }
@@ -31,10 +31,10 @@ priv fn draw_disk_hero_left(
     v.col("dh_left", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
         let two: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]
         v.grid("dkpis", ui.Box { w: .Fill, gap: 8.0 }, two) { mut v =>
-            metric_tile(s, mut v, "kr", "Lectura total", fmt_rate_mbs(total_r), .DiskRead, .Some(t.accent), t)
-            metric_tile(s, mut v, "kw", "Escritura total", fmt_rate_mbs(total_w), .DiskWrite, .Some(t.warning), t)
-            metric_tile(s, mut v, "kio", "IOPS / Activo", "$total_iops · ${fmt_f1(max_act)}%", .DiskIops, .None, t)
-            metric_tile(s, mut v, "kp", "Procesos activos", "$active_procs con E/S", .TabDisk, .None, t)
+            metric_tile(s, mut v, "kr", "Total Read", fmt_rate_mbs(total_r), .DiskRead, .Some(t.accent), t)
+            metric_tile(s, mut v, "kw", "Total Write", fmt_rate_mbs(total_w), .DiskWrite, .Some(t.warning), t)
+            metric_tile(s, mut v, "kio", "IOPS / Active", "$total_iops · ${fmt_f1(max_act)}%", .DiskIops, .None, t)
+            metric_tile(s, mut v, "kp", "Active processes", "$active_procs with I/O", .TabDisk, .None, t)
         }
         if !s.snapshot.disks.is_empty() {
             let d0 = s.snapshot.disks[0]
@@ -43,9 +43,9 @@ priv fn draw_disk_hero_left(
                     let frac = if tgb > 0.1 { (ugb / tgb).to_f32() } else { 0.0 }
                     v.col("cap_box", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets { top: 6.0, bottom: 6.0, left: 10.0, right: 10.0 }, style: v.style(inset_style(t)) }) { mut v =>
                         v.row("ch", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                            hero.text(mut v, "l", "Partición raíz (/)", t, hero.Text { size: t.font_xs, muted: true })
+                            hero.text(mut v, "l", "Root partition (/)", t, hero.Text { size: t.font_xs, muted: true })
                             v.spacer("sp", .Fill, .Hug)
-                            hero.text(mut v, "v", "${fmt_f1(frac.to_f64() * 100.0)}% usado", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+                            hero.text(mut v, "v", "${fmt_f1(frac.to_f64() * 100.0)}% used", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                         }
                         fluid_bar(mut v, "bar", frac, 6.0, if frac > 0.90 { .Danger } else if frac > 0.78 { .Warning } else { .Accent }, t)
                     }
@@ -60,7 +60,7 @@ priv fn draw_disk_hero_chart(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme)
         hero.area_chart(
             mut v,
             "disk_rw_area",
-            "Actividad en vivo",
+            "Live activity",
             s.disk_rw_chart_data,
             s.disk_rw_chart_state,
             t,
@@ -69,7 +69,7 @@ priv fn draw_disk_hero_chart(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme)
     }
 }
 
-/// Dedicated `Disco` tab view with responsive hero, 2-row narrow toolbar, and virtualized process table.
+/// Dedicated `Disk` tab view with responsive hero, 2-row narrow toolbar, and virtualized process table.
 pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let src = if s.disk_tab_mode == .Apps { s.snapshot.apps.view_of() } else { s.snapshot.procs.view_of() }
@@ -101,8 +101,8 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
     let wide_hero = v.width() >= 720.0
     let mode_idx: u64 = if s.disk_tab_mode == .Pids { 1 } else { 0 }
     let mode_items: [hero.Item; 2] = [
-        hero.Item { key: "apps", label: "Por App" },
-        hero.Item { key: "pids", label: "Por PID" }
+        hero.Item { key: "apps", label: "By App" },
+        hero.Item { key: "pids", label: "By PID" }
     ]
     let chrome_h: f32 = if !wide_hero { 540.0 } else if !wide_tb { 462.0 } else { 422.0 }
     let list_h = std.f32.max(200.0, v.height() - chrome_h)
@@ -110,8 +110,8 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
     v.scroll("disk_tab_scroll", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
         hero.card(mut v, "disk_hero", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
             v.row("dh_hd", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                hero.hero_icon(mut v, "ico", .HardDrive, 15.0, t.accent, "Disco")
-                tip_text_label(s, mut v, "dt", "Disco y E/S por proceso", .TabDisk, t, true)
+                hero.hero_icon(mut v, "ico", .HardDrive, 15.0, t.accent, "Disk")
+                tip_text_label(s, mut v, "dt", "Disk & Per-Process I/O", .TabDisk, t, true)
                 if !s.snapshot.disks.is_empty() {
                     let d0 = s.snapshot.disks[0]
                     let dev_lbl = if s.snapshot.disks.len() > 1 {
@@ -122,7 +122,7 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
                     if d0.used_gb is .Some(ugb) {
                         if d0.total_gb is .Some(tgb) {
                             let free_gb = if tgb > ugb { tgb - ugb } else { 0.0 }
-                            hero.text(mut v, "cap", "${(ugb + 0.5).to_u64()} / ${(tgb + 0.5).to_u64()} GB · ${(free_gb + 0.5).to_u64()} GB libres", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                            hero.text(mut v, "cap", "${(ugb + 0.5).to_u64()} / ${(tgb + 0.5).to_u64()} GB · ${(free_gb + 0.5).to_u64()} GB free", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                         }
                     }
                 }
@@ -145,27 +145,27 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
         hero.card(mut v, "disk_tbl_card", t, hero.Card { padding: 12.0, gap: 8.0 }) { mut v =>
             if wide_tb {
                 v.row("dt_tb", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                    tip_text_label(s, mut v, "dt_t", "Consumo de disco por proceso", .TabDisk, t, true)
-                    hero.text(mut v, "dt_cnt", "${items.len()} de ${src.len()}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                    tip_text_label(s, mut v, "dt_t", "Per-process disk usage", .TabDisk, t, true)
+                    hero.text(mut v, "dt_cnt", "${items.len()} of ${src.len()}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                     hero.tabs(mut v, "dt_mode", mode_items, mode_idx, t, hero.Tabs { size: .Sm }) { nav => .SetDiskMode { nav } }
-                    hero.toggle_button(mut v, "dt_act", "Solo activos", s.disk_active_only, t, hero.Button { size: .Sm }, .ToggleDiskActiveOnly)
+                    hero.toggle_button(mut v, "dt_act", "Active only", s.disk_active_only, t, hero.Button { size: .Sm }, .ToggleDiskActiveOnly)
                     hero.hover_target(mut v, s.active_tip == .Some(.DiskActiveOnly)) { e => .HoverTip { tip: .DiskActiveOnly, event: e } }
                     v.spacer("sp", .Fill, .Hug)
                     draw_origin_selector_trigger(s, mut v, t)
-                    hero.search_field(mut v, "dt_search", "Filtrar proceso o PID...", s.search_query, t, hero.Input { width: .Fixed(176.0), size: .Sm }) { move q => .SearchProc { query: move q } }
+                    hero.search_field(mut v, "dt_search", "Filter process or PID...", s.search_query, t, hero.Input { width: .Fixed(176.0), size: .Sm }) { move q => .SearchProc { query: move q } }
                 }
             } else {
                 v.col("dt_tb_sm", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
                     v.row("r1", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                        tip_text_label(s, mut v, "dt_t", "Disco por proceso", .TabDisk, t, true)
-                        hero.text(mut v, "dt_cnt", "${items.len()} de ${src.len()}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                        tip_text_label(s, mut v, "dt_t", "Disk by process", .TabDisk, t, true)
+                        hero.text(mut v, "dt_cnt", "${items.len()} of ${src.len()}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                         v.spacer("sp", .Fill, .Hug)
                         draw_origin_selector_trigger(s, mut v, t)
-                        hero.search_field(mut v, "dt_search", "Filtrar...", s.search_query, t, hero.Input { width: .Fixed(148.0), size: .Sm }) { move q => .SearchProc { query: move q } }
+                        hero.search_field(mut v, "dt_search", "Filter...", s.search_query, t, hero.Input { width: .Fixed(148.0), size: .Sm }) { move q => .SearchProc { query: move q } }
                     }
                     v.row("r2", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                         hero.tabs(mut v, "dt_mode", mode_items, mode_idx, t, hero.Tabs { size: .Sm }) { nav => .SetDiskMode { nav } }
-                        hero.toggle_button(mut v, "dt_act", "Solo activos", s.disk_active_only, t, hero.Button { size: .Sm }, .ToggleDiskActiveOnly)
+                        hero.toggle_button(mut v, "dt_act", "Active only", s.disk_active_only, t, hero.Button { size: .Sm }, .ToggleDiskActiveOnly)
                     }
                 }
             }
@@ -185,14 +185,14 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
                         ui.GridTrack.Fixed { pt: 34.0 }
                     ]
                     v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
-                        let nm_lbl = if s.disk_tab_mode == .Apps { "Aplicación" } else { "Proceso" }
+                        let nm_lbl = if s.disk_tab_mode == .Apps { "Application" } else { "Process" }
                         draw_sortable_header(s, mut v, "h_nm", nm_lbl, s.disk_sort, .Name, .TabApps, false, t, .SortDiskProcs { key: .Name })
-                        draw_sortable_header(s, mut v, "h_og", "Origen", s.disk_sort, .Origin, .ColOrigin, false, t, .SortDiskProcs { key: .Origin })
-                        draw_sortable_header(s, mut v, "h_rd", "Lectura/s", s.disk_sort, .DiskRead, .ColDiskRead, true, t, .SortDiskProcs { key: .DiskRead })
-                        draw_sortable_header(s, mut v, "h_wr", "Escritura/s", s.disk_sort, .DiskWrite, .ColDiskWrite, true, t, .SortDiskProcs { key: .DiskWrite })
-                        draw_sortable_header(s, mut v, "h_tt", "Total E/S", s.disk_sort, .DiskTotal, .ColDiskTotal, true, t, .SortDiskProcs { key: .DiskTotal })
+                        draw_sortable_header(s, mut v, "h_og", "Origin", s.disk_sort, .Origin, .ColOrigin, false, t, .SortDiskProcs { key: .Origin })
+                        draw_sortable_header(s, mut v, "h_rd", "Read/s", s.disk_sort, .DiskRead, .ColDiskRead, true, t, .SortDiskProcs { key: .DiskRead })
+                        draw_sortable_header(s, mut v, "h_wr", "Write/s", s.disk_sort, .DiskWrite, .ColDiskWrite, true, t, .SortDiskProcs { key: .DiskWrite })
+                        draw_sortable_header(s, mut v, "h_tt", "Total I/O", s.disk_sort, .DiskTotal, .ColDiskTotal, true, t, .SortDiskProcs { key: .DiskTotal })
                         draw_sortable_header(s, mut v, "h_io", "Syscalls", s.disk_sort, .DiskSyscalls, .ColDiskSyscalls, true, t, .SortDiskProcs { key: .DiskSyscalls })
-                        draw_sortable_header(s, mut v, "h_st", "Estado", s.disk_sort, .State, .ColState, false, t, .SortDiskProcs { key: .State })
+                        draw_sortable_header(s, mut v, "h_st", "State", s.disk_sort, .State, .ColState, false, t, .SortDiskProcs { key: .State })
                         v.spacer("h_act", .Fill, .Hug)
                     }
                 } else {
@@ -205,12 +205,12 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
                         ui.GridTrack.Fixed { pt: 34.0 }
                     ]
                     v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
-                        let nm_lbl = if s.disk_tab_mode == .Apps { "Aplicación" } else { "Proceso" }
+                        let nm_lbl = if s.disk_tab_mode == .Apps { "Application" } else { "Process" }
                         draw_sortable_header(s, mut v, "h_nm", nm_lbl, s.disk_sort, .Name, .TabApps, false, t, .SortDiskProcs { key: .Name })
-                        draw_sortable_header(s, mut v, "h_og", "Origen", s.disk_sort, .Origin, .ColOrigin, false, t, .SortDiskProcs { key: .Origin })
-                        draw_sortable_header(s, mut v, "h_rd", "Lectura/s", s.disk_sort, .DiskRead, .ColDiskRead, true, t, .SortDiskProcs { key: .DiskRead })
-                        draw_sortable_header(s, mut v, "h_wr", "Escritura/s", s.disk_sort, .DiskWrite, .ColDiskWrite, true, t, .SortDiskProcs { key: .DiskWrite })
-                        draw_sortable_header(s, mut v, "h_tt", "Total E/S", s.disk_sort, .DiskTotal, .ColDiskTotal, true, t, .SortDiskProcs { key: .DiskTotal })
+                        draw_sortable_header(s, mut v, "h_og", "Origin", s.disk_sort, .Origin, .ColOrigin, false, t, .SortDiskProcs { key: .Origin })
+                        draw_sortable_header(s, mut v, "h_rd", "Read/s", s.disk_sort, .DiskRead, .ColDiskRead, true, t, .SortDiskProcs { key: .DiskRead })
+                        draw_sortable_header(s, mut v, "h_wr", "Write/s", s.disk_sort, .DiskWrite, .ColDiskWrite, true, t, .SortDiskProcs { key: .DiskWrite })
+                        draw_sortable_header(s, mut v, "h_tt", "Total I/O", s.disk_sort, .DiskTotal, .ColDiskTotal, true, t, .SortDiskProcs { key: .DiskTotal })
                         v.spacer("h_act", .Fill, .Hug)
                     }
                 }
@@ -221,7 +221,7 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
             hero.text(
                 mut v,
                 "disk_note",
-                "Lectura/escritura física vía /proc/<pid>/io. Procesos root muestran — sin CAP_SYS_PTRACE.",
+                "Physical read/write via /proc/<pid>/io. Root processes show — without CAP_SYS_PTRACE.",
                 t,
                 hero.Text { size: t.font_xs, muted: true },
             )

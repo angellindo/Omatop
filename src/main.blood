@@ -28,8 +28,8 @@ priv fn copy_to_wayland_clipboard(text: str) -> ControlResult needs { std.sys.Pr
     cmd.timeout_ns = 3000000000
     let out: Option<std.sys.Output> = try std.sys.Process.run(cmd)
     match out {
-        .Some(_) => ControlResult { ok: true, title: "Comando copiado", detail: "Copiado al portapapeles de Wayland." }
-        .None => ControlResult { ok: false, title: "No se pudo copiar", detail: "Requiere wl-clipboard (wl-copy)." }
+        .Some(_) => ControlResult { ok: true, title: "Command copied", detail: "Copied to Wayland clipboard." }
+        .None => ControlResult { ok: false, title: "Copy failed", detail: "Requires wl-clipboard (wl-copy)." }
     }
 }
 

@@ -99,20 +99,24 @@ pub fn sample_demo_snapshot() -> SystemSnapshot {
             gtt_used_mb: .Some(307)
         }]
         disks: [DiskInfo { device: "nvme0n1", read_mbs: 28.0, write_mbs: 12.0, iops: 420, active_pct: 6.0, used_gb: .Some(184.0), total_gb: .Some(476.0) }]
-        nets: [NetInfo { iface: "wlan0", operstate: "up", rx_mbs: 4.2, tx_mbs: 0.6, total_rx_mb: 1240.0, total_tx_mb: 180.0 }]
+        nets: [
+            NetInfo { iface: "wlan0", operstate: "up", physical: true, rx_mbs: 4.2, tx_mbs: 0.6, total_rx_mb: 1240.0, total_tx_mb: 180.0 },
+            NetInfo { iface: "tailscale0", operstate: "unknown", physical: false, rx_mbs: 0.08, tx_mbs: 0.02, total_rx_mb: 42.0, total_tx_mb: 11.0 },
+            NetInfo { iface: "docker0", operstate: "down", physical: false, rx_mbs: 0.0, tx_mbs: 0.0, total_rx_mb: 0.0, total_tx_mb: 0.0 }
+        ]
         fans: [
             FanSensor { name: "CPU Fan", chip: "thinkpad", rpm: 1850, max_rpm: 4500 },
             FanSensor { name: "GPU Fan", chip: "amdgpu", rpm: 1420, max_rpm: 4200 },
-            FanSensor { name: "Chasis 1", chip: "nct6775", rpm: 980, max_rpm: 2400 },
-            FanSensor { name: "Chasis 2", chip: "nct6775", rpm: 920, max_rpm: 2400 }
+            FanSensor { name: "Chassis 1", chip: "nct6775", rpm: 980, max_rpm: 2400 },
+            FanSensor { name: "Chassis 2", chip: "nct6775", rpm: 920, max_rpm: 2400 }
         ]
         temps: [
             TempSensor { name: "CPU Package", chip: "k10temp", temp_c: 54.0, crit_c: .Some(100.0) },
             TempSensor { name: "GPU Edge", chip: "amdgpu", temp_c: 49.0, crit_c: .Some(100.0) },
             TempSensor { name: "NVMe SSD", chip: "nvme", temp_c: 41.0, crit_c: .Some(80.0) },
-            TempSensor { name: "VRM / Placa", chip: "acpitz", temp_c: 44.0, crit_c: .None },
+            TempSensor { name: "VRM / Board", chip: "acpitz", temp_c: 44.0, crit_c: .None },
             TempSensor { name: "RAM DDR5", chip: "spd5118", temp_c: 38.0, crit_c: .None },
-            TempSensor { name: "Batería", chip: "BAT0", temp_c: 32.4, crit_c: .None }
+            TempSensor { name: "Battery", chip: "BAT0", temp_c: 32.4, crit_c: .None }
         ]
         power: PowerSnapshot {
             batteries: [BatteryInfo {
@@ -133,7 +137,7 @@ pub fn sample_demo_snapshot() -> SystemSnapshot {
                 cycle_count: .Some(142)
                 start_threshold: .Some(40)
                 end_threshold: .Some(80)
-                charge_type: .Some("Estándar")
+                charge_type: .Some("Standard")
                 technology: .Some("Li-poly")
                 manufacturer: .Some("SMP")
                 model_name: .Some("L22M4PG2")
@@ -146,7 +150,7 @@ pub fn sample_demo_snapshot() -> SystemSnapshot {
                 PowerDomain { name: "DRAM", source: "RAPL", watts: 0.9 }
             ]
             sources: [
-                PowerSourceInfo { name: "AC / USB-C PD", kind: "Mains", online: false, detail: "Desconectado · 65 W / 20V", temp_c: .Some(36.1), capacity_pct: .None, source_tag: "sysfs" },
+                PowerSourceInfo { name: "AC / USB-C PD", kind: "Mains", online: false, detail: "Disconnected · 65 W / 20V", temp_c: .Some(36.1), capacity_pct: .None, source_tag: "sysfs" },
                 PowerSourceInfo { name: "MX Master 3S", kind: "Peripheral", online: false, detail: "Normal", temp_c: .None, capacity_pct: .Some(64), source_tag: "UPower" }
             ]
             platform_profile: .Some("balanced")

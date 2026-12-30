@@ -97,7 +97,7 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
     }
 
     let wide_tb = v.width() >= 980.0
-    let wide_tbl = v.width() >= 780.0
+    let wide_tbl = v.width() >= 840.0
     let wide_hero = v.width() >= 720.0
     let mode_idx: u64 = match s.net_tab_mode {
         .Apps => 0

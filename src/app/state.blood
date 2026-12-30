@@ -91,6 +91,7 @@ pub enum Msg {
     ToggleNetActiveOnly
     ToggleNetOutboundOnly
     SortNetProcs { key: ProcSortKey }
+    SortNetConns { key: ConnSortKey }
     ScrollNetProcs { offset: f32 }
     NetChartEvent { event: hero.ChartEvent }
     OpenOriginMenu { rect: ui.Rect, owner: ui.Id }
@@ -161,6 +162,7 @@ pub struct Model {
     pub net_active_only: bool = true
     pub net_outbound_only: bool = true
     pub net_sort: ProcSort = ProcSort { key: .NetRx, desc: true }
+    pub conn_sort: ConnSort = ConnSort {}
     pub net_scroll: f32 = 0.0
     pub collapsed_tree: Set<u64>
     pub search_query: str = ""
@@ -768,6 +770,10 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .SortNetProcs { key } => {
             s.net_sort = toggle_sort(s.net_sort, key)
+            s.net_scroll = 0.0
+        }
+        .SortNetConns { key } => {
+            s.conn_sort = toggle_conn_sort(s.conn_sort, key)
             s.net_scroll = 0.0
         }
         .ScrollNetProcs { offset } => s.net_scroll = offset

@@ -12,6 +12,34 @@ pub enum NetConnScope {
     Listen
 }
 
+@derive(Copy, Eq, Hash, Show)
+pub enum ConnSortKey {
+    Default
+    Proto
+    Service
+    Scope
+    Process
+    Remote
+    State
+    Rx
+    Tx
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub struct ConnSort {
+    pub key: ConnSortKey = .Default
+    pub desc: bool = true
+}
+
+pub fn toggle_conn_sort(cur: ConnSort, key: ConnSortKey) -> ConnSort {
+    if cur.key == key {
+        ConnSort { key, desc: !cur.desc }
+    } else {
+        let default_desc = key == .Rx || key == .Tx || key == .Default
+        ConnSort { key, desc: default_desc }
+    }
+}
+
 pub struct SocketEndpoint {
     pub proto: str
     pub state: str
@@ -242,18 +270,24 @@ pub fn port_service_label(proto: str, port: str) -> str {
     if proto == "RAW" || proto == "ICMP" { return "ICMP" }
     match port {
         "443" => if proto == "UDP" { "QUIC" } else { "HTTPS" }
-        "80" => "HTTP"
+        "80" | "8080" => "HTTP"
         "53" => "DNS"
-        "853" => "DoT"
+        "853" => if proto == "UDP" { "DoQ" } else { "DoT" }
         "22" => "SSH"
+        "67" | "68" | "546" | "547" => "DHCP"
         "5353" => "mDNS"
         "123" => "NTP"
-        "41641" | "51820" => "VPN"
+        "1900" => "SSDP"
+        "3478" | "19302" => "STUN"
+        "41641" | "51820" | "1194" => "VPN"
+        "445" => "SMB"
+        "631" => "IPP"
         "5432" => "Postgres"
         "6379" => "Redis"
         "3306" => "MySQL"
-        "67" | "68" | "546" | "547" => "DHCP"
-        "587" | "465" | "993" => "Mail"
+        "27017" => "MongoDB"
+        "25" | "465" | "587" => "SMTP"
+        "993" => "IMAP"
         _ => ""
     }
 }

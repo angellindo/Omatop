@@ -193,4 +193,19 @@ test "per-process /proc/<pid>/io, real user@1000 cgroup names, per-socket ss par
     sort_procs(mut by_disk_asc, ProcSort { key: .DiskRead, desc: false })
     assert(by_disk_asc[0].disk_readable)
     assert(!by_disk_asc[by_disk_asc.len() - 1].disk_readable)
+
+    // Verify Connections sorting by Type (Service) and Proto keeps uncategorized ("—") LAST in both directions
+    let by_svc_asc = snap.net_conns.clone()
+    sort_net_conns(mut by_svc_asc, ConnSort { key: .Service, desc: false })
+    assert(by_svc_asc[0].service == "HTTPS")
+    assert(by_svc_asc[by_svc_asc.len() - 1].service.is_empty())
+
+    let by_svc_desc = snap.net_conns.clone()
+    sort_net_conns(mut by_svc_desc, ConnSort { key: .Service, desc: true })
+    assert(by_svc_desc[0].service == "VPN")
+    assert(by_svc_desc[by_svc_desc.len() - 1].service.is_empty())
+
+    let by_proto_asc = snap.net_conns.clone()
+    sort_net_conns(mut by_proto_asc, ConnSort { key: .Proto, desc: false })
+    assert(by_proto_asc[0].proto == "MPTCP")
 }

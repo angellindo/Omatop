@@ -201,13 +201,13 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
             v.col("net_frame", ui.Box { w: .Fill, style: v.style(frame_st) }) { mut v =>
                 if wide_tbl {
                     let tr: [ui.GridTrack; 8] = [
-                        ui.GridTrack.Fr { n: 2.0 },
-                        ui.GridTrack.Fixed { pt: 112.0 },
-                        ui.GridTrack.Fixed { pt: 86.0 },
-                        ui.GridTrack.Fixed { pt: 86.0 },
+                        ui.GridTrack.Fr { n: 1.9 },
+                        ui.GridTrack.Fixed { pt: 108.0 },
+                        ui.GridTrack.Fixed { pt: 98.0 },
+                        ui.GridTrack.Fixed { pt: 90.0 },
                         ui.GridTrack.Fixed { pt: 76.0 },
-                        ui.GridTrack.Fixed { pt: 52.0 },
-                        ui.GridTrack.Fixed { pt: 84.0 },
+                        ui.GridTrack.Fixed { pt: 56.0 },
+                        ui.GridTrack.Fixed { pt: 86.0 },
                         ui.GridTrack.Fixed { pt: 34.0 }
                     ]
                     v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
@@ -299,13 +299,13 @@ priv fn draw_virtual_net_rows(
                 v.col_ix(p.pid, ui.Box { w: .Fill, h: .Fixed(stride), style: v.style(st) }) { mut v =>
                     if wide {
                         let tr: [ui.GridTrack; 8] = [
-                            ui.GridTrack.Fr { n: 2.0 },
-                            ui.GridTrack.Fixed { pt: 112.0 },
-                            ui.GridTrack.Fixed { pt: 86.0 },
-                            ui.GridTrack.Fixed { pt: 86.0 },
+                            ui.GridTrack.Fr { n: 1.9 },
+                            ui.GridTrack.Fixed { pt: 108.0 },
+                            ui.GridTrack.Fixed { pt: 98.0 },
+                            ui.GridTrack.Fixed { pt: 90.0 },
                             ui.GridTrack.Fixed { pt: 76.0 },
-                            ui.GridTrack.Fixed { pt: 52.0 },
-                            ui.GridTrack.Fixed { pt: 84.0 },
+                            ui.GridTrack.Fixed { pt: 56.0 },
+                            ui.GridTrack.Fixed { pt: 86.0 },
                             ui.GridTrack.Fixed { pt: 34.0 }
                         ]
                         v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tr) { mut v =>

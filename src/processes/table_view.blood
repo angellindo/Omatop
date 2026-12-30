@@ -593,7 +593,7 @@ pub fn draw_origin_selector_trigger(s: Model, mut v: ui.View<Msg>, t: hero.theme
     }
 }
 
-/// Root-mounted viewport-clamped Origin filter popover with live counts and checkmarks (zero clipping).
+/// Root-mounted viewport-clamped Origin filter popover (unified menu system with aligned icon rail & live counts).
 pub fn draw_origin_filter_popover(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let use_apps = match s.main_view {
@@ -602,42 +602,22 @@ pub fn draw_origin_filter_popover(s: Model, mut v: ui.View<Msg>) {
         _ => s.proc_tab == .Apps
     }
     let src = if use_apps { s.snapshot.apps.view_of() } else { s.snapshot.procs.view_of() }
-    let mw = std.f32.min(228.0, std.f32.max(180.0, v.width() - 24.0))
-    hero.popover(
-        mut v,
-        "origin_menu",
-        t,
-        hero.Popover {
-            anchor: s.origin_menu_rect
-            placement: .BottomEnd
-            width: mw
-            height: 242.0
-            offset: 4.0
-            padding: 8.0
-            dismiss_outside: true
-        },
-        .CloseOverlay,
-    ) { mut v =>
-        hero.text(mut v, "hd", "Filter by origin", t, hero.Text { size: t.font_xs, muted: true })
-        hero.separator(mut v, "sep", .Horizontal, t)
-        let opts: [ProcKindFilter; 6] = [.All, .Apps, .UserServices, .SystemServices, .Containers, .System]
-        for i in 0..6 {
-            let f = opts[i]
-            let is_act = s.proc_filter == f
-            let ico: Option<hero.theme.IconName> = if is_act { .Some(.Check) } else { .None }
-            let tone: MenuRowTone = if is_act { .Active } else { .Normal }
-            left_menu_row(
-                mut v,
-                "fo_$i",
-                proc_filter_label(f),
-                "${count_by_filter(src, s, f)}",
-                ico,
-                tone,
-                t,
-                .SetProcFilter { filter: f },
-            )
-        }
+    let opts: [ProcKindFilter; 6] = [.All, .Apps, .UserServices, .SystemServices, .Containers, .System]
+    let items: Vec<MenuItem> = []
+    for i in 0..6 {
+        let f = opts[i]
+        let is_act = s.proc_filter == f
+        items.push(MenuItem {
+            key: "fo_$i"
+            label: proc_filter_label(f)
+            hint: "${count_by_filter(src, s, f)}"
+            icon: if is_act { .Some(.Check) } else { .None }
+            tone: if is_act { .Active } else { .Normal }
+            divider_before: i == 1
+            press: .SetProcFilter { filter: f }
+        })
     }
+    draw_floating_menu(mut v, "origin_menu", s.origin_menu_rect, 232.0, "Filter by origin", "", items.view_of(), t, .CloseOverlay)
 }
 
 pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>, full_height: bool) {

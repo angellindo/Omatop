@@ -3,47 +3,26 @@
 /// Priority `hero.modal` with before->after summary, and Confirmation `hero.alert_dialog`.
 namespace omatop
 
-/// Viewport-clamped floating menu opened from each row's `⋯` button.
+/// Viewport-clamped floating menu opened from each row's `⋯` button (unified menu system).
 pub fn draw_row_action_menu(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let proc_opt = find_proc_by_pid(s.snapshot, s.row_menu_pid)
     let .Some(p) = proc_opt else { return }
     let paused = p.state == "T"
-    let menu_w = std.f32.min(242.0, std.f32.max(190.0, v.width() - 24.0))
-
-    hero.popover(
-        mut v,
-        "row_menu",
-        t,
-        hero.Popover {
-            anchor: s.row_menu_rect
-            placement: .BottomEnd
-            width: menu_w
-            height: 224.0
-            offset: 4.0
-            padding: 8.0
-            dismiss_outside: true
+    let items: [MenuItem; 5] = [
+        MenuItem { key: "m_det", label: "View details", icon: .Some(.Info), press: .RowMenuAction { action: .Details } },
+        MenuItem { key: "m_pri", label: "Change priority", hint: "NI ${p.nice}", icon: .Some(.SlidersHorizontal), press: .RowMenuAction { action: .Priority } },
+        MenuItem {
+            key: "m_pau"
+            label: if paused { "Resume" } else { "Pause" }
+            hint: if paused { "SIGCONT" } else { "SIGSTOP" }
+            icon: .Some(if paused { .Play } else { .Pause })
+            press: .RowMenuAction { action: .TogglePause }
         },
-        .CloseOverlay,
-    ) { mut v =>
-        hero.text(mut v, "hd", "${p.name} · PID ${p.pid}", t, hero.Text { size: t.font_xs, muted: true })
-        hero.separator(mut v, "s0", .Horizontal, t)
-        left_menu_row(mut v, "m_det", "View details", "", .Some(.Info), .Normal, t, .RowMenuAction { action: .Details })
-        left_menu_row(mut v, "m_pri", "Change priority", "NI ${p.nice}", .Some(.SlidersHorizontal), .Normal, t, .RowMenuAction { action: .Priority })
-        left_menu_row(
-            mut v,
-            "m_pau",
-            if paused { "Resume" } else { "Pause" },
-            if paused { "SIGCONT" } else { "SIGSTOP" },
-            .Some(if paused { .Play } else { .Pause }),
-            .Normal,
-            t,
-            .RowMenuAction { action: .TogglePause },
-        )
-        left_menu_row(mut v, "m_cls", "Close", "SIGTERM", .Some(.X), .Normal, t, .RowMenuAction { action: .Close })
-        hero.separator(mut v, "s1", .Horizontal, t)
-        left_menu_row(mut v, "m_frc", "Force kill", "SIGKILL", .Some(.CircleAlert), .Danger, t, .RowMenuAction { action: .Force })
-    }
+        MenuItem { key: "m_cls", label: "Close", hint: "SIGTERM", icon: .Some(.X), press: .RowMenuAction { action: .Close } },
+        MenuItem { key: "m_frc", label: "Force kill", hint: "SIGKILL", icon: .Some(.CircleAlert), tone: .Danger, divider_before: true, press: .RowMenuAction { action: .Force } }
+    ]
+    draw_floating_menu(mut v, "row_menu", s.row_menu_rect, 248.0, p.name, "PID ${p.pid}", items, t, .CloseOverlay)
 }
 
 pub fn draw_proc_drawer(s: Model, mut v: ui.View<Msg>) {

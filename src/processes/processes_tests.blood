@@ -101,12 +101,20 @@ test "per-process /proc/<pid>/io, real user@1000 cgroup names, per-socket ss par
     assert(wb == 1048576)
     assert(ops == 165)
 
-    // P0 #3 + P1 #5, #6, #7: shared socket PIDs, LISTEN exclusion from active_conns, server port hint, and socket closure delta stability
-    let tcp_t1 = "ESTAB 0 0 192.168.1.42:51234 142.250.190.46:443 users:((\"zen-bin\",pid=4120,fd=64),(\"Web Content\",pid=4188,fd=70))\n\t cubic bytes_sent:500000 bytes_received:2000000\nESTAB 0 0 127.0.0.1:3780 127.0.0.1:49152 users:((\"zen-bin\",pid=4120,fd=65))\n\t cubic bytes_sent:100000 bytes_received:1000000\nLISTEN 0 128 127.0.0.1:5432 0.0.0.0:* users:((\"postgres\",pid=8821,fd=5))\n"
-    let udp_t1 = "UNCONN 0 0 0.0.0.0:41641 0.0.0.0:* users:((\"tailscaled\",pid=1412,fd=12))\n"
-    let socks_t1 = parse_ss_sockets(tcp_t1, udp_t1)
-    assert(socks_t1.len() == 4)
+    // Multi-protocol ss -tuwMSinpaH: TCP, UDP, RAW, MPTCP, unattributed root/TIME-WAIT sockets,
+    // shared socket PIDs, LISTEN exclusion from active_conns, server port hint, and delta stability
+    let ss_t1 = "tcp ESTAB 0 0 192.168.1.42:51234 142.250.190.46:443 users:((\"zen-bin\",pid=4120,fd=64),(\"Web Content\",pid=4188,fd=70))\n\t cubic bytes_sent:500000 bytes_received:2000000\ntcp ESTAB 0 0 127.0.0.1:3780 127.0.0.1:49152 users:((\"zen-bin\",pid=4120,fd=65))\n\t cubic bytes_sent:100000 bytes_received:1000000\ntcp LISTEN 0 128 127.0.0.1:5432 0.0.0.0:* users:((\"postgres\",pid=8821,fd=5))\ntcp ESTAB 0 0 192.168.1.42:55110 104.18.11.66:443\n\t cubic bytes_sent:12000 bytes_received:96000\nudp UNCONN 0 0 0.0.0.0:41641 0.0.0.0:*\nudp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*\nraw UNCONN 0 0 0.0.0.0:1 1.1.1.1:0\nmptcp ESTAB 0 0 192.168.1.42:60100 93.184.216.34:443\n\t bytes_sent:4096 bytes_received:8192\n"
+    let socks_t1 = parse_ss_all_sockets(ss_t1)
+    assert(socks_t1.len() == 8)
     assert(socket_port_hint("TCP", "127.0.0.1:3780", "127.0.0.1:49152") == "TCP :3780")
+
+    // Verify outbound vs loopback vs listen classification across all protocols
+    assert(socket_scope(SocketEndpoint { proto: "TCP", state: "ESTAB", local_addr: "192.168.1.42:55110", peer_addr: "104.18.11.66:443" }) == .Outbound)
+    assert(socket_scope(SocketEndpoint { proto: "TCP", state: "ESTAB", local_addr: "127.0.0.1:3780", peer_addr: "127.0.0.1:49152" }) == .Loopback)
+    assert(socket_scope(SocketEndpoint { proto: "TCP", state: "LISTEN", local_addr: "127.0.0.1:5432", peer_addr: "0.0.0.0:*" }) == .Listen)
+    assert(socket_scope(SocketEndpoint { proto: "UDP", state: "UNCONN", local_addr: "0.0.0.0:41641", peer_addr: "0.0.0.0:*" }) == .Outbound)
+    assert(socket_scope(SocketEndpoint { proto: "UDP", state: "UNCONN", local_addr: "127.0.0.53%lo:53", peer_addr: "0.0.0.0:*" }) == .Loopback)
+    assert(socket_scope(SocketEndpoint { proto: "RAW", state: "UNCONN", local_addr: "0.0.0.0:1", peer_addr: "1.1.1.1:0" }) == .Outbound)
 
     let empty_rx: Map<str, u64> = Map.new()
     let empty_tx: Map<str, u64> = Map.new()
@@ -123,9 +131,24 @@ test "per-process /proc/<pid>/io, real user@1000 cgroup names, per-socket ss par
         assert(!ch.has_bytes)
     }
 
+    // Verify unattributed root/system outbound sockets (TCP, UDP, RAW, MPTCP) are preserved in NetConnEntry
+    let snap = sample_demo_snapshot()
+    let conns1 = build_net_conn_entries(socks_t1.view_of(), snap.procs.view_of(), empty_rx, empty_tx, 1.0)
+    assert(conns1.len() == 8)
+    let outbound_cnt: u64 = 0
+    let unattr_outbound: u64 = 0
+    for c in conns1 {
+        if c.scope == .Outbound {
+            outbound_cnt += 1
+            if c.pid == 0 { unattr_outbound += 1 }
+        }
+    }
+    assert(outbound_cnt == 5)
+    assert(unattr_outbound == 4)
+
     // Tick 2: large 2 MB socket closes while the :3780 socket receives +500 KB -> delta must stay +500 KB (NOT 0!)
-    let tcp_t2 = "ESTAB 0 0 127.0.0.1:3780 127.0.0.1:49152 users:((\"zen-bin\",pid=4120,fd=65))\n\t cubic bytes_sent:150000 bytes_received:1500000\n"
-    let socks_t2 = parse_ss_sockets(tcp_t2, "")
+    let ss_t2 = "tcp ESTAB 0 0 127.0.0.1:3780 127.0.0.1:49152 users:((\"zen-bin\",pid=4120,fd=65))\n\t cubic bytes_sent:150000 bytes_received:1500000\n"
+    let socks_t2 = parse_ss_all_sockets(ss_t2)
     let (agg2, _, _) = aggregate_sockets_by_pid(socks_t2.view_of(), prev_rx, prev_tx)
     let zen2_opt: Option<PidNetAgg> = try agg2.get(4120)
     assert(zen2_opt.is_some())
@@ -136,7 +159,6 @@ test "per-process /proc/<pid>/io, real user@1000 cgroup names, per-socket ss par
     }
 
     // Verify Disk/Net sorting keeps unreadable ("—") rows LAST in both descending AND ascending order
-    let snap = sample_demo_snapshot()
     let by_disk_desc = snap.apps.clone()
     sort_procs(mut by_disk_desc, ProcSort { key: .DiskRead, desc: true })
     assert(by_disk_desc[0].name == "Zen Browser")

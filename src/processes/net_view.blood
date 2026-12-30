@@ -33,7 +33,7 @@ priv fn draw_net_hero_left(
         v.grid("nkpis", ui.Box { w: .Fill, gap: 8.0 }, two) { mut v =>
             metric_tile(s, mut v, "krx", "Download (RX)", fmt_rate_mbs(total_rx), .NetRx, .Some(t.success), t)
             metric_tile(s, mut v, "ktx", "Upload (TX)", fmt_rate_mbs(total_tx), .NetTx, .Some(t.accent), t)
-            metric_tile(s, mut v, "kcn", "Active connections", "$total_conns sockets", .ColNetConns, .None, t)
+            metric_tile(s, mut v, "kcn", "Outbound connections", "$total_conns sockets", .ColNetConns, .None, t)
             metric_tile(s, mut v, "kp", "Active processes", "$active_procs active", .TabNet, .None, t)
         }
     }
@@ -53,11 +53,14 @@ priv fn draw_net_hero_chart(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme) 
     }
 }
 
-/// Dedicated `Network` tab view showing physical + virtual/non-physical devices and per-process network table.
+/// Dedicated `Network` tab view showing physical + virtual/non-physical devices,
+/// per-process network usage, and EVERY outbound connection leaving the machine.
 pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
+    let is_conns_mode = s.net_tab_mode == .Connections
     let src = if s.net_tab_mode == .Apps { s.snapshot.apps.view_of() } else { s.snapshot.procs.view_of() }
-    let items = filter_net_procs(src, s)
+    let items = if is_conns_mode { [] } else { filter_net_procs(src, s) }
+    let conns = if is_conns_mode { filter_net_conns(s.snapshot.net_conns.view_of(), s) } else { [] }
 
     let active_phys: Vec<NetInfo> = []
     let other_nets: Vec<NetInfo> = []
@@ -77,12 +80,15 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
         sess_tx += n.total_tx_mb
     }
 
-    let total_conns: u64 = 0
+    let outbound_conns: u64 = 0
+    for c in s.snapshot.net_conns {
+        if c.scope == .Outbound { outbound_conns += 1 }
+    }
+
     let active_procs: u64 = 0
     let max_rx = 0.5
     let max_tx = 0.2
     for p in src {
-        total_conns += p.net_conns
         if p.net_conns > 0 || (p.net_readable && p.net_rx_mbs + p.net_tx_mbs > 0.0005) {
             active_procs += 1
         }
@@ -90,13 +96,18 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
         if p.net_readable && p.net_tx_mbs > max_tx { max_tx = p.net_tx_mbs }
     }
 
-    let wide_tb = v.width() >= 920.0
+    let wide_tb = v.width() >= 980.0
     let wide_tbl = v.width() >= 780.0
     let wide_hero = v.width() >= 720.0
-    let mode_idx: u64 = if s.net_tab_mode == .Pids { 1 } else { 0 }
-    let mode_items: [hero.Item; 2] = [
+    let mode_idx: u64 = match s.net_tab_mode {
+        .Apps => 0
+        .Pids => 1
+        .Connections => 2
+    }
+    let mode_items: [hero.Item; 3] = [
         hero.Item { key: "apps", label: "By App" },
-        hero.Item { key: "pids", label: "By PID" }
+        hero.Item { key: "pids", label: "By PID" },
+        hero.Item { key: "conns", label: "Connections" }
     ]
     let chrome_h: f32 = if !wide_hero { 540.0 } else if !wide_tb { 462.0 } else { 422.0 }
     let list_h = std.f32.max(200.0, v.height() - chrome_h)
@@ -105,7 +116,7 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
         hero.card(mut v, "net_hero", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
             v.row("nh_hd", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                 hero.hero_icon(mut v, "ico", .Wifi, 15.0, t.accent, "Network")
-                tip_text_label(s, mut v, "nt", "Network & Per-Process Traffic", .TabNet, t, true)
+                tip_text_label(s, mut v, "nt", "Network & Connections", .TabNet, t, true)
                 if !active_phys.is_empty() {
                     let n0 = active_phys[0]
                     let ifc_lbl = if active_phys.len() > 1 {
@@ -120,12 +131,12 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
             if wide_hero {
                 let hero_split: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.35 }]
                 v.grid("nh_body", ui.Box { w: .Fill, gap: 10.0 }, hero_split) { mut v =>
-                    draw_net_hero_left(s, mut v, total_rx, total_tx, total_conns, active_procs, t)
+                    draw_net_hero_left(s, mut v, total_rx, total_tx, outbound_conns, active_procs, t)
                     draw_net_hero_chart(s, mut v, t)
                 }
             } else {
                 v.col("nh_body_col", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
-                    draw_net_hero_left(s, mut v, total_rx, total_tx, total_conns, active_procs, t)
+                    draw_net_hero_left(s, mut v, total_rx, total_tx, outbound_conns, active_procs, t)
                     draw_net_hero_chart(s, mut v, t)
                 }
             }
@@ -169,29 +180,42 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
         }
 
         hero.card(mut v, "net_tbl_card", t, hero.Card { padding: 12.0, gap: 8.0 }) { mut v =>
+            let tbl_title = if is_conns_mode { "Network connections" } else { "Per-process network usage" }
+            let tbl_tip = if is_conns_mode { TipId.TabNetConns } else { TipId.TabNet }
+            let tbl_cnt = if is_conns_mode { "${conns.len()} of ${s.snapshot.net_conns.len()}" } else { "${items.len()} of ${src.len()}" }
+            let search_ph = if is_conns_mode { "Filter IP, port, proto..." } else { "Filter process or port..." }
             if wide_tb {
                 v.row("nt_tb", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                    tip_text_label(s, mut v, "nt_t", "Per-process network usage", .TabNet, t, true)
-                    hero.text(mut v, "nt_cnt", "${items.len()} of ${src.len()}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                    tip_text_label(s, mut v, "nt_t", tbl_title, tbl_tip, t, true)
+                    hero.text(mut v, "nt_cnt", tbl_cnt, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                     hero.tabs(mut v, "nt_mode", mode_items, mode_idx, t, hero.Tabs { size: .Sm }) { nav => .SetNetMode { nav } }
-                    hero.toggle_button(mut v, "nt_act", "Traffic only", s.net_active_only, t, hero.Button { size: .Sm }, .ToggleNetActiveOnly)
-                    hero.hover_target(mut v, s.active_tip == .Some(.NetActiveOnly)) { e => .HoverTip { tip: .NetActiveOnly, event: e } }
+                    if is_conns_mode {
+                        hero.toggle_button(mut v, "nt_out", "Outbound only", s.net_outbound_only, t, hero.Button { size: .Sm }, .ToggleNetOutboundOnly)
+                        hero.hover_target(mut v, s.active_tip == .Some(.NetOutboundOnly)) { e => .HoverTip { tip: .NetOutboundOnly, event: e } }
+                    } else {
+                        hero.toggle_button(mut v, "nt_act", "Traffic only", s.net_active_only, t, hero.Button { size: .Sm }, .ToggleNetActiveOnly)
+                        hero.hover_target(mut v, s.active_tip == .Some(.NetActiveOnly)) { e => .HoverTip { tip: .NetActiveOnly, event: e } }
+                    }
                     v.spacer("sp", .Fill, .Hug)
                     draw_origin_selector_trigger(s, mut v, t)
-                    hero.search_field(mut v, "nt_search", "Filter process or port...", s.search_query, t, hero.Input { width: .Fixed(176.0), size: .Sm }) { move q => .SearchProc { query: move q } }
+                    hero.search_field(mut v, "nt_search", search_ph, s.search_query, t, hero.Input { width: .Fixed(176.0), size: .Sm }) { move q => .SearchProc { query: move q } }
                 }
             } else {
                 v.col("nt_tb_sm", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
                     v.row("r1", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                        tip_text_label(s, mut v, "nt_t", "Network by process", .TabNet, t, true)
-                        hero.text(mut v, "nt_cnt", "${items.len()} of ${src.len()}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                        tip_text_label(s, mut v, "nt_t", tbl_title, tbl_tip, t, true)
+                        hero.text(mut v, "nt_cnt", tbl_cnt, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                         v.spacer("sp", .Fill, .Hug)
                         draw_origin_selector_trigger(s, mut v, t)
                         hero.search_field(mut v, "nt_search", "Filter...", s.search_query, t, hero.Input { width: .Fixed(148.0), size: .Sm }) { move q => .SearchProc { query: move q } }
                     }
                     v.row("r2", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                         hero.tabs(mut v, "nt_mode", mode_items, mode_idx, t, hero.Tabs { size: .Sm }) { nav => .SetNetMode { nav } }
-                        hero.toggle_button(mut v, "nt_act", "Traffic only", s.net_active_only, t, hero.Button { size: .Sm }, .ToggleNetActiveOnly)
+                        if is_conns_mode {
+                            hero.toggle_button(mut v, "nt_out", "Outbound only", s.net_outbound_only, t, hero.Button { size: .Sm }, .ToggleNetOutboundOnly)
+                        } else {
+                            hero.toggle_button(mut v, "nt_act", "Traffic only", s.net_active_only, t, hero.Button { size: .Sm }, .ToggleNetActiveOnly)
+                        }
                     }
                 }
             }
@@ -199,55 +223,59 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
             let frame_st = ui.Style { bg: .Some(hero.ink(t.surface_secondary)), border: .Some(hero.ink(t.border)), border_w: 1.0, radius: t.radius, clip_children: true }
             let head_st = ui.Style { bg: .Some(hero.ink(t.surface)), border: .Some(hero.ink(t.border)), border_w: 1.0 }
             v.col("net_frame", ui.Box { w: .Fill, style: v.style(frame_st) }) { mut v =>
-                if wide_tbl {
-                    let tr: [ui.GridTrack; 8] = [
-                        ui.GridTrack.Fr { n: 1.9 },
-                        ui.GridTrack.Fixed { pt: 108.0 },
-                        ui.GridTrack.Fixed { pt: 98.0 },
-                        ui.GridTrack.Fixed { pt: 90.0 },
-                        ui.GridTrack.Fixed { pt: 76.0 },
-                        ui.GridTrack.Fixed { pt: 56.0 },
-                        ui.GridTrack.Fixed { pt: 86.0 },
-                        ui.GridTrack.Fixed { pt: 34.0 }
-                    ]
-                    v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
-                        let nm_lbl = if s.net_tab_mode == .Apps { "Application" } else { "Process" }
-                        draw_sortable_header(s, mut v, "h_nm", nm_lbl, s.net_sort, .Name, .TabApps, false, t, .SortNetProcs { key: .Name })
-                        draw_sortable_header(s, mut v, "h_og", "Origin", s.net_sort, .Origin, .ColOrigin, false, t, .SortNetProcs { key: .Origin })
-                        draw_sortable_header(s, mut v, "h_rx", "Download", s.net_sort, .NetRx, .ColNetRx, true, t, .SortNetProcs { key: .NetRx })
-                        draw_sortable_header(s, mut v, "h_tx", "Upload", s.net_sort, .NetTx, .ColNetTx, true, t, .SortNetProcs { key: .NetTx })
-                        draw_sortable_header(s, mut v, "h_tt", "Total Net", s.net_sort, .NetTotal, .ColNetTotal, true, t, .SortNetProcs { key: .NetTotal })
-                        draw_sortable_header(s, mut v, "h_cn", "Conns", s.net_sort, .NetConns, .ColNetConns, true, t, .SortNetProcs { key: .NetConns })
-                        draw_sortable_header(s, mut v, "h_st", "State", s.net_sort, .State, .ColState, false, t, .SortNetProcs { key: .State })
-                        v.spacer("h_act", .Fill, .Hug)
-                    }
+                if is_conns_mode {
+                    draw_net_conns_table(s, mut v, conns.view_of(), list_h, t, wide_tbl)
                 } else {
-                    let tr: [ui.GridTrack; 6] = [
-                        ui.GridTrack.Fr { n: 1.9 },
-                        ui.GridTrack.Fixed { pt: 96.0 },
-                        ui.GridTrack.Fixed { pt: 78.0 },
-                        ui.GridTrack.Fixed { pt: 78.0 },
-                        ui.GridTrack.Fixed { pt: 52.0 },
-                        ui.GridTrack.Fixed { pt: 34.0 }
-                    ]
-                    v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
-                        let nm_lbl = if s.net_tab_mode == .Apps { "Application" } else { "Process" }
-                        draw_sortable_header(s, mut v, "h_nm", nm_lbl, s.net_sort, .Name, .TabApps, false, t, .SortNetProcs { key: .Name })
-                        draw_sortable_header(s, mut v, "h_og", "Origin", s.net_sort, .Origin, .ColOrigin, false, t, .SortNetProcs { key: .Origin })
-                        draw_sortable_header(s, mut v, "h_rx", "Download", s.net_sort, .NetRx, .ColNetRx, true, t, .SortNetProcs { key: .NetRx })
-                        draw_sortable_header(s, mut v, "h_tx", "Upload", s.net_sort, .NetTx, .ColNetTx, true, t, .SortNetProcs { key: .NetTx })
-                        draw_sortable_header(s, mut v, "h_cn", "Conns", s.net_sort, .NetConns, .ColNetConns, true, t, .SortNetProcs { key: .NetConns })
-                        v.spacer("h_act", .Fill, .Hug)
+                    if wide_tbl {
+                        let tr: [ui.GridTrack; 8] = [
+                            ui.GridTrack.Fr { n: 1.9 },
+                            ui.GridTrack.Fixed { pt: 108.0 },
+                            ui.GridTrack.Fixed { pt: 98.0 },
+                            ui.GridTrack.Fixed { pt: 90.0 },
+                            ui.GridTrack.Fixed { pt: 76.0 },
+                            ui.GridTrack.Fixed { pt: 56.0 },
+                            ui.GridTrack.Fixed { pt: 86.0 },
+                            ui.GridTrack.Fixed { pt: 34.0 }
+                        ]
+                        v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
+                            let nm_lbl = if s.net_tab_mode == .Apps { "Application" } else { "Process" }
+                            draw_sortable_header(s, mut v, "h_nm", nm_lbl, s.net_sort, .Name, .TabApps, false, t, .SortNetProcs { key: .Name })
+                            draw_sortable_header(s, mut v, "h_og", "Origin", s.net_sort, .Origin, .ColOrigin, false, t, .SortNetProcs { key: .Origin })
+                            draw_sortable_header(s, mut v, "h_rx", "Download", s.net_sort, .NetRx, .ColNetRx, true, t, .SortNetProcs { key: .NetRx })
+                            draw_sortable_header(s, mut v, "h_tx", "Upload", s.net_sort, .NetTx, .ColNetTx, true, t, .SortNetProcs { key: .NetTx })
+                            draw_sortable_header(s, mut v, "h_tt", "Total Net", s.net_sort, .NetTotal, .ColNetTotal, true, t, .SortNetProcs { key: .NetTotal })
+                            draw_sortable_header(s, mut v, "h_cn", "Conns", s.net_sort, .NetConns, .ColNetConns, true, t, .SortNetProcs { key: .NetConns })
+                            draw_sortable_header(s, mut v, "h_st", "State", s.net_sort, .State, .ColState, false, t, .SortNetProcs { key: .State })
+                            v.spacer("h_act", .Fill, .Hug)
+                        }
+                    } else {
+                        let tr: [ui.GridTrack; 6] = [
+                            ui.GridTrack.Fr { n: 1.9 },
+                            ui.GridTrack.Fixed { pt: 96.0 },
+                            ui.GridTrack.Fixed { pt: 78.0 },
+                            ui.GridTrack.Fixed { pt: 78.0 },
+                            ui.GridTrack.Fixed { pt: 52.0 },
+                            ui.GridTrack.Fixed { pt: 34.0 }
+                        ]
+                        v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
+                            let nm_lbl = if s.net_tab_mode == .Apps { "Application" } else { "Process" }
+                            draw_sortable_header(s, mut v, "h_nm", nm_lbl, s.net_sort, .Name, .TabApps, false, t, .SortNetProcs { key: .Name })
+                            draw_sortable_header(s, mut v, "h_og", "Origin", s.net_sort, .Origin, .ColOrigin, false, t, .SortNetProcs { key: .Origin })
+                            draw_sortable_header(s, mut v, "h_rx", "Download", s.net_sort, .NetRx, .ColNetRx, true, t, .SortNetProcs { key: .NetRx })
+                            draw_sortable_header(s, mut v, "h_tx", "Upload", s.net_sort, .NetTx, .ColNetTx, true, t, .SortNetProcs { key: .NetTx })
+                            draw_sortable_header(s, mut v, "h_cn", "Conns", s.net_sort, .NetConns, .ColNetConns, true, t, .SortNetProcs { key: .NetConns })
+                            v.spacer("h_act", .Fill, .Hug)
+                        }
                     }
-                }
 
-                draw_virtual_net_rows(s, mut v, items.view_of(), list_h, max_rx, max_tx, t, wide_tbl)
+                    draw_virtual_net_rows(s, mut v, items.view_of(), list_h, max_rx, max_tx, t, wide_tbl)
+                }
             }
 
             hero.text(
                 mut v,
                 "net_note",
-                "TCP traffic via ss -tinpa (UDP/QUIC has no kernel byte counters). Other users require CAP_SYS_PTRACE.",
+                "Lists all TCP, UDP, RAW (ICMP), MPTCP & SCTP sockets via ss -tuwMSinpa (IPv4/IPv6). Other users' PIDs show as System / root unless run with CAP_SYS_PTRACE.",
                 t,
                 hero.Text { size: t.font_xs, muted: true },
             )

@@ -16,6 +16,13 @@ pub enum ResourceProcMode {
 }
 
 @derive(Copy, Eq, Hash, Show)
+pub enum NetTabMode {
+    Apps
+    Pids
+    Connections
+}
+
+@derive(Copy, Eq, Hash, Show)
 pub enum ProcTab {
     Apps
     Tree
@@ -82,6 +89,7 @@ pub enum Msg {
     DiskChartEvent { event: hero.ChartEvent }
     SetNetMode { nav: hero.Navigation }
     ToggleNetActiveOnly
+    ToggleNetOutboundOnly
     SortNetProcs { key: ProcSortKey }
     ScrollNetProcs { offset: f32 }
     NetChartEvent { event: hero.ChartEvent }
@@ -149,8 +157,9 @@ pub struct Model {
     pub disk_active_only: bool = true
     pub disk_sort: ProcSort = ProcSort { key: .DiskRead, desc: true }
     pub disk_scroll: f32 = 0.0
-    pub net_tab_mode: ResourceProcMode = .Apps
+    pub net_tab_mode: NetTabMode = .Connections
     pub net_active_only: bool = true
+    pub net_outbound_only: bool = true
     pub net_sort: ProcSort = ProcSort { key: .NetRx, desc: true }
     pub net_scroll: f32 = 0.0
     pub collapsed_tree: Set<u64>
@@ -745,12 +754,16 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ScrollDiskProcs { offset } => s.disk_scroll = offset
         .DiskChartEvent { event } => s.disk_rw_chart_state.apply(event)
         .SetNetMode { nav } => {
-            s.net_tab_mode = if nav.index == 1 { .Pids } else { .Apps }
+            s.net_tab_mode = match nav.index { 1 => .Pids, 2 => .Connections, _ => .Apps }
             s.net_scroll = 0.0
             if nav.from_key { cmds.focus(nav.target) }
         }
         .ToggleNetActiveOnly => {
             s.net_active_only = !s.net_active_only
+            s.net_scroll = 0.0
+        }
+        .ToggleNetOutboundOnly => {
+            s.net_outbound_only = !s.net_outbound_only
             s.net_scroll = 0.0
         }
         .SortNetProcs { key } => {
@@ -784,7 +797,10 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.proc_filter = .All
             s.search_query = ""
             if s.main_view == .Disk { s.disk_active_only = false }
-            if s.main_view == .Network { s.net_active_only = false }
+            if s.main_view == .Network {
+                s.net_active_only = false
+                s.net_outbound_only = false
+            }
             s.apps_scroll = 0.0
             s.tree_scroll = 0.0
             s.pids_scroll = 0.0

@@ -14,6 +14,7 @@ pub struct SystemSnapshot {
     pub power: PowerSnapshot = PowerSnapshot {}
     pub procs: Vec<ProcEntry> = []
     pub apps: Vec<ProcEntry> = []
+    pub net_conns: Vec<NetConnEntry> = []
     pub ss_available: bool = true
 }
 
@@ -70,7 +71,7 @@ pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot n
         }
     }
 
-    let (procs, ss_available) = collect_procs_snapshot(mut tc.procs, total_jiffies, cpu.core_count, dt_sec)
+    let (procs, net_conns, ss_available) = collect_procs_snapshot(mut tc.procs, total_jiffies, cpu.core_count, dt_sec)
     sort_procs_by_usage(mut procs)
     let apps = group_processes_by_app(procs.view_of())
     sort_procs_by_usage(mut apps)
@@ -88,6 +89,7 @@ pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot n
         power
         procs
         apps
+        net_conns
         ss_available
     }
 }

@@ -158,5 +158,37 @@ pub fn sample_demo_snapshot() -> SystemSnapshot {
         }
         procs
         apps
+        net_conns: [
+            NetConnEntry {
+                id: 1, proto: "TCP", state: "ESTAB", scope: .Outbound,
+                local_addr: "192.168.1.42:51234", peer_addr: "142.250.190.46:443",
+                pid: 4120, proc_name: "zen-bin", app_name: "Zen Browser", kind: .App,
+                rx_mbs: 3.1, tx_mbs: 0.42, total_mb: 820.0, has_bytes: true
+            },
+            NetConnEntry {
+                id: 2, proto: "UDP", state: "UNCONN", scope: .Outbound,
+                local_addr: "0.0.0.0:41641", peer_addr: "0.0.0.0:*",
+                pid: 0, proc_name: "System / root", app_name: "System / root", kind: .System,
+                has_bytes: false
+            },
+            NetConnEntry {
+                id: 3, proto: "TCP", state: "ESTAB", scope: .Outbound,
+                local_addr: "192.168.1.42:49102", peer_addr: "35.186.224.25:443",
+                pid: 6102, proc_name: "spotify", app_name: "Spotify", kind: .App,
+                rx_mbs: 0.48, tx_mbs: 0.04, total_mb: 165.0, has_bytes: true
+            },
+            NetConnEntry {
+                id: 4, proto: "RAW", state: "UNCONN", scope: .Outbound,
+                local_addr: "0.0.0.0:1", peer_addr: "1.1.1.1:0",
+                pid: 0, proc_name: "System / root", app_name: "System / root", kind: .System,
+                has_bytes: false
+            },
+            NetConnEntry {
+                id: 5, proto: "TCP", state: "LISTEN", scope: .Listen,
+                local_addr: "127.0.0.1:5432", peer_addr: "0.0.0.0:*",
+                pid: 8821, proc_name: "postgres", app_name: "postgres", kind: .Container,
+                has_bytes: false
+            }
+        ]
     }
 }

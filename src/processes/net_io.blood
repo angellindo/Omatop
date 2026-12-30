@@ -1,6 +1,13 @@
 /// Pure parsers and host collector for per-process Disk I/O (`/proc/<pid>/io`) and
-/// per-process Network sockets/traffic (`ss -tinpaH` + `ss -unpaH`).
+/// ALL outbound/local network sockets across TCP, UDP, RAW (ICMP), MPTCP, and SCTP (`ss -tuwMSinpaH`).
 namespace omatop
+
+@derive(Copy, Eq, Hash, Show)
+pub enum NetConnScope {
+    Outbound
+    Loopback
+    Listen
+}
 
 pub struct ProcSocket {
     pub proto: str
@@ -14,12 +21,31 @@ pub struct ParsedSocket {
     pub key: str
     pub proto: str
     pub state: str
+    pub scope: NetConnScope = .Outbound
     pub local_addr: str
     pub peer_addr: str
     pub rx_bytes: u64 = 0
     pub tx_bytes: u64 = 0
     pub has_bytes: bool = false
     pub pids: Vec<u64> = []
+    pub proc_hint: str = ""
+}
+
+pub struct NetConnEntry {
+    pub id: u64 = 0
+    pub proto: str = "TCP"
+    pub state: str = "ESTAB"
+    pub scope: NetConnScope = .Outbound
+    pub local_addr: str = ""
+    pub peer_addr: str = ""
+    pub pid: u64 = 0
+    pub proc_name: str = ""
+    pub app_name: str = ""
+    pub kind: ProcKind = .System
+    pub rx_mbs: f64 = 0.0
+    pub tx_mbs: f64 = 0.0
+    pub total_mb: f64 = 0.0
+    pub has_bytes: bool = false
 }
 
 /// Pure parser for Linux `/proc/<pid>/io` text.
@@ -71,6 +97,19 @@ pub fn extract_all_ss_pids(line: str) -> Vec<u64> {
     out
 }
 
+/// Extract the first quoted process name from `users:(("name",pid=...))`.
+priv fn extract_ss_proc_name(line: str) -> str {
+    let pos_res = try line.find("users:((\"")
+    let .Ok(pos) = pos_res else { return "" }
+    let start = pos + 9
+    let end = start
+    while end < line.len() {
+        if line.byte(end) == 34 { break } // '"'
+        end += 1
+    }
+    if end > start { line[start..end].clone() } else { "" }
+}
+
 /// Extract a numeric field like `bytes_sent:12345` or `bytes_received:67890` from an `ss -i` detail line.
 priv fn extract_ss_metric(line: str, prefix: str) -> Option<u64> {
     let pos_res = try line.find(prefix)
@@ -98,6 +137,45 @@ priv fn parse_addr_port(addr: str) -> Option<u64> {
     .None
 }
 
+pub fn is_loopback_addr(addr: str) -> bool {
+    addr.starts_with("127.")
+        || addr.starts_with("[::1]")
+        || addr.starts_with("::1:")
+        || addr.starts_with("[::ffff:127.")
+        || addr.contains("%lo:")
+}
+
+pub fn is_wildcard_addr(addr: str) -> bool {
+    addr.is_empty()
+        || addr == "*:*"
+        || addr == "0.0.0.0:*"
+        || addr == "[::]:*"
+        || addr == "[::0]:*"
+        || addr == "*:0"
+        || addr == "0.0.0.0:0"
+        || addr == "[::]:0"
+}
+
+pub struct SocketEndpoint {
+    pub proto: str
+    pub state: str
+    pub local_addr: str
+    pub peer_addr: str
+}
+
+/// Classify whether a socket leaves the machine (`.Outbound`), stays on loopback (`.Loopback`),
+/// or is a passive listening endpoint (`.Listen`).
+pub fn socket_scope(ep: SocketEndpoint) -> NetConnScope {
+    if ep.state == "LISTEN" { return .Listen }
+    if is_wildcard_addr(ep.peer_addr) {
+        if is_loopback_addr(ep.local_addr) { return .Loopback }
+        if ep.proto == "UDP" || ep.proto == "RAW" || ep.proto == "SCTP" { return .Outbound }
+        return .Listen
+    }
+    if is_loopback_addr(ep.peer_addr) { return .Loopback }
+    .Outbound
+}
+
 /// Pick the meaningful service port: prefer local server port (< 32768) when peer is ephemeral (>= 32768).
 pub fn socket_port_hint(proto: str, local_addr: str, peer_addr: str) -> str {
     let lp = parse_addr_port(local_addr)
@@ -115,25 +193,40 @@ pub fn socket_port_hint(proto: str, local_addr: str, peer_addr: str) -> str {
 }
 
 pub fn socket_display_peer(local_addr: str, peer_addr: str) -> str {
-    if peer_addr == "*:*" || peer_addr == "0.0.0.0:*" || peer_addr == "[::]:*" || peer_addr.is_empty() {
+    if is_wildcard_addr(peer_addr) {
         local_addr.clone()
     } else {
         peer_addr.clone()
     }
 }
 
-/// Pure parser for Linux `ss -tinpaH` (TCP with tcp_info + LISTEN) and `ss -unpaH` (UDP) outputs.
-/// Returns a deduplicated list of per-socket records so rates can be delta-tracked per socket without
-/// dropping when sibling sockets close or double-counting shared FDs across processes.
-pub fn parse_ss_sockets(tcp_text: str, udp_text: str) -> Vec<ParsedSocket> {
+priv fn normalize_ss_proto(raw: str) -> str {
+    match raw {
+        "tcp" | "TCP" => "TCP"
+        "udp" | "UDP" => "UDP"
+        "raw" | "RAW" | "raw6" => "RAW"
+        "mptcp" | "MPTCP" => "MPTCP"
+        "sctp" | "SCTP" => "SCTP"
+        "dccp" | "DCCP" => "DCCP"
+        "icmp" | "icmp6" => "ICMP"
+        _ => raw.clone()
+    }
+}
+
+/// Pure parser for unified multi-protocol `ss -tuwMSinpaH` output (TCP, UDP, RAW/ICMP, MPTCP, SCTP).
+/// Preserves EVERY socket leaving the machine — including sockets owned by `root`, system services,
+/// VPN/kernel tunnels, or `TIME-WAIT`/`SYN-SENT` states where `users:` is omitted without `CAP_SYS_PTRACE`.
+pub fn parse_ss_all_sockets(text: str) -> Vec<ParsedSocket> {
     let out: Vec<ParsedSocket> = []
     let has_pending = false
-    let p_pids: Vec<u64> = []
+    let p_proto = ""
     let p_state = ""
     let p_local = ""
     let p_peer = ""
+    let p_pids: Vec<u64> = []
+    let p_hint = ""
 
-    for raw_line in tcp_text.lines() {
+    for raw_line in text.lines() {
         if raw_line.is_empty() { continue }
         let first_b = raw_line.byte(0)
         let is_detail = first_b == 32 || first_b == 9
@@ -146,15 +239,17 @@ pub fn parse_ss_sockets(tcp_text: str, udp_text: str) -> Vec<ParsedSocket> {
                 }
                 let has_b = rx_opt.is_some() || tx_opt.is_some()
                 out.push(ParsedSocket {
-                    key: "TCP|${p_local}|${p_peer}"
-                    proto: "TCP"
+                    key: "${p_proto}|${p_local}|${p_peer}"
+                    proto: p_proto.clone()
                     state: p_state.clone()
+                    scope: socket_scope(SocketEndpoint { proto: p_proto.clone(), state: p_state.clone(), local_addr: p_local.clone(), peer_addr: p_peer.clone() })
                     local_addr: p_local.clone()
                     peer_addr: p_peer.clone()
                     rx_bytes: rx_opt ?? 0
                     tx_bytes: tx_opt ?? 0
                     has_bytes: has_b
                     pids: p_pids.clone()
+                    proc_hint: p_hint.clone()
                 })
                 has_pending = false
             }
@@ -163,81 +258,74 @@ pub fn parse_ss_sockets(tcp_text: str, udp_text: str) -> Vec<ParsedSocket> {
 
         if has_pending {
             out.push(ParsedSocket {
-                key: "TCP|${p_local}|${p_peer}"
-                proto: "TCP"
+                key: "${p_proto}|${p_local}|${p_peer}"
+                proto: p_proto.clone()
                 state: p_state.clone()
+                scope: socket_scope(SocketEndpoint { proto: p_proto.clone(), state: p_state.clone(), local_addr: p_local.clone(), peer_addr: p_peer.clone() })
                 local_addr: p_local.clone()
                 peer_addr: p_peer.clone()
                 pids: p_pids.clone()
+                proc_hint: p_hint.clone()
             })
             has_pending = false
         }
 
         let parts = split_ws(raw_line)
-        if parts.len() >= 5 {
+        if parts.len() >= 6 {
+            let proto = normalize_ss_proto(parts[0])
+            let state = parts[1].clone()
+            let local_addr = parts[4].clone()
+            let peer_addr = parts[5].clone()
             let pids = extract_all_ss_pids(raw_line)
-            if !pids.is_empty() {
+            let proc_hint = extract_ss_proc_name(raw_line)
+            if proto == "TCP" || proto == "MPTCP" {
                 has_pending = true
+                p_proto = proto
+                p_state = state
+                p_local = local_addr
+                p_peer = peer_addr
                 p_pids = move pids
-                p_state = parts[0].clone()
-                p_local = parts[3].clone()
-                p_peer = parts[4].clone()
-            }
-        }
-    }
-    if has_pending {
-        out.push(ParsedSocket {
-            key: "TCP|${p_local}|${p_peer}"
-            proto: "TCP"
-            state: p_state.clone()
-            local_addr: p_local.clone()
-            peer_addr: p_peer.clone()
-            pids: p_pids.clone()
-        })
-    }
-
-    for raw_line in udp_text.lines() {
-        let tr = raw_line.trim()
-        if tr.is_empty() { continue }
-        let parts = split_ws(tr)
-        if parts.len() >= 5 {
-            let pids = extract_all_ss_pids(tr)
-            if !pids.is_empty() {
-                let loc = parts[3].clone()
-                let peer = parts[4].clone()
+                p_hint = proc_hint
+            } else {
                 out.push(ParsedSocket {
-                    key: "UDP|${loc}|${peer}"
-                    proto: "UDP"
-                    state: parts[0].clone()
-                    local_addr: loc
-                    peer_addr: peer
+                    key: "${proto}|${local_addr}|${peer_addr}"
+                    proto: proto.clone()
+                    state: state.clone()
+                    scope: socket_scope(SocketEndpoint { proto: proto.clone(), state: state.clone(), local_addr: local_addr.clone(), peer_addr: peer_addr.clone() })
+                    local_addr
+                    peer_addr
                     pids: move pids
+                    proc_hint
                 })
             }
         }
     }
 
+    if has_pending {
+        out.push(ParsedSocket {
+            key: "${p_proto}|${p_local}|${p_peer}"
+            proto: p_proto.clone()
+            state: p_state.clone()
+            scope: socket_scope(SocketEndpoint { proto: p_proto.clone(), state: p_state.clone(), local_addr: p_local.clone(), peer_addr: p_peer.clone() })
+            local_addr: p_local.clone()
+            peer_addr: p_peer.clone()
+            pids: p_pids.clone()
+            proc_hint: p_hint.clone()
+        })
+    }
+
     out
 }
 
-priv fn run_ss_query(flag: str) -> Option<str> needs { std.sys.Process } {
+/// Collect live per-socket records across ALL IP network protocols (TCP, UDP, RAW/ICMP, MPTCP, SCTP)
+/// via a single `ss -tuwMSinpaH` query. Returns `(sockets, ss_available)`.
+pub fn collect_proc_sockets() -> (Vec<ParsedSocket>, bool) needs { std.sys.Process } {
     let cmd = std.sys.command("ss")
-    cmd.args = [flag.clone()]
-    cmd.timeout_ns = 1200000000
+    cmd.args = ["-tuwMSinpaH"]
+    cmd.timeout_ns = 1500000000
     let out: Option<std.sys.Output> = try std.sys.Process.run(cmd)
     match out {
-        .Some(o) => .Some(o.stdout.clone())
-        .None => .None
+        .Some(o) => (parse_ss_all_sockets(o.stdout), true)
+        .None => ([], false)
     }
-}
-
-/// Collect live per-socket records across TCP (including LISTEN) and UDP via `ss`.
-/// Returns `(sockets, ss_available)`.
-pub fn collect_proc_sockets() -> (Vec<ParsedSocket>, bool) needs { std.sys.Process } {
-    let tcp_opt = run_ss_query("-tinpaH")
-    let udp_opt = run_ss_query("-unpaH")
-    let ok = tcp_opt.is_some() || udp_opt.is_some()
-    let tcp_txt = tcp_opt ?? ""
-    let udp_txt = udp_opt ?? ""
-    (parse_ss_sockets(tcp_txt, udp_txt), ok)
 }

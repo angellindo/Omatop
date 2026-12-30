@@ -308,7 +308,8 @@ pub fn flat_list_at(total: u64, raw_offset: f32, view_h: f32) -> (ui.ListAt, f32
 }
 
 pub fn draw_empty_procs(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme) {
-    let active_toggle_on = (s.main_view == .Disk && s.disk_active_only) || (s.main_view == .Network && s.net_active_only)
+    let active_toggle_on = (s.main_view == .Disk && s.disk_active_only)
+        || (s.main_view == .Network && ((s.net_tab_mode == .Connections && s.net_outbound_only) || (s.net_tab_mode != .Connections && s.net_active_only)))
     let has_filter = s.proc_filter != .All || !s.search_query.trim().is_empty() || active_toggle_on
     hero.empty_state(
         mut v,
@@ -593,9 +594,20 @@ pub fn draw_origin_selector_trigger(s: Model, mut v: ui.View<Msg>, t: hero.theme
     }
 }
 
+priv fn count_conns_by_filter(conns: [NetConnEntry], s: Model, f: ProcKindFilter) -> u64 {
+    let n: u64 = 0
+    for c in conns {
+        if s.net_outbound_only && c.scope != .Outbound { continue }
+        if !conn_matches_filter(c, f) || !conn_matches_query(c, s.search_query) { continue }
+        n += 1
+    }
+    n
+}
+
 /// Root-mounted viewport-clamped Origin filter popover (unified menu system with aligned icon rail & live counts).
 pub fn draw_origin_filter_popover(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
+    let is_net_conns = s.main_view == .Network && s.net_tab_mode == .Connections
     let use_apps = match s.main_view {
         .Disk => s.disk_tab_mode == .Apps
         .Network => s.net_tab_mode == .Apps
@@ -607,10 +619,15 @@ pub fn draw_origin_filter_popover(s: Model, mut v: ui.View<Msg>) {
     for i in 0..6 {
         let f = opts[i]
         let is_act = s.proc_filter == f
+        let cnt = if is_net_conns {
+            count_conns_by_filter(s.snapshot.net_conns.view_of(), s, f)
+        } else {
+            count_by_filter(src, s, f)
+        }
         items.push(MenuItem {
             key: "fo_$i"
             label: proc_filter_label(f)
-            hint: "${count_by_filter(src, s, f)}"
+            hint: "$cnt"
             icon: if is_act { .Some(.Check) } else { .None }
             tone: if is_act { .Active } else { .Normal }
             divider_before: i == 1

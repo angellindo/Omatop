@@ -61,6 +61,11 @@ pub enum TipId {
     ColNetTx
     ColNetTotal
     ColNetConns
+    TabNetConns
+    NetOutboundOnly
+    ColProto
+    ColRemote
+    ColLocal
     DiskActiveOnly
     NetActiveOnly
     BatDrawerTitle
@@ -132,15 +137,20 @@ pub fn tip_text(id: TipId) -> str {
         .ColNice => "Priority (Nice / NI): ranges from -20 (highest priority) to +19 (background). Lower number = higher priority."
         .ColActions => "Actions Menu: inspect details, adjust priority (Nice), pause, close, or force kill a process."
         .TabDisk => "Per-Process Disk I/O: shows which applications and processes are actively reading from or writing to storage."
-        .TabNet => "Per-Process Network: shows TCP bandwidth and active TCP/UDP sockets owned by each application or process."
+        .TabNet => "Network & Connections: live traffic per app, per PID, and every outbound connection leaving this machine across TCP, UDP, RAW, MPTCP, and SCTP."
         .ColDiskRead => "Read/s: physical storage read rate per second for this process."
         .ColDiskWrite => "Write/s: physical storage write rate per second for this process."
         .ColDiskTotal => "Total I/O: cumulative physical bytes read and written by this process."
         .ColDiskSyscalls => "I/O Syscalls: read/write syscalls per second (includes cache and pipes; MB/s columns measure physical disk only)."
-        .ColNetRx => "Download (RX): incoming TCP data rate per second on sockets owned by this process."
-        .ColNetTx => "Upload (TX): outgoing TCP data rate per second on sockets owned by this process."
-        .ColNetTotal => "Total Network: cumulative session bytes sent and received on this process's TCP sockets."
-        .ColNetConns => "Connections: number of active TCP and UDP sockets currently open by this process."
+        .ColNetRx => "Download (RX): incoming TCP/MPTCP data rate per second on active sockets."
+        .ColNetTx => "Upload (TX): outgoing TCP/MPTCP data rate per second on active sockets."
+        .ColNetTotal => "Total Network: cumulative bytes transferred on TCP/MPTCP sockets."
+        .ColNetConns => "Outbound Connections: all external network sockets leaving this machine across TCP, UDP, RAW (ICMP), MPTCP, and SCTP."
+        .TabNetConns => "Connections: lists every individual network socket leaving the machine, including system and root-owned sockets."
+        .NetOutboundOnly => "Shows only connections leaving this machine, hiding loopback (localhost) and passive listening sockets."
+        .ColProto => "Protocol: transport or IP protocol used by the socket (TCP, UDP, RAW/ICMP, MPTCP, or SCTP)."
+        .ColRemote => "Remote Endpoint: destination IP address and port outside this machine (or bound external datagram address for UDP/RAW)."
+        .ColLocal => "Local Endpoint: local IP address and ephemeral or service port opened on this machine."
         .DiskActiveOnly => "Filters the list to show only processes with live physical disk read or write activity."
         .NetActiveOnly => "Filters the list to show only processes with active network traffic or open connections."
         .BatDrawerTitle => "Battery & Power: all available measurements from power_supply, hwmon, powercap, and UPower."

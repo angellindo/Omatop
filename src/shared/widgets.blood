@@ -213,8 +213,9 @@ pub struct MenuItem {
     pub press: Msg
 }
 
-/// Unified left-aligned menu row with fixed 16pt icon rail, concentric corners, and tabular hint.
-priv fn draw_menu_item_row(mut v: ui.View<Msg>, item: MenuItem, t: hero.theme.Theme) {
+/// Unified left-aligned menu row with fixed 16pt icon rail, exact concentric corners
+/// (`outer_radius - menu_pad`), hover/pressed feedback, and right-aligned tabular hint.
+priv fn draw_menu_item_row(mut v: ui.View<Msg>, item: MenuItem, item_radius: f32, t: hero.theme.Theme) {
     let fg_col = match item.tone {
         .Danger => t.danger
         .Active => t.accent
@@ -225,26 +226,32 @@ priv fn draw_menu_item_row(mut v: ui.View<Msg>, item: MenuItem, t: hero.theme.Th
         .Active => t.accent
         .Normal => t.muted
     }
-    let bg_col = match item.tone {
-        .Active => rgba_with_alpha(t.accent, 0.16)
-        _ => hero.core.RgbaColor { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+    let bg_opt: Option<ui.Color> = match item.tone {
+        .Active => .Some(hero.ink(rgba_with_alpha(t.accent, 0.16)))
+        _ => .Some(ui.Color.clear())
     }
     let hov_col = match item.tone {
         .Danger => rgba_with_alpha(t.danger, 0.16)
         .Active => rgba_with_alpha(t.accent, 0.22)
         .Normal => t.fill_hover
     }
+    let press_col = match item.tone {
+        .Danger => rgba_with_alpha(t.danger, 0.24)
+        .Active => rgba_with_alpha(t.accent, 0.28)
+        .Normal => t.segment
+    }
     let st = ui.Style {
-        bg: .Some(hero.ink(bg_col))
+        bg: bg_opt
         hover_bg: .Some(hero.ink(hov_col))
-        radius: 6.0
+        pressed_bg: .Some(hero.ink(press_col))
+        radius: item_radius
     }
     v.row(item.key, ui.Box {
         w: .Fill
-        h: .Fixed(30.0)
+        h: .Fixed(32.0)
         gap: 8.0
         align: .Center
-        pad: ui.Insets { left: 8.0, right: 8.0, top: 0.0, bottom: 0.0 }
+        pad: ui.Insets { left: 10.0, right: 10.0, top: 0.0, bottom: 0.0 }
         style: v.style(st)
     }) { mut v =>
         v.row("ic_slot", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center }) { mut v =>
@@ -288,6 +295,7 @@ priv fn draw_menu_item_row(mut v: ui.View<Msg>, item: MenuItem, t: hero.theme.Th
 }
 
 /// Unified floating dropdown/context menu with exact auto-calculated height (never clips items),
+/// concentric item corners (`t.capped(t.radius * 3.0) - pad`, matching HeroUI's ListBox/Popover),
 /// tight 2pt row rhythm (avoiding `hero.popover`'s default 8pt inter-child gap), consistent header,
 /// aligned icon rail, and viewport collision clamping.
 pub fn draw_floating_menu(
@@ -301,11 +309,14 @@ pub fn draw_floating_menu(
     t: hero.theme.Theme,
     move dismiss: Msg,
 ) {
-    let pad: f32 = 6.0
-    let row_h: f32 = 30.0
+    let pad: f32 = 8.0
+    let row_h: f32 = 32.0
     let row_gap: f32 = 2.0
+    // `hero.popover` renders its outer panel with radius `t.capped(t.radius * 3.0)`.
+    // Subtracting `pad` gives mathematically concentric corners (same center of curvature).
+    let item_radius = std.f32.max(4.0, t.capped(t.radius * 3.0) - pad)
     let has_header = !title.is_empty() || !subtitle.is_empty()
-    let header_h: f32 = if has_header { 34.0 } else { 0.0 }
+    let header_h: f32 = if has_header { 36.0 } else { 0.0 }
     let div_count: u64 = 0
     for item in items {
         if item.divider_before { div_count += 1 }
@@ -313,8 +324,8 @@ pub fn draw_floating_menu(
     let n = items.len()
     let rows_h = n.to_f32() * row_h + (if n > 1 { (n - 1).to_f32() * row_gap } else { 0.0 })
     let divs_h = div_count.to_f32() * 11.0
-    let total_h = pad * 2.0 + header_h + rows_h + divs_h + 10.0
-    let mw = std.f32.min(width, std.f32.max(180.0, v.width() - 24.0))
+    let total_h = pad * 2.0 + header_h + rows_h + divs_h + 12.0
+    let mw = std.f32.min(width, std.f32.max(188.0, v.width() - 24.0))
 
     hero.popover(
         mut v,
@@ -336,10 +347,10 @@ pub fn draw_floating_menu(
             if has_header {
                 v.row("menu_hd", ui.Box {
                     w: .Fill
-                    h: .Fixed(26.0)
+                    h: .Fixed(24.0)
                     gap: 8.0
                     align: .Center
-                    pad: ui.Insets { left: 8.0, right: 8.0, top: 0.0, bottom: 2.0 }
+                    pad: ui.Insets { left: 10.0, right: 10.0, top: 0.0, bottom: 2.0 }
                 }) { mut v =>
                     hero.text(mut v, "t", title, t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD, muted: true })
                     v.spacer("sp", .Fill, .Hug)
@@ -347,18 +358,18 @@ pub fn draw_floating_menu(
                         hero.text(mut v, "s", subtitle, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                     }
                 }
-                v.col("hd_sep", ui.Box { w: .Fill, pad: ui.Insets { top: 2.0, bottom: 4.0, left: 4.0, right: 4.0 } }) { mut v =>
+                v.col("hd_sep", ui.Box { w: .Fill, pad: ui.Insets { top: 2.0, bottom: 4.0, left: 6.0, right: 6.0 } }) { mut v =>
                     hero.separator(mut v, "line", .Horizontal, t)
                 }
             }
             for i in 0..n {
                 let item = items[i]
                 if item.divider_before {
-                    v.col_ix(100 + i, ui.Box { w: .Fill, pad: ui.Insets { top: 4.0, bottom: 4.0, left: 4.0, right: 4.0 } }) { mut v =>
+                    v.col_ix(100 + i, ui.Box { w: .Fill, pad: ui.Insets { top: 4.0, bottom: 4.0, left: 6.0, right: 6.0 } }) { mut v =>
                         hero.separator(mut v, "line", .Horizontal, t)
                     }
                 }
-                draw_menu_item_row(mut v, item, t)
+                draw_menu_item_row(mut v, item, item_radius, t)
             }
         }
     }

@@ -156,10 +156,10 @@ priv fn draw_metrics_pane(s: Model, mut v: ui.View<Msg>, show_top5: bool) {
         draw_cpu_card(s, mut v)
         hero.columns(mut v, "mid_cols_1", hero.Columns { min_width: 280.0, gap: 11.0, most: 2 }) { mut v =>
             draw_memory_card(s, mut v)
-            draw_gpu_card(s, mut v)
+            draw_disk_card(s, mut v)
         }
         hero.columns(mut v, "mid_cols_2", hero.Columns { min_width: 280.0, gap: 11.0, most: 2 }) { mut v =>
-            draw_disk_card(s, mut v)
+            draw_gpu_card(s, mut v)
             draw_network_card(s, mut v)
         }
         draw_sensors_card(s, mut v)

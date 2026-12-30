@@ -97,7 +97,6 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
     }
 
     let wide_tb = v.width() >= 920.0
-    let wide_tbl = v.width() >= 780.0
     let wide_hero = v.width() >= 720.0
     let mode_idx: u64 = if s.disk_tab_mode == .Pids { 1 } else { 0 }
     let mode_items: [hero.Item; 2] = [
@@ -143,6 +142,7 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
         }
 
         hero.card(mut v, "disk_tbl_card", t, hero.Card { padding: 12.0, gap: 8.0 }) { mut v =>
+            let table_w = std.f32.max(400.0, v.width() - 48.0)
             if wide_tb {
                 v.row("dt_tb", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     tip_text_label(s, mut v, "dt_t", "Per-process disk usage", .TabDisk, t, true)
@@ -152,6 +152,7 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
                     hero.hover_target(mut v, s.active_tip == .Some(.DiskActiveOnly)) { e => .HoverTip { tip: .DiskActiveOnly, event: e } }
                     v.spacer("sp", .Fill, .Hug)
                     draw_origin_selector_trigger(s, mut v, t)
+                    draw_columns_selector_trigger(s, mut v, .Disk, t)
                     hero.search_field(mut v, "dt_search", "Filter process or PID...", s.search_query, t, hero.Input { width: .Fixed(176.0), size: .Sm }) { move q => .SearchProc { query: move q } }
                 }
             } else {
@@ -161,6 +162,7 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
                         hero.text(mut v, "dt_cnt", "${items.len()} of ${src.len()}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                         v.spacer("sp", .Fill, .Hug)
                         draw_origin_selector_trigger(s, mut v, t)
+                        draw_columns_selector_trigger(s, mut v, .Disk, t)
                         hero.search_field(mut v, "dt_search", "Filter...", s.search_query, t, hero.Input { width: .Fixed(148.0), size: .Sm }) { move q => .SearchProc { query: move q } }
                     }
                     v.row("r2", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
@@ -170,52 +172,38 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
                 }
             }
 
+            let pref = get_table_pref(s.table_configs, .Disk)
+            let (cols, tracks) = build_table_tracks(.Disk, pref, 34.0)
             let frame_st = ui.Style { bg: .Some(hero.ink(t.surface_secondary)), border: .Some(hero.ink(t.border)), border_w: 1.0, radius: t.radius, clip_children: true }
             let head_st = ui.Style { bg: .Some(hero.ink(t.surface)), border: .Some(hero.ink(t.border)), border_w: 1.0 }
             v.col("disk_frame", ui.Box { w: .Fill, style: v.style(frame_st) }) { mut v =>
-                if wide_tbl {
-                    let tr: [ui.GridTrack; 8] = [
-                        ui.GridTrack.Fr { n: 1.9 },
-                        ui.GridTrack.Fixed { pt: 108.0 },
-                        ui.GridTrack.Fixed { pt: 94.0 },
-                        ui.GridTrack.Fixed { pt: 94.0 },
-                        ui.GridTrack.Fixed { pt: 78.0 },
-                        ui.GridTrack.Fixed { pt: 68.0 },
-                        ui.GridTrack.Fixed { pt: 86.0 },
-                        ui.GridTrack.Fixed { pt: 34.0 }
-                    ]
-                    v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
-                        let nm_lbl = if s.disk_tab_mode == .Apps { "Application" } else { "Process" }
-                        draw_sortable_header(s, mut v, "h_nm", nm_lbl, s.disk_sort, .Name, .TabApps, false, t, .SortDiskProcs { key: .Name })
-                        draw_sortable_header(s, mut v, "h_og", "Origin", s.disk_sort, .Origin, .ColOrigin, false, t, .SortDiskProcs { key: .Origin })
-                        draw_sortable_header(s, mut v, "h_rd", "Read/s", s.disk_sort, .DiskRead, .ColDiskRead, true, t, .SortDiskProcs { key: .DiskRead })
-                        draw_sortable_header(s, mut v, "h_wr", "Write/s", s.disk_sort, .DiskWrite, .ColDiskWrite, true, t, .SortDiskProcs { key: .DiskWrite })
-                        draw_sortable_header(s, mut v, "h_tt", "Total I/O", s.disk_sort, .DiskTotal, .ColDiskTotal, true, t, .SortDiskProcs { key: .DiskTotal })
-                        draw_sortable_header(s, mut v, "h_io", "Syscalls", s.disk_sort, .DiskSyscalls, .ColDiskSyscalls, true, t, .SortDiskProcs { key: .DiskSyscalls })
-                        draw_sortable_header(s, mut v, "h_st", "State", s.disk_sort, .State, .ColState, false, t, .SortDiskProcs { key: .State })
-                        v.spacer("h_act", .Fill, .Hug)
+                v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 14.0, bottom: 6.0 }, style: v.style(head_st) }, tracks.view_of()) { mut v =>
+                    for cid in cols {
+                        let base_w = estimate_col_width(.Disk, pref, cid, table_w, 6.0, 34.0)
+                        let (lbl, tip, right, sk): (str, TipId, bool, ProcSortKey) = match cid {
+                            "name" => (if s.disk_tab_mode == .Apps { "Application" } else { "Process" }, .TabApps, false, .Name)
+                            "origin" => ("Origin", .ColOrigin, false, .Origin)
+                            "pid" => ("PID", .ColPid, true, .Pid)
+                            "read" => ("Read/s", .ColDiskRead, true, .DiskRead)
+                            "write" => ("Write/s", .ColDiskWrite, true, .DiskWrite)
+                            "total" => ("Total I/O", .ColDiskTotal, true, .DiskTotal)
+                            "syscalls" => ("Syscalls", .ColDiskSyscalls, true, .DiskSyscalls)
+                            "state" => ("State", .ColState, false, .State)
+                            _ => (cid.clone(), .TabDisk, false, .Name)
+                        }
+                        draw_resizable_header_cell(
+                            s,
+                            mut v,
+                            "h_$cid",
+                            HeaderCellSpec { table: .Disk, col_id: cid.clone(), label: lbl, tip, right, sort_active: s.disk_sort.key == sk, sort_desc: s.disk_sort.desc, base_w },
+                            .Some(.SortDiskProcs { key: sk }),
+                            t,
+                        )
                     }
-                } else {
-                    let tr: [ui.GridTrack; 6] = [
-                        ui.GridTrack.Fr { n: 1.9 },
-                        ui.GridTrack.Fixed { pt: 96.0 },
-                        ui.GridTrack.Fixed { pt: 78.0 },
-                        ui.GridTrack.Fixed { pt: 78.0 },
-                        ui.GridTrack.Fixed { pt: 68.0 },
-                        ui.GridTrack.Fixed { pt: 34.0 }
-                    ]
-                    v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
-                        let nm_lbl = if s.disk_tab_mode == .Apps { "Application" } else { "Process" }
-                        draw_sortable_header(s, mut v, "h_nm", nm_lbl, s.disk_sort, .Name, .TabApps, false, t, .SortDiskProcs { key: .Name })
-                        draw_sortable_header(s, mut v, "h_og", "Origin", s.disk_sort, .Origin, .ColOrigin, false, t, .SortDiskProcs { key: .Origin })
-                        draw_sortable_header(s, mut v, "h_rd", "Read/s", s.disk_sort, .DiskRead, .ColDiskRead, true, t, .SortDiskProcs { key: .DiskRead })
-                        draw_sortable_header(s, mut v, "h_wr", "Write/s", s.disk_sort, .DiskWrite, .ColDiskWrite, true, t, .SortDiskProcs { key: .DiskWrite })
-                        draw_sortable_header(s, mut v, "h_tt", "Total I/O", s.disk_sort, .DiskTotal, .ColDiskTotal, true, t, .SortDiskProcs { key: .DiskTotal })
-                        v.spacer("h_act", .Fill, .Hug)
-                    }
+                    v.spacer("h_act", .Fill, .Hug)
                 }
 
-                draw_virtual_disk_rows(s, mut v, items.view_of(), list_h, max_r, max_w, t, wide_tbl)
+                draw_virtual_disk_rows(s, mut v, items.view_of(), cols.view_of(), tracks.view_of(), list_h, max_r, max_w, t)
             }
 
             hero.text(
@@ -233,11 +221,12 @@ priv fn draw_virtual_disk_rows(
     s: Model,
     mut v: ui.View<Msg>,
     items: [ProcEntry],
+    cols: [str],
+    tracks: [ui.GridTrack],
     list_h: f32,
     max_r: f64,
     max_w: f64,
     t: hero.theme.Theme,
-    wide: bool,
 ) {
     let total = items.len()
     if total == 0 {
@@ -271,54 +260,28 @@ priv fn draw_virtual_disk_rows(
                 let w_frac = if p.disk_readable { (p.disk_write_mbs / max_w).to_f32() } else { 0.0 }
 
                 v.col_ix(p.pid, ui.Box { w: .Fill, h: .Fixed(stride), style: v.style(st) }) { mut v =>
-                    if wide {
-                        let tr: [ui.GridTrack; 8] = [
-                            ui.GridTrack.Fr { n: 1.9 },
-                            ui.GridTrack.Fixed { pt: 108.0 },
-                            ui.GridTrack.Fixed { pt: 94.0 },
-                            ui.GridTrack.Fixed { pt: 94.0 },
-                            ui.GridTrack.Fixed { pt: 78.0 },
-                            ui.GridTrack.Fixed { pt: 68.0 },
-                            ui.GridTrack.Fixed { pt: 86.0 },
-                            ui.GridTrack.Fixed { pt: 34.0 }
-                        ]
-                        v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tr) { mut v =>
-                            v.row("nc", ui.Box { w: .Fill, h: .Fill, gap: 5.0, align: .Center }) { mut v =>
-                                hero.link(mut v, "nm", p.name, .Default, false, t, inspect_msg.clone())
-                                if !count_tag.is_empty() {
-                                    hero.text(mut v, "cnt", count_tag, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                    v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tracks) { mut v =>
+                        for cid in cols {
+                            match cid {
+                                "name" => {
+                                    v.row("nc", ui.Box { w: .Fill, h: .Fill, gap: 5.0, align: .Center }) { mut v =>
+                                        hero.link(mut v, "nm", p.name, .Default, false, t, inspect_msg.clone())
+                                        if !count_tag.is_empty() {
+                                            hero.text(mut v, "cnt", count_tag, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                                        }
+                                    }
                                 }
+                                "origin" => draw_origin_cell(mut v, p, t)
+                                "pid" => { v.row("pc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "pid", "${p.pid}", true, t) } }
+                                "read" => { v.row("rc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => num_with_bar(mut v, "rd", r_txt, r_frac, r_col, t) } }
+                                "write" => { v.row("wc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => num_with_bar(mut v, "wr", w_txt, w_frac, w_col, t) } }
+                                "total" => { v.row("tc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "tt", t_txt, !p.disk_readable, t) } }
+                                "syscalls" => { v.row("ic", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "io", io_txt, true, t) } }
+                                "state" => draw_state_cell(mut v, p.state, t)
+                                _ => v.spacer("sp_$cid", .Fill, .Hug)
                             }
-                            draw_origin_cell(mut v, p, t)
-                            v.row("rc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => num_with_bar(mut v, "rd", r_txt, r_frac, r_col, t) }
-                            v.row("wc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => num_with_bar(mut v, "wr", w_txt, w_frac, w_col, t) }
-                            v.row("tc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "tt", t_txt, !p.disk_readable, t) }
-                            v.row("ic", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "io", io_txt, true, t) }
-                            draw_state_cell(mut v, p.state, t)
-                            draw_row_menu_trigger(s, mut v, p.pid, t)
                         }
-                    } else {
-                        let tr: [ui.GridTrack; 6] = [
-                            ui.GridTrack.Fr { n: 1.9 },
-                            ui.GridTrack.Fixed { pt: 96.0 },
-                            ui.GridTrack.Fixed { pt: 78.0 },
-                            ui.GridTrack.Fixed { pt: 78.0 },
-                            ui.GridTrack.Fixed { pt: 68.0 },
-                            ui.GridTrack.Fixed { pt: 34.0 }
-                        ]
-                        v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tr) { mut v =>
-                            v.row("nc", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
-                                hero.link(mut v, "nm", p.name, .Default, false, t, inspect_msg.clone())
-                                if !count_tag.is_empty() {
-                                    hero.text(mut v, "cnt", count_tag, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
-                                }
-                            }
-                            draw_origin_cell(mut v, p, t)
-                            v.row("rc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => num_with_bar(mut v, "rd", r_txt, r_frac, r_col, t) }
-                            v.row("wc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => num_with_bar(mut v, "wr", w_txt, w_frac, w_col, t) }
-                            v.row("tc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "tt", t_txt, !p.disk_readable, t) }
-                            draw_row_menu_trigger(s, mut v, p.pid, t)
-                        }
+                        draw_row_menu_trigger(s, mut v, p.pid, t)
                     }
                 }
                 v.on_input { move e =>

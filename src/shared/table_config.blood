@@ -1,0 +1,515 @@
+/// Persistent user preferences (`$XDG_CONFIG_HOME/omatop/config.toml` or `~/.config/omatop/config.toml`):
+/// theme, refresh interval, and per-table column visibility + custom widths for all 6 tables.
+/// Parsing and serialization are 100% pure; host I/O uses atomic writes (`std.sys.Fs.write_atomic`).
+namespace omatop
+
+@derive(Copy, Eq, Hash, Show)
+pub enum TableId {
+    Apps
+    Tree
+    Pids
+    Disk
+    Network
+    Connections
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum TablePreset {
+    Compact
+    Default
+    Full
+}
+
+pub struct ColSpec {
+    pub id: str
+    pub label: str
+    pub default_visible: bool
+    pub compact_visible: bool
+    pub required: bool
+    pub default_width: f32
+    pub min_width: f32
+    pub max_width: f32
+    pub flex: f32
+}
+
+pub struct TablePref {
+    pub visible: Set<str>
+    pub widths: Map<str, f32>
+}
+
+pub struct TableConfigs {
+    pub apps: TablePref
+    pub tree: TablePref
+    pub pids: TablePref
+    pub disk: TablePref
+    pub network: TablePref
+    pub connections: TablePref
+}
+
+pub struct AppConfig {
+    pub theme: ThemeChoice = .OmarchySync
+    pub refresh_ms: u64 = 2000
+    pub tables: TableConfigs
+}
+
+pub fn table_id_key(id: TableId) -> str {
+    match id {
+        .Apps => "apps"
+        .Tree => "tree"
+        .Pids => "pids"
+        .Disk => "disk"
+        .Network => "network"
+        .Connections => "connections"
+    }
+}
+
+pub fn table_id_label(id: TableId) -> str {
+    match id {
+        .Apps => "Apps"
+        .Tree => "Tree"
+        .Pids => "PIDs"
+        .Disk => "Disk"
+        .Network => "Network"
+        .Connections => "Connections"
+    }
+}
+
+pub fn table_id_from_index(idx: u64) -> TableId {
+    match idx {
+        1 => .Tree
+        2 => .Pids
+        3 => .Disk
+        4 => .Network
+        5 => .Connections
+        _ => .Apps
+    }
+}
+
+pub fn table_id_index(id: TableId) -> u64 {
+    match id {
+        .Apps => 0
+        .Tree => 1
+        .Pids => 2
+        .Disk => 3
+        .Network => 4
+        .Connections => 5
+    }
+}
+
+/// Canonical column specifications for every table in OmaTop.
+pub fn table_col_specs(id: TableId) -> Vec<ColSpec> {
+    match id {
+        .Apps => [
+            ColSpec { id: "name", label: "Application", default_visible: true, compact_visible: true, required: true, default_width: 240.0, min_width: 120.0, max_width: 540.0, flex: 2.2 },
+            ColSpec { id: "origin", label: "Origin", default_visible: true, compact_visible: true, required: false, default_width: 122.0, min_width: 72.0, max_width: 240.0, flex: 0.0 },
+            ColSpec { id: "pid", label: "PID", default_visible: false, compact_visible: false, required: false, default_width: 62.0, min_width: 48.0, max_width: 120.0, flex: 0.0 },
+            ColSpec { id: "state", label: "State", default_visible: true, compact_visible: false, required: false, default_width: 88.0, min_width: 64.0, max_width: 160.0, flex: 0.0 },
+            ColSpec { id: "cpu", label: "CPU %", default_visible: true, compact_visible: true, required: false, default_width: 72.0, min_width: 54.0, max_width: 160.0, flex: 0.0 },
+            ColSpec { id: "ram", label: "RAM", default_visible: true, compact_visible: true, required: false, default_width: 86.0, min_width: 64.0, max_width: 170.0, flex: 0.0 },
+            ColSpec { id: "virt", label: "VIRT", default_visible: false, compact_visible: false, required: false, default_width: 74.0, min_width: 56.0, max_width: 160.0, flex: 0.0 },
+            ColSpec { id: "nice", label: "NI", default_visible: true, compact_visible: false, required: false, default_width: 46.0, min_width: 38.0, max_width: 100.0, flex: 0.0 }
+        ]
+        .Tree => [
+            ColSpec { id: "name", label: "Process Tree", default_visible: true, compact_visible: true, required: true, default_width: 280.0, min_width: 160.0, max_width: 580.0, flex: 2.4 },
+            ColSpec { id: "origin", label: "Origin", default_visible: true, compact_visible: true, required: false, default_width: 122.0, min_width: 72.0, max_width: 240.0, flex: 0.0 },
+            ColSpec { id: "pid", label: "PID", default_visible: true, compact_visible: false, required: false, default_width: 62.0, min_width: 48.0, max_width: 120.0, flex: 0.0 },
+            ColSpec { id: "state", label: "State", default_visible: true, compact_visible: false, required: false, default_width: 86.0, min_width: 64.0, max_width: 160.0, flex: 0.0 },
+            ColSpec { id: "cpu", label: "CPU %", default_visible: true, compact_visible: true, required: false, default_width: 70.0, min_width: 54.0, max_width: 160.0, flex: 0.0 },
+            ColSpec { id: "ram", label: "RAM", default_visible: true, compact_visible: true, required: false, default_width: 82.0, min_width: 64.0, max_width: 170.0, flex: 0.0 },
+            ColSpec { id: "nice", label: "NI", default_visible: false, compact_visible: false, required: false, default_width: 46.0, min_width: 38.0, max_width: 100.0, flex: 0.0 }
+        ]
+        .Pids => [
+            ColSpec { id: "name", label: "Process", default_visible: true, compact_visible: true, required: true, default_width: 220.0, min_width: 120.0, max_width: 520.0, flex: 1.9 },
+            ColSpec { id: "origin", label: "Origin", default_visible: true, compact_visible: true, required: false, default_width: 118.0, min_width: 72.0, max_width: 240.0, flex: 0.0 },
+            ColSpec { id: "pid", label: "PID", default_visible: true, compact_visible: true, required: false, default_width: 60.0, min_width: 48.0, max_width: 120.0, flex: 0.0 },
+            ColSpec { id: "state", label: "State", default_visible: true, compact_visible: false, required: false, default_width: 84.0, min_width: 64.0, max_width: 160.0, flex: 0.0 },
+            ColSpec { id: "cpu", label: "CPU %", default_visible: true, compact_visible: true, required: false, default_width: 68.0, min_width: 54.0, max_width: 160.0, flex: 0.0 },
+            ColSpec { id: "ram", label: "RAM", default_visible: true, compact_visible: true, required: false, default_width: 78.0, min_width: 64.0, max_width: 170.0, flex: 0.0 },
+            ColSpec { id: "virt", label: "VIRT", default_visible: true, compact_visible: false, required: false, default_width: 72.0, min_width: 56.0, max_width: 160.0, flex: 0.0 },
+            ColSpec { id: "nice", label: "NI", default_visible: true, compact_visible: false, required: false, default_width: 42.0, min_width: 36.0, max_width: 100.0, flex: 0.0 }
+        ]
+        .Disk => [
+            ColSpec { id: "name", label: "Process", default_visible: true, compact_visible: true, required: true, default_width: 220.0, min_width: 120.0, max_width: 520.0, flex: 1.9 },
+            ColSpec { id: "origin", label: "Origin", default_visible: true, compact_visible: true, required: false, default_width: 108.0, min_width: 72.0, max_width: 220.0, flex: 0.0 },
+            ColSpec { id: "pid", label: "PID", default_visible: false, compact_visible: false, required: false, default_width: 62.0, min_width: 48.0, max_width: 120.0, flex: 0.0 },
+            ColSpec { id: "read", label: "Read/s", default_visible: true, compact_visible: true, required: false, default_width: 94.0, min_width: 68.0, max_width: 190.0, flex: 0.0 },
+            ColSpec { id: "write", label: "Write/s", default_visible: true, compact_visible: true, required: false, default_width: 94.0, min_width: 68.0, max_width: 190.0, flex: 0.0 },
+            ColSpec { id: "total", label: "Total I/O", default_visible: true, compact_visible: false, required: false, default_width: 78.0, min_width: 60.0, max_width: 170.0, flex: 0.0 },
+            ColSpec { id: "syscalls", label: "Syscalls", default_visible: true, compact_visible: false, required: false, default_width: 72.0, min_width: 56.0, max_width: 150.0, flex: 0.0 },
+            ColSpec { id: "state", label: "State", default_visible: true, compact_visible: false, required: false, default_width: 86.0, min_width: 64.0, max_width: 160.0, flex: 0.0 }
+        ]
+        .Network => [
+            ColSpec { id: "name", label: "Process", default_visible: true, compact_visible: true, required: true, default_width: 220.0, min_width: 120.0, max_width: 520.0, flex: 1.9 },
+            ColSpec { id: "origin", label: "Origin", default_visible: true, compact_visible: true, required: false, default_width: 108.0, min_width: 72.0, max_width: 220.0, flex: 0.0 },
+            ColSpec { id: "pid", label: "PID", default_visible: false, compact_visible: false, required: false, default_width: 62.0, min_width: 48.0, max_width: 120.0, flex: 0.0 },
+            ColSpec { id: "rx", label: "Download", default_visible: true, compact_visible: true, required: false, default_width: 98.0, min_width: 72.0, max_width: 190.0, flex: 0.0 },
+            ColSpec { id: "tx", label: "Upload", default_visible: true, compact_visible: true, required: false, default_width: 90.0, min_width: 68.0, max_width: 190.0, flex: 0.0 },
+            ColSpec { id: "total", label: "Total Net", default_visible: true, compact_visible: false, required: false, default_width: 78.0, min_width: 60.0, max_width: 170.0, flex: 0.0 },
+            ColSpec { id: "conns", label: "Conns", default_visible: true, compact_visible: true, required: false, default_width: 58.0, min_width: 46.0, max_width: 120.0, flex: 0.0 },
+            ColSpec { id: "state", label: "State", default_visible: true, compact_visible: false, required: false, default_width: 86.0, min_width: 64.0, max_width: 160.0, flex: 0.0 }
+        ]
+        .Connections => [
+            ColSpec { id: "proto", label: "Proto", default_visible: true, compact_visible: true, required: false, default_width: 62.0, min_width: 52.0, max_width: 120.0, flex: 0.0 },
+            ColSpec { id: "type", label: "Type", default_visible: true, compact_visible: true, required: false, default_width: 70.0, min_width: 54.0, max_width: 140.0, flex: 0.0 },
+            ColSpec { id: "scope", label: "Scope", default_visible: true, compact_visible: true, required: false, default_width: 86.0, min_width: 68.0, max_width: 150.0, flex: 0.0 },
+            ColSpec { id: "process", label: "Process", default_visible: true, compact_visible: true, required: false, default_width: 132.0, min_width: 76.0, max_width: 280.0, flex: 0.0 },
+            ColSpec { id: "remote", label: "Remote", default_visible: true, compact_visible: true, required: true, default_width: 240.0, min_width: 140.0, max_width: 540.0, flex: 1.65 },
+            ColSpec { id: "local", label: "Local", default_visible: true, compact_visible: false, required: false, default_width: 56.0, min_width: 46.0, max_width: 140.0, flex: 0.0 },
+            ColSpec { id: "state", label: "State", default_visible: true, compact_visible: false, required: false, default_width: 74.0, min_width: 58.0, max_width: 150.0, flex: 0.0 },
+            ColSpec { id: "rx", label: "Down", default_visible: true, compact_visible: false, required: false, default_width: 72.0, min_width: 56.0, max_width: 160.0, flex: 0.0 },
+            ColSpec { id: "tx", label: "Up", default_visible: true, compact_visible: false, required: false, default_width: 68.0, min_width: 54.0, max_width: 160.0, flex: 0.0 }
+        ]
+    }
+}
+
+pub fn find_col_spec(id: TableId, col_id: str) -> Option<ColSpec> {
+    for sp in table_col_specs(id) {
+        if sp.id == col_id { return .Some(sp.clone()) }
+    }
+    .None
+}
+
+pub fn default_table_pref(id: TableId) -> TablePref {
+    let vis: Set<str> = Set.new()
+    for sp in table_col_specs(id) {
+        if sp.default_visible || sp.required {
+            let _ = vis.insert(sp.id.clone())
+        }
+    }
+    TablePref { visible: move vis, widths: Map.new() }
+}
+
+pub fn default_table_configs() -> TableConfigs {
+    TableConfigs {
+        apps: default_table_pref(.Apps)
+        tree: default_table_pref(.Tree)
+        pids: default_table_pref(.Pids)
+        disk: default_table_pref(.Disk)
+        network: default_table_pref(.Network)
+        connections: default_table_pref(.Connections)
+    }
+}
+
+pub fn default_app_config() -> AppConfig {
+    AppConfig {
+        theme: .OmarchySync
+        refresh_ms: 2000
+        tables: default_table_configs()
+    }
+}
+
+pub fn get_table_pref(tc: TableConfigs, id: TableId) -> TablePref {
+    match id {
+        .Apps => tc.apps.clone()
+        .Tree => tc.tree.clone()
+        .Pids => tc.pids.clone()
+        .Disk => tc.disk.clone()
+        .Network => tc.network.clone()
+        .Connections => tc.connections.clone()
+    }
+}
+
+pub fn set_table_pref(mut tc: TableConfigs, id: TableId, move pref: TablePref) {
+    match id {
+        .Apps => tc.apps = move pref
+        .Tree => tc.tree = move pref
+        .Pids => tc.pids = move pref
+        .Disk => tc.disk = move pref
+        .Network => tc.network = move pref
+        .Connections => tc.connections = move pref
+    }
+}
+
+pub fn col_is_visible(pref: TablePref, col_id: str) -> bool {
+    pref.visible.contains(col_id)
+}
+
+pub fn col_custom_width(pref: TablePref, col_id: str) -> Option<f32> {
+    let w_opt: Option<f32> = try pref.widths.get(col_id)
+    w_opt
+}
+
+/// Toggle visibility of an optional column; required columns always remain visible.
+pub fn toggle_table_col(mut tc: TableConfigs, id: TableId, col_id: str) {
+    let .Some(sp) = find_col_spec(id, col_id) else { return }
+    if sp.required { return }
+    let pref = get_table_pref(tc, id)
+    if pref.visible.contains(col_id) {
+        let _ = pref.visible.remove(col_id)
+    } else {
+        let _ = pref.visible.insert(col_id.clone())
+    }
+    set_table_pref(mut tc, id, move pref)
+}
+
+/// Set a clamped custom width for a column (Excel-style resize).
+pub fn set_table_col_width(mut tc: TableConfigs, id: TableId, col_id: str, width: f32) {
+    let .Some(sp) = find_col_spec(id, col_id) else { return }
+    let clamped = std.f32.round(std.f32.clamp(width, sp.min_width, sp.max_width))
+    let pref = get_table_pref(tc, id)
+    let _ = pref.widths.insert(col_id.clone(), clamped)
+    set_table_pref(mut tc, id, move pref)
+}
+
+/// Clear a column's custom width override (double-click on header divider).
+pub fn reset_table_col_width(mut tc: TableConfigs, id: TableId, col_id: str) {
+    let pref = get_table_pref(tc, id)
+    let _ = pref.widths.remove(col_id)
+    set_table_pref(mut tc, id, move pref)
+}
+
+pub fn apply_table_preset(mut tc: TableConfigs, id: TableId, preset: TablePreset) {
+    let pref = get_table_pref(tc, id)
+    let next_vis: Set<str> = Set.new()
+    for sp in table_col_specs(id) {
+        let keep = match preset {
+            .Compact => sp.compact_visible || sp.required
+            .Default => sp.default_visible || sp.required
+            .Full => true
+        }
+        if keep { let _ = next_vis.insert(sp.id.clone()) }
+    }
+    pref.visible = move next_vis
+    if preset == .Default { pref.widths = Map.new() }
+    set_table_pref(mut tc, id, move pref)
+}
+
+/// Build the exact visible column IDs and matching `ui.GridTrack` array (plus trailing action column).
+/// Both table headers and virtualized body rows call this function so column alignment never drifts.
+pub fn build_table_tracks(
+    id: TableId,
+    pref: TablePref,
+    action_w: f32,
+) -> (Vec<str>, Vec<ui.GridTrack>) {
+    let cols: Vec<str> = []
+    let tracks: Vec<ui.GridTrack> = []
+    for sp in table_col_specs(id) {
+        if !sp.required && !pref.visible.contains(sp.id) { continue }
+        cols.push(sp.id.clone())
+        let custom = col_custom_width(pref, sp.id)
+        if custom is .Some(w) {
+            tracks.push(ui.GridTrack.Fixed { pt: std.f32.clamp(w, sp.min_width, sp.max_width) })
+        } else if sp.flex > 0.0 {
+            tracks.push(ui.GridTrack.Fr { n: sp.flex })
+        } else {
+            tracks.push(ui.GridTrack.Fixed { pt: sp.default_width })
+        }
+    }
+    if action_w > 0.0 {
+        tracks.push(ui.GridTrack.Fixed { pt: action_w })
+    }
+    (cols, tracks)
+}
+
+/// Estimate the rendered width of a column (used as base width when dragging a flex column).
+pub fn estimate_col_width(
+    id: TableId,
+    pref: TablePref,
+    col_id: str,
+    table_w: f32,
+    gap: f32,
+    action_w: f32,
+) -> f32 {
+    let .Some(target) = find_col_spec(id, col_id) else { return 120.0 }
+    if col_custom_width(pref, col_id) is .Some(w) { return w }
+    if target.flex <= 0.0 { return target.default_width }
+    let fixed_sum: f32 = action_w + 24.0
+    let flex_sum: f32 = 0.0
+    let col_count: u64 = 1 // actions col
+    for sp in table_col_specs(id) {
+        if !sp.required && !pref.visible.contains(sp.id) { continue }
+        col_count += 1
+        if col_custom_width(pref, sp.id) is .Some(w) {
+            fixed_sum += std.f32.clamp(w, sp.min_width, sp.max_width)
+        } else if sp.flex > 0.0 {
+            flex_sum += sp.flex
+        } else {
+            fixed_sum += sp.default_width
+        }
+    }
+    let gaps_w = if col_count > 1 { (col_count - 1).to_f32() * gap } else { 0.0 }
+    let avail = std.f32.max(target.min_width, table_w - fixed_sum - gaps_w)
+    if flex_sum > 0.0 {
+        std.f32.clamp(avail * (target.flex / flex_sum), target.min_width, target.max_width)
+    } else {
+        target.default_width
+    }
+}
+
+priv fn theme_to_key(c: ThemeChoice) -> str {
+    match c {
+        .OmarchySync => "omarchy"
+        .TokyoNight => "tokyo_night"
+        .Catppuccin => "catppuccin"
+        .Gruvbox => "gruvbox"
+        .BloodRed => "blood_red"
+        .FlexokiLight => "flexoki_light"
+    }
+}
+
+priv fn theme_from_key(k: str) -> ThemeChoice {
+    match k.trim().lower() {
+        "tokyo_night" | "tokyonight" => .TokyoNight
+        "catppuccin" => .Catppuccin
+        "gruvbox" => .Gruvbox
+        "blood_red" | "bloodred" => .BloodRed
+        "flexoki_light" | "flexoki" => .FlexokiLight
+        _ => .OmarchySync
+    }
+}
+
+/// Pure serializer producing clean, human-editable TOML for `~/.config/omatop/config.toml`.
+pub fn serialize_app_config(cfg: AppConfig) -> str {
+    let out = "# OmaTop configuration — automatically saved when preferences change.\n\n[general]\n"
+    out.push("theme = \"${theme_to_key(cfg.theme)}\"\n")
+    out.push("refresh_ms = ${cfg.refresh_ms}\n")
+
+    let all_ids: [TableId; 6] = [.Apps, .Tree, .Pids, .Disk, .Network, .Connections]
+    for tid in all_ids {
+        let pref = get_table_pref(cfg.tables, tid)
+        let key = table_id_key(tid)
+        out.push("\n[tables.$key]\n")
+        out.push("columns = [")
+        let first_c = true
+        for sp in table_col_specs(tid) {
+            if sp.required || pref.visible.contains(sp.id) {
+                if !first_c { out.push(", ") }
+                out.push("\"${sp.id}\"")
+                first_c = false
+            }
+        }
+        out.push("]\n")
+
+        let has_w = false
+        for sp in table_col_specs(tid) {
+            if col_custom_width(pref, sp.id).is_some() { has_w = true }
+        }
+        if has_w {
+            out.push("\n[tables.$key.widths]\n")
+            for sp in table_col_specs(tid) {
+                if col_custom_width(pref, sp.id) is .Some(w) {
+                    let wi = std.f32.round(std.f32.clamp(w, sp.min_width, sp.max_width)).to_u64()
+                    out.push("${sp.id} = $wi\n")
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn parse_table_pref_val(id: TableId, tbl: toml.Value) -> TablePref {
+    let pref = default_table_pref(id)
+    if tbl.get_array("columns") is .Some(arr) {
+        let next_vis: Set<str> = Set.new()
+        for sp in table_col_specs(id) {
+            if sp.required { let _ = next_vis.insert(sp.id.clone()) }
+        }
+        for item in arr {
+            if item is .Str(col_name) {
+                if find_col_spec(id, col_name).is_some() {
+                    let _ = next_vis.insert(col_name.clone())
+                }
+            }
+        }
+        pref.visible = move next_vis
+    }
+    if tbl.get_table("widths") is .Some(wt) {
+        for sp in table_col_specs(id) {
+            let w_val: Option<f32> = match wt.get_int(sp.id) {
+                .Some(iv) => .Some(iv.to_f32())
+                .None => match wt.get_float(sp.id) {
+                    .Some(fv) => .Some(fv.to_f32())
+                    .None => .None
+                }
+            }
+            if w_val is .Some(raw_w) {
+                if raw_w.is_finite() && raw_w > 0.0 {
+                    let clamped = std.f32.round(std.f32.clamp(raw_w, sp.min_width, sp.max_width))
+                    let _ = pref.widths.insert(sp.id.clone(), clamped)
+                }
+            }
+        }
+    }
+    pref
+}
+
+/// Pure parser for `~/.config/omatop/config.toml`; falls back safely to defaults on missing/invalid fields.
+pub fn parse_app_config(text: str) -> AppConfig {
+    let cfg = default_app_config()
+    let doc_res = try toml.parse(text)
+    let .Ok(root) = doc_res else { return cfg }
+
+    if root.get_table("general") is .Some(gen) {
+        if gen.get_str("theme") is .Some(tk) {
+            cfg.theme = theme_from_key(tk)
+        }
+        if gen.get_int("refresh_ms") is .Some(ms) {
+            if ms == 1000 || ms == 2000 || ms == 5000 {
+                cfg.refresh_ms = ms.to_u64()
+            }
+        }
+    }
+
+    if root.get_table("tables") is .Some(tbls) {
+        let all_ids: [TableId; 6] = [.Apps, .Tree, .Pids, .Disk, .Network, .Connections]
+        for tid in all_ids {
+            if tbls.get_table(table_id_key(tid)) is .Some(tv) {
+                let parsed = parse_table_pref_val(tid, tv)
+                set_table_pref(mut cfg.tables, tid, move parsed)
+            }
+        }
+    }
+    cfg
+}
+
+priv fn config_dir_and_file() -> Option<(str, str)> needs { std.sys.Env } {
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(xdg) {
+        let tr = xdg.trim()
+        if !tr.is_empty() {
+            return .Some(("$tr/omatop", "$tr/omatop/config.toml"))
+        }
+    }
+    if std.sys.Env.var("HOME") is .Some(home) {
+        let tr = home.trim()
+        if !tr.is_empty() {
+            return .Some(("$tr/.config/omatop", "$tr/.config/omatop/config.toml"))
+        }
+    }
+    .None
+}
+
+/// Load persistent config from `$XDG_CONFIG_HOME/omatop/config.toml` (or `~/.config/omatop/config.toml`).
+pub fn load_app_config() -> AppConfig needs { std.sys.Env, std.sys.Fs } {
+    let .Some((_, file_path)) = config_dir_and_file() else { return default_app_config() }
+    let txt_opt: Option<str> = try std.sys.Fs.read_text(file_path)
+    match txt_opt {
+        .Some(txt) => parse_app_config(txt)
+        .None => default_app_config()
+    }
+}
+
+priv fn ensure_dir(path: str) -> bool needs { std.sys.Fs } {
+    let res = try std.sys.Fs.create_dir(path)
+    match res {
+        .Ok(_) => true
+        .Err(_) => {
+            let st = try std.sys.Fs.lstat(path)
+            st is .Ok(_)
+        }
+    }
+}
+
+/// Atomically persist TOML config to `$XDG_CONFIG_HOME/omatop/config.toml` (creates parent dir if needed).
+pub fn save_app_config_text(toml_text: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let .Some((dir_path, file_path)) = config_dir_and_file() else { return false }
+    if std.sys.Env.var("XDG_CONFIG_HOME").is_none() {
+        if std.sys.Env.var("HOME") is .Some(home) {
+            let cfg_root = "${home.trim()}/.config"
+            if !ensure_dir(cfg_root) { return false }
+        }
+    }
+    if !ensure_dir(dir_path) { return false }
+    let bytes = std.text.into_bytes(toml_text.clone())
+    let res = try std.sys.Fs.write_atomic(file_path, bytes.view_of())
+    res is .Ok(_)
+}

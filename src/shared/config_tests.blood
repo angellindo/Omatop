@@ -1,0 +1,41 @@
+/// Co-located pure tests for TOML config persistence, presets, column toggles, and width clamping.
+namespace omatop
+
+test "app config TOML round-trips theme, refresh interval, table columns, and custom widths" {
+    let cfg = default_app_config()
+    cfg.theme = .Catppuccin
+    cfg.refresh_ms = 1000
+    toggle_table_col(mut cfg.tables, .Apps, "state") // hide State
+    toggle_table_col(mut cfg.tables, .Apps, "pid")   // show optional PID
+    toggle_table_col(mut cfg.tables, .Apps, "name")  // required -> must stay visible!
+    set_table_col_width(mut cfg.tables, .Apps, "origin", 168.4)
+    set_table_col_width(mut cfg.tables, .Connections, "type", 999.0) // clamps to max_width (140)
+    set_table_col_width(mut cfg.tables, .Connections, "scope", 12.0) // clamps to min_width (68)
+
+    let text = serialize_app_config(cfg)
+    let back = parse_app_config(text)
+    assert(back.theme == .Catppuccin)
+    assert(back.refresh_ms == 1000)
+
+    let apps_p = get_table_pref(back.tables, .Apps)
+    assert(col_is_visible(apps_p, "name"))
+    assert(!col_is_visible(apps_p, "state"))
+    assert(col_is_visible(apps_p, "pid"))
+    assert(col_custom_width(apps_p, "origin") == .Some(168.0))
+
+    let conns_p = get_table_pref(back.tables, .Connections)
+    assert(col_custom_width(conns_p, "type") == .Some(140.0))
+    assert(col_custom_width(conns_p, "scope") == .Some(68.0))
+
+    // Double-click reset clears custom width override
+    reset_table_col_width(mut back.tables, .Apps, "origin")
+    assert(col_custom_width(get_table_pref(back.tables, .Apps), "origin").is_none())
+
+    // Presets update visibility cleanly
+    apply_table_preset(mut back.tables, .Pids, .Compact)
+    let pids_c = get_table_pref(back.tables, .Pids)
+    assert(!col_is_visible(pids_c, "virt"))
+    assert(col_is_visible(pids_c, "cpu"))
+    apply_table_preset(mut back.tables, .Pids, .Full)
+    assert(col_is_visible(get_table_pref(back.tables, .Pids), "virt"))
+}

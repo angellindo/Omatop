@@ -46,15 +46,29 @@ priv fn drain_host_work(mut s: Model, mut collector: TelemetryCollector) -> bool
 
     if !s.pending_effects.is_empty() {
         let queue = std.mem.take(mut s.pending_effects)
+        let had_proc_effect = false
         for eff in queue {
-            let res = match eff {
-                .SendSignal { pid, name, sig } => send_process_signal(pid, name, sig)
-                .SetPriority { pid, name, nice } => set_process_priority(pid, name, nice)
-                .CopyClipboard { text } => copy_to_wayland_clipboard(text)
+            match eff {
+                .SaveConfig { toml_text } => {
+                    let _ = save_app_config_text(toml_text)
+                }
+                .SendSignal { pid, name, sig } => {
+                    let res = send_process_signal(pid, name, sig)
+                    push_toast(mut s, res.title, res.detail, if res.ok { .Success } else { .Danger })
+                    had_proc_effect = true
+                }
+                .SetPriority { pid, name, nice } => {
+                    let res = set_process_priority(pid, name, nice)
+                    push_toast(mut s, res.title, res.detail, if res.ok { .Success } else { .Danger })
+                    had_proc_effect = true
+                }
+                .CopyClipboard { text } => {
+                    let res = copy_to_wayland_clipboard(text)
+                    push_toast(mut s, res.title, res.detail, if res.ok { .Success } else { .Danger })
+                }
             }
-            push_toast(mut s, res.title, res.detail, if res.ok { .Success } else { .Danger })
         }
-        s.needs_poll = true
+        if had_proc_effect { s.needs_poll = true }
         changed = true
     }
 
@@ -88,9 +102,12 @@ pub fn main() -> u8 {
         let s = if demo {
             Model.new_demo()
         } else {
+            let cfg = load_app_config()
             let first_snap = collector.sample()
-            let resolved = load_theme(.OmarchySync)
-            Model.from_snapshot(move first_snap, move resolved, true)
+            let resolved = load_theme(cfg.theme)
+            let m = Model.from_snapshot(move first_snap, move resolved, true)
+            apply_loaded_config(mut m, move cfg)
+            m
         }
 
         let r = ui.app.Runner.open<ui.app.Main, Msg>()

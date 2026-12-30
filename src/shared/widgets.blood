@@ -374,3 +374,189 @@ pub fn draw_floating_menu(
         }
     }
 }
+
+/// Excel-style draggable right-edge column resize handle (drag to widen/narrow, double-click to reset).
+priv fn draw_col_resize_handle(
+    s: Model,
+    mut v: ui.View<Msg>,
+    table: TableId,
+    col_id: str,
+    base_w: f32,
+    t: hero.theme.Theme,
+) {
+    let dragging = s.col_drag_active && s.col_drag_table == table && s.col_drag_col == col_id
+    let hit_st = ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(hero.ink(rgba_with_alpha(t.accent, 0.14)))
+        radius: 3.0
+    }
+    let bar_col = if dragging { t.accent } else { rgba_with_alpha(t.border, 0.85) }
+    let bar_st = ui.Style {
+        bg: .Some(hero.ink(bar_col))
+        hover_bg: .Some(hero.ink(t.accent))
+        inherit_hover: true
+        radius: 1.0
+    }
+    v.row("rz", ui.Box { w: .Fixed(8.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(hit_st) }) { mut v =>
+        v.rect("bar", ui.Box { w: .Fixed(if dragging { 2.0 } else { 1.5 }), h: .Fixed(14.0), style: v.style(bar_st) })
+    }
+    let c_drag = col_id.clone()
+    v.on_drag { ev =>
+        match ev.kind {
+            .Start => .Some(.ColResizeStart { table, col: c_drag.clone(), base_w })
+            .Move => .Some(.ColResizeMove { dx: ev.dx })
+            .End => .Some(.ColResizeEnd)
+            .Cancel => .Some(.ColResizeCancel)
+        }
+    }
+    let c_dbl = col_id.clone()
+    v.on_input { move e =>
+        match e.kind {
+            .Down { button: .Left, clicks } => {
+                if clicks >= 2 { .Send(.ResetColWidth { table, col: c_dbl.clone() }) } else { .Pass }
+            }
+            _ => .Pass
+        }
+    }
+}
+
+pub struct HeaderCellSpec {
+    pub table: TableId
+    pub col_id: str
+    pub label: str
+    pub tip: TipId
+    pub right: bool = false
+    pub sort_active: bool = false
+    pub sort_desc: bool = true
+    pub base_w: f32 = 90.0
+}
+
+/// Unified table header cell with optional click-to-sort, hover tooltip strictly on the label,
+/// and an Excel-style draggable right-edge column resize handle (double-click resets width).
+pub fn draw_resizable_header_cell(
+    s: Model,
+    mut v: ui.View<Msg>,
+    key: str,
+    spec: HeaderCellSpec,
+    sort_msg: Option<Msg>,
+    t: hero.theme.Theme,
+) {
+    v.row(key, ui.Box { w: .Fill, gap: 0.0, align: .Center }) { mut v =>
+        let clickable = sort_msg.is_some()
+        let hov_st = if clickable {
+            ui.Style { hover_bg: .Some(hero.ink(t.fill)), radius: 4.0 }
+        } else {
+            ui.Style {}
+        }
+        v.row("hd", ui.Box {
+            w: .Fill
+            gap: 3.0
+            align: .Center
+            justify: if spec.right { .End } else { .Start }
+            pad: ui.Insets { top: 2.0, bottom: 2.0, left: 2.0, right: 3.0 }
+            style: v.style(hov_st)
+        }) { mut v =>
+            if spec.right && spec.sort_active {
+                let ico: hero.theme.IconName = if spec.sort_desc { .ArrowDown } else { .ArrowUp }
+                hero.hero_icon(mut v, "sa", ico, 11.0, t.accent, "")
+            }
+            v.row("lbl", ui.Box { w: .Hug, align: .Center }) { mut v =>
+                hero.text(
+                    mut v,
+                    "t",
+                    spec.label,
+                    t,
+                    hero.Text {
+                        size: t.font_xs
+                        face: ui.FACE_MEDIUM
+                        muted: !spec.sort_active
+                        color: if spec.sort_active { .Some(t.accent) } else { .None }
+                    },
+                )
+            }
+            hero.hover_target(mut v, s.active_tip == .Some(spec.tip)) { e => .HoverTip { tip: spec.tip, event: e } }
+            if !spec.right && spec.sort_active {
+                let ico: hero.theme.IconName = if spec.sort_desc { .ArrowDown } else { .ArrowUp }
+                hero.hero_icon(mut v, "sa", ico, 11.0, t.accent, "")
+            }
+        }
+        if sort_msg is .Some(msg) {
+            v.on_input { move e =>
+                match e.kind {
+                    .Down { button: .Left, .. } => .Send(msg.clone())
+                    _ => .Pass
+                }
+            }
+        }
+        draw_col_resize_handle(s, mut v, spec.table, spec.col_id, spec.base_w, t)
+    }
+}
+
+/// Compact contextual `Columns` button placed in every table toolbar (Option C hybrid).
+pub fn draw_columns_selector_trigger(s: Model, mut v: ui.View<Msg>, table: TableId, t: hero.theme.Theme) {
+    let open = s.overlay == .ColumnsMenu && s.columns_menu_table == table
+    let owner = v.scope_id().child("cols_btn").child("action")
+    hero.button_with_target(
+        mut v,
+        "cols_btn",
+        "Columns",
+        t,
+        hero.Button {
+            variant: if open { .Secondary } else { .Outline }
+            size: .Sm
+            icon: .Some(.Columns2)
+            icon_only: true
+            expanded: open
+        },
+        .OpenColumnsMenu { table, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), owner },
+    ) { mut v =>
+        v.on_input { move e =>
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(.OpenColumnsMenu { table, rect: e.rect, owner })
+                _ => .Pass
+            }
+        }
+    }
+    hero.hover_target(mut v, s.active_tip == .Some(.ColumnsMenuBtn)) { e => .HoverTip { tip: .ColumnsMenuBtn, event: e } }
+}
+
+/// Root-mounted contextual `Columns` floating menu using the unified concentric menu component.
+pub fn draw_columns_popover(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let tid = s.columns_menu_table
+    let pref = get_table_pref(s.table_configs, tid)
+    let specs = table_col_specs(tid)
+    let items: Vec<MenuItem> = []
+    for i in 0..specs.len() {
+        let sp = specs[i]
+        if sp.required { continue }
+        let vis = col_is_visible(pref, sp.id)
+        let hint = if col_custom_width(pref, sp.id) is .Some(w) { "${w.to_u64()}px" } else { "" }
+        items.push(MenuItem {
+            key: "col_$i"
+            label: sp.label.clone()
+            hint
+            icon: if vis { .Some(.Check) } else { .None }
+            tone: if vis { .Active } else { .Normal }
+            press: .ToggleTableCol { table: tid, col: sp.id.clone() }
+        })
+    }
+    items.push(MenuItem {
+        key: "reset_tbl"
+        label: "Reset columns & widths"
+        icon: .Some(.RotateCcw)
+        divider_before: true
+        press: .ResetTableConfig { table: tid }
+    })
+    draw_floating_menu(
+        mut v,
+        "columns_menu",
+        s.columns_menu_rect,
+        244.0,
+        "Visible columns",
+        table_id_label(tid),
+        items.view_of(),
+        t,
+        .CloseOverlay,
+    )
+}

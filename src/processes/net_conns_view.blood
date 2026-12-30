@@ -146,53 +146,6 @@ priv fn proto_color(proto: str, t: hero.theme.Theme) -> hero.core.RgbaColor {
     }
 }
 
-priv fn draw_conn_sort_header(
-    s: Model,
-    mut v: ui.View<Msg>,
-    key: str,
-    label: str,
-    col: ConnSortKey,
-    tip: TipId,
-    right: bool,
-    t: hero.theme.Theme,
-) {
-    let active = s.conn_sort.key == col
-    let hov_st = ui.Style { hover_bg: .Some(hero.ink(t.fill)), radius: 4.0 }
-    v.row(key, ui.Box {
-        w: .Fill
-        gap: 3.0
-        align: .Center
-        justify: if right { .End } else { .Start }
-        pad: ui.Insets { top: 2.0, bottom: 2.0, left: 2.0, right: 2.0 }
-        style: v.style(hov_st)
-    }) { mut v =>
-        if right && active {
-            let ico: hero.theme.IconName = if s.conn_sort.desc { .ArrowDown } else { .ArrowUp }
-            hero.hero_icon(mut v, "sa", ico, 11.0, t.accent, "")
-        }
-        v.row("lbl", ui.Box { w: .Hug, align: .Center }) { mut v =>
-            hero.text(
-                mut v,
-                "t",
-                label,
-                t,
-                hero.Text { size: t.font_xs, face: ui.FACE_MEDIUM, muted: !active, color: if active { .Some(t.accent) } else { .None } },
-            )
-        }
-        hero.hover_target(mut v, s.active_tip == .Some(tip)) { e => .HoverTip { tip, event: e } }
-        if !right && active {
-            let ico: hero.theme.IconName = if s.conn_sort.desc { .ArrowDown } else { .ArrowUp }
-            hero.hero_icon(mut v, "sa", ico, 11.0, t.accent, "")
-        }
-    }
-    v.on_input { move e =>
-        match e.kind {
-            .Down { button: .Left, .. } => .Send(.SortNetConns { key: col })
-            _ => .Pass
-        }
-    }
-}
-
 priv fn draw_conn_service_cell(mut v: ui.View<Msg>, service: str, t: hero.theme.Theme) {
     v.row("svc_c", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
         if !service.is_empty() {
@@ -272,58 +225,48 @@ priv fn draw_conn_owner_cell(mut v: ui.View<Msg>, c: NetConnEntry, t: hero.theme
     }
 }
 
-/// Render the `Connections` table header and virtualized rows inside the `Network` tab card.
+/// Render the `Connections` table header and virtualized rows with dynamic visible & resizable columns.
 pub fn draw_net_conns_table(
     s: Model,
     mut v: ui.View<Msg>,
     conns: [NetConnEntry],
+    table_w: f32,
     list_h: f32,
     t: hero.theme.Theme,
-    wide: bool,
 ) {
     let head_st = ui.Style { bg: .Some(hero.ink(t.surface)), border: .Some(hero.ink(t.border)), border_w: 1.0 }
-    if wide {
-        let tr: [ui.GridTrack; 10] = [
-            ui.GridTrack.Fixed { pt: 62.0 },
-            ui.GridTrack.Fixed { pt: 70.0 },
-            ui.GridTrack.Fixed { pt: 86.0 },
-            ui.GridTrack.Fr { n: 1.0 },
-            ui.GridTrack.Fr { n: 1.65 },
-            ui.GridTrack.Fixed { pt: 54.0 },
-            ui.GridTrack.Fixed { pt: 74.0 },
-            ui.GridTrack.Fixed { pt: 72.0 },
-            ui.GridTrack.Fixed { pt: 68.0 },
-            ui.GridTrack.Fixed { pt: 28.0 }
-        ]
-        v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
-            draw_conn_sort_header(s, mut v, "h_pr", "Proto", .Proto, .ColProto, false, t)
-            draw_conn_sort_header(s, mut v, "h_sv", "Type", .Service, .ColService, false, t)
-            draw_conn_sort_header(s, mut v, "h_sc", "Scope", .Scope, .ColScope, false, t)
-            draw_conn_sort_header(s, mut v, "h_ow", "Process", .Process, .TabPids, false, t)
-            draw_conn_sort_header(s, mut v, "h_rm", "Remote", .Remote, .ColRemote, false, t)
-            tip_text_label(s, mut v, "h_lc", "Local", .ColLocal, t, false)
-            draw_conn_sort_header(s, mut v, "h_st", "State", .State, .ColNetConns, false, t)
-            draw_conn_sort_header(s, mut v, "h_rx", "Down", .Rx, .ColNetRx, true, t)
-            draw_conn_sort_header(s, mut v, "h_tx", "Up", .Tx, .ColNetTx, true, t)
-            v.spacer("h_act", .Fill, .Hug)
+    let pref = get_table_pref(s.table_configs, .Connections)
+    let (cols, tracks) = build_table_tracks(.Connections, pref, 28.0)
+
+    v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 14.0, bottom: 6.0 }, style: v.style(head_st) }, tracks.view_of()) { mut v =>
+        for cid in cols {
+            let base_w = estimate_col_width(.Connections, pref, cid, table_w, 6.0, 28.0)
+            let (lbl, tip, right, sort_opt): (str, TipId, bool, Option<ConnSortKey>) = match cid {
+                "proto" => ("Proto", .ColProto, false, .Some(.Proto))
+                "type" => ("Type", .ColService, false, .Some(.Service))
+                "scope" => ("Scope", .ColScope, false, .Some(.Scope))
+                "process" => ("Process", .TabPids, false, .Some(.Process))
+                "remote" => ("Remote", .ColRemote, false, .Some(.Remote))
+                "local" => ("Local", .ColLocal, false, .None)
+                "state" => ("State", .ColNetConns, false, .Some(.State))
+                "rx" => ("Down", .ColNetRx, true, .Some(.Rx))
+                "tx" => ("Up", .ColNetTx, true, .Some(.Tx))
+                _ => (cid.clone(), .TabNetConns, false, .None)
+            }
+            let (sort_active, sort_msg): (bool, Option<Msg>) = match sort_opt {
+                .Some(sk) => (s.conn_sort.key == sk, .Some(.SortNetConns { key: sk }))
+                .None => (false, .None)
+            }
+            draw_resizable_header_cell(
+                s,
+                mut v,
+                "h_$cid",
+                HeaderCellSpec { table: .Connections, col_id: cid.clone(), label: lbl, tip, right, sort_active, sort_desc: s.conn_sort.desc, base_w },
+                sort_msg,
+                t,
+            )
         }
-    } else {
-        let tr: [ui.GridTrack; 6] = [
-            ui.GridTrack.Fixed { pt: 58.0 },
-            ui.GridTrack.Fixed { pt: 66.0 },
-            ui.GridTrack.Fixed { pt: 82.0 },
-            ui.GridTrack.Fr { n: 1.0 },
-            ui.GridTrack.Fr { n: 1.65 },
-            ui.GridTrack.Fixed { pt: 28.0 }
-        ]
-        v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
-            draw_conn_sort_header(s, mut v, "h_pr", "Proto", .Proto, .ColProto, false, t)
-            draw_conn_sort_header(s, mut v, "h_sv", "Type", .Service, .ColService, false, t)
-            draw_conn_sort_header(s, mut v, "h_sc", "Scope", .Scope, .ColScope, false, t)
-            draw_conn_sort_header(s, mut v, "h_ow", "Process", .Process, .TabPids, false, t)
-            draw_conn_sort_header(s, mut v, "h_rm", "Remote", .Remote, .ColRemote, false, t)
-            v.spacer("h_act", .Fill, .Hug)
-        }
+        v.spacer("h_act", .Fill, .Hug)
     }
 
     let total = conns.len()
@@ -354,63 +297,34 @@ pub fn draw_net_conns_table(
                 let tx_txt = if c.has_bytes { fmt_rate_mbs(c.tx_mbs) } else { "—" }
 
                 v.col_ix(c.id, ui.Box { w: .Fill, h: .Fixed(stride), style: v.style(st) }) { mut v =>
-                    if wide {
-                        let tr: [ui.GridTrack; 10] = [
-                            ui.GridTrack.Fixed { pt: 62.0 },
-                            ui.GridTrack.Fixed { pt: 70.0 },
-                            ui.GridTrack.Fixed { pt: 86.0 },
-                            ui.GridTrack.Fr { n: 1.0 },
-                            ui.GridTrack.Fr { n: 1.65 },
-                            ui.GridTrack.Fixed { pt: 54.0 },
-                            ui.GridTrack.Fixed { pt: 74.0 },
-                            ui.GridTrack.Fixed { pt: 72.0 },
-                            ui.GridTrack.Fixed { pt: 68.0 },
-                            ui.GridTrack.Fixed { pt: 28.0 }
-                        ]
-                        v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tr) { mut v =>
-                            v.row("prc", ui.Box { w: .Fill, h: .Fill, gap: 5.0, align: .Center }) { mut v =>
-                                swatch_dot(mut v, "d", pcol, 6.0, true)
-                                hero.text(mut v, "p", c.proto, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, color: .Some(pcol) })
-                            }
-                            draw_conn_service_cell(mut v, c.service, t)
-                            draw_conn_scope_cell(mut v, c.scope, t)
-                            draw_conn_owner_cell(mut v, c, t)
-                            draw_conn_remote_cell(mut v, c, t)
-                            v.row("lcc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
-                                hero.text(mut v, "lc", loc_txt, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
-                            }
-                            draw_conn_state_cell(mut v, c.state, t)
-                            v.row("rxc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "rx", rx_txt, !c.has_bytes, t) }
-                            v.row("txc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "tx", tx_txt, !c.has_bytes, t) }
-                            if c.pid > 0 {
-                                draw_row_menu_trigger(s, mut v, c.pid, t)
-                            } else {
-                                v.spacer("no_act", .Fill, .Hug)
+                    v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tracks.view_of()) { mut v =>
+                        for cid in cols {
+                            match cid {
+                                "proto" => {
+                                    v.row("prc", ui.Box { w: .Fill, h: .Fill, gap: 5.0, align: .Center }) { mut v =>
+                                        swatch_dot(mut v, "d", pcol, 6.0, true)
+                                        hero.text(mut v, "p", c.proto, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, color: .Some(pcol) })
+                                    }
+                                }
+                                "type" => draw_conn_service_cell(mut v, c.service, t)
+                                "scope" => draw_conn_scope_cell(mut v, c.scope, t)
+                                "process" => draw_conn_owner_cell(mut v, c, t)
+                                "remote" => draw_conn_remote_cell(mut v, c, t)
+                                "local" => {
+                                    v.row("lcc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                                        hero.text(mut v, "lc", loc_txt, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                                    }
+                                }
+                                "state" => draw_conn_state_cell(mut v, c.state, t)
+                                "rx" => { v.row("rxc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "rx", rx_txt, !c.has_bytes, t) } }
+                                "tx" => { v.row("txc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "tx", tx_txt, !c.has_bytes, t) } }
+                                _ => v.spacer("sp_$cid", .Fill, .Hug)
                             }
                         }
-                    } else {
-                        let tr: [ui.GridTrack; 6] = [
-                            ui.GridTrack.Fixed { pt: 58.0 },
-                            ui.GridTrack.Fixed { pt: 66.0 },
-                            ui.GridTrack.Fixed { pt: 82.0 },
-                            ui.GridTrack.Fr { n: 1.0 },
-                            ui.GridTrack.Fr { n: 1.65 },
-                            ui.GridTrack.Fixed { pt: 28.0 }
-                        ]
-                        v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tr) { mut v =>
-                            v.row("prc", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
-                                swatch_dot(mut v, "d", pcol, 6.0, true)
-                                hero.text(mut v, "p", c.proto, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, color: .Some(pcol) })
-                            }
-                            draw_conn_service_cell(mut v, c.service, t)
-                            draw_conn_scope_cell(mut v, c.scope, t)
-                            draw_conn_owner_cell(mut v, c, t)
-                            draw_conn_remote_cell(mut v, c, t)
-                            if c.pid > 0 {
-                                draw_row_menu_trigger(s, mut v, c.pid, t)
-                            } else {
-                                v.spacer("no_act", .Fill, .Hug)
-                            }
+                        if c.pid > 0 {
+                            draw_row_menu_trigger(s, mut v, c.pid, t)
+                        } else {
+                            v.spacer("no_act", .Fill, .Hug)
                         }
                     }
                 }

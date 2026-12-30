@@ -97,7 +97,6 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
     }
 
     let wide_tb = v.width() >= 980.0
-    let wide_tbl = v.width() >= 840.0
     let wide_hero = v.width() >= 720.0
     let mode_idx: u64 = match s.net_tab_mode {
         .Apps => 0
@@ -180,6 +179,8 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
         }
 
         hero.card(mut v, "net_tbl_card", t, hero.Card { padding: 12.0, gap: 8.0 }) { mut v =>
+            let active_tid: TableId = if is_conns_mode { .Connections } else { .Network }
+            let table_w = std.f32.max(400.0, v.width() - 48.0)
             let tbl_title = if is_conns_mode { "Network connections" } else { "Per-process network usage" }
             let tbl_tip = if is_conns_mode { TipId.TabNetConns } else { TipId.TabNet }
             let tbl_cnt = if is_conns_mode { "${conns.len()} of ${s.snapshot.net_conns.len()}" } else { "${items.len()} of ${src.len()}" }
@@ -199,6 +200,7 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
                     }
                     v.spacer("sp", .Fill, .Hug)
                     draw_origin_selector_trigger(s, mut v, t)
+                    draw_columns_selector_trigger(s, mut v, active_tid, t)
                     hero.search_field(mut v, "nt_search", search_ph, s.search_query, t, hero.Input { width: .Fixed(176.0), size: .Sm }) { move q => .SearchProc { query: move q } }
                 }
             } else {
@@ -208,6 +210,7 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
                         hero.text(mut v, "nt_cnt", tbl_cnt, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                         v.spacer("sp", .Fill, .Hug)
                         draw_origin_selector_trigger(s, mut v, t)
+                        draw_columns_selector_trigger(s, mut v, active_tid, t)
                         hero.search_field(mut v, "nt_search", "Filter...", s.search_query, t, hero.Input { width: .Fixed(148.0), size: .Sm }) { move q => .SearchProc { query: move q } }
                     }
                     v.row("r2", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
@@ -225,51 +228,37 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
             let head_st = ui.Style { bg: .Some(hero.ink(t.surface)), border: .Some(hero.ink(t.border)), border_w: 1.0 }
             v.col("net_frame", ui.Box { w: .Fill, style: v.style(frame_st) }) { mut v =>
                 if is_conns_mode {
-                    draw_net_conns_table(s, mut v, conns.view_of(), list_h, t, wide_tbl)
+                    draw_net_conns_table(s, mut v, conns.view_of(), table_w, list_h, t)
                 } else {
-                    if wide_tbl {
-                        let tr: [ui.GridTrack; 8] = [
-                            ui.GridTrack.Fr { n: 1.9 },
-                            ui.GridTrack.Fixed { pt: 108.0 },
-                            ui.GridTrack.Fixed { pt: 98.0 },
-                            ui.GridTrack.Fixed { pt: 90.0 },
-                            ui.GridTrack.Fixed { pt: 76.0 },
-                            ui.GridTrack.Fixed { pt: 56.0 },
-                            ui.GridTrack.Fixed { pt: 86.0 },
-                            ui.GridTrack.Fixed { pt: 34.0 }
-                        ]
-                        v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
-                            let nm_lbl = if s.net_tab_mode == .Apps { "Application" } else { "Process" }
-                            draw_sortable_header(s, mut v, "h_nm", nm_lbl, s.net_sort, .Name, .TabApps, false, t, .SortNetProcs { key: .Name })
-                            draw_sortable_header(s, mut v, "h_og", "Origin", s.net_sort, .Origin, .ColOrigin, false, t, .SortNetProcs { key: .Origin })
-                            draw_sortable_header(s, mut v, "h_rx", "Download", s.net_sort, .NetRx, .ColNetRx, true, t, .SortNetProcs { key: .NetRx })
-                            draw_sortable_header(s, mut v, "h_tx", "Upload", s.net_sort, .NetTx, .ColNetTx, true, t, .SortNetProcs { key: .NetTx })
-                            draw_sortable_header(s, mut v, "h_tt", "Total Net", s.net_sort, .NetTotal, .ColNetTotal, true, t, .SortNetProcs { key: .NetTotal })
-                            draw_sortable_header(s, mut v, "h_cn", "Conns", s.net_sort, .NetConns, .ColNetConns, true, t, .SortNetProcs { key: .NetConns })
-                            draw_sortable_header(s, mut v, "h_st", "State", s.net_sort, .State, .ColState, false, t, .SortNetProcs { key: .State })
-                            v.spacer("h_act", .Fill, .Hug)
+                    let pref = get_table_pref(s.table_configs, .Network)
+                    let (cols, tracks) = build_table_tracks(.Network, pref, 34.0)
+                    v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 14.0, bottom: 6.0 }, style: v.style(head_st) }, tracks.view_of()) { mut v =>
+                        for cid in cols {
+                            let base_w = estimate_col_width(.Network, pref, cid, table_w, 6.0, 34.0)
+                            let (lbl, tip, right, sk): (str, TipId, bool, ProcSortKey) = match cid {
+                                "name" => (if s.net_tab_mode == .Apps { "Application" } else { "Process" }, .TabApps, false, .Name)
+                                "origin" => ("Origin", .ColOrigin, false, .Origin)
+                                "pid" => ("PID", .ColPid, true, .Pid)
+                                "rx" => ("Download", .ColNetRx, true, .NetRx)
+                                "tx" => ("Upload", .ColNetTx, true, .NetTx)
+                                "total" => ("Total Net", .ColNetTotal, true, .NetTotal)
+                                "conns" => ("Conns", .ColNetConns, true, .NetConns)
+                                "state" => ("State", .ColState, false, .State)
+                                _ => (cid.clone(), .TabNet, false, .Name)
+                            }
+                            draw_resizable_header_cell(
+                                s,
+                                mut v,
+                                "h_$cid",
+                                HeaderCellSpec { table: .Network, col_id: cid.clone(), label: lbl, tip, right, sort_active: s.net_sort.key == sk, sort_desc: s.net_sort.desc, base_w },
+                                .Some(.SortNetProcs { key: sk }),
+                                t,
+                            )
                         }
-                    } else {
-                        let tr: [ui.GridTrack; 6] = [
-                            ui.GridTrack.Fr { n: 1.9 },
-                            ui.GridTrack.Fixed { pt: 96.0 },
-                            ui.GridTrack.Fixed { pt: 78.0 },
-                            ui.GridTrack.Fixed { pt: 78.0 },
-                            ui.GridTrack.Fixed { pt: 52.0 },
-                            ui.GridTrack.Fixed { pt: 34.0 }
-                        ]
-                        v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 7.0, left: 10.0, right: 14.0, bottom: 7.0 }, style: v.style(head_st) }, tr) { mut v =>
-                            let nm_lbl = if s.net_tab_mode == .Apps { "Application" } else { "Process" }
-                            draw_sortable_header(s, mut v, "h_nm", nm_lbl, s.net_sort, .Name, .TabApps, false, t, .SortNetProcs { key: .Name })
-                            draw_sortable_header(s, mut v, "h_og", "Origin", s.net_sort, .Origin, .ColOrigin, false, t, .SortNetProcs { key: .Origin })
-                            draw_sortable_header(s, mut v, "h_rx", "Download", s.net_sort, .NetRx, .ColNetRx, true, t, .SortNetProcs { key: .NetRx })
-                            draw_sortable_header(s, mut v, "h_tx", "Upload", s.net_sort, .NetTx, .ColNetTx, true, t, .SortNetProcs { key: .NetTx })
-                            draw_sortable_header(s, mut v, "h_cn", "Conns", s.net_sort, .NetConns, .ColNetConns, true, t, .SortNetProcs { key: .NetConns })
-                            v.spacer("h_act", .Fill, .Hug)
-                        }
+                        v.spacer("h_act", .Fill, .Hug)
                     }
 
-                    draw_virtual_net_rows(s, mut v, items.view_of(), list_h, max_rx, max_tx, t, wide_tbl)
+                    draw_virtual_net_rows(s, mut v, items.view_of(), cols.view_of(), tracks.view_of(), list_h, max_rx, max_tx, t)
                 }
             }
 
@@ -288,11 +277,12 @@ priv fn draw_virtual_net_rows(
     s: Model,
     mut v: ui.View<Msg>,
     items: [ProcEntry],
+    cols: [str],
+    tracks: [ui.GridTrack],
     list_h: f32,
     max_rx: f64,
     max_tx: f64,
     t: hero.theme.Theme,
-    wide: bool,
 ) {
     let total = items.len()
     if total == 0 {
@@ -326,54 +316,28 @@ priv fn draw_virtual_net_rows(
                 let tx_frac = if p.net_readable { (p.net_tx_mbs / max_tx).to_f32() } else { 0.0 }
 
                 v.col_ix(p.pid, ui.Box { w: .Fill, h: .Fixed(stride), style: v.style(st) }) { mut v =>
-                    if wide {
-                        let tr: [ui.GridTrack; 8] = [
-                            ui.GridTrack.Fr { n: 1.9 },
-                            ui.GridTrack.Fixed { pt: 108.0 },
-                            ui.GridTrack.Fixed { pt: 98.0 },
-                            ui.GridTrack.Fixed { pt: 90.0 },
-                            ui.GridTrack.Fixed { pt: 76.0 },
-                            ui.GridTrack.Fixed { pt: 56.0 },
-                            ui.GridTrack.Fixed { pt: 86.0 },
-                            ui.GridTrack.Fixed { pt: 34.0 }
-                        ]
-                        v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tr) { mut v =>
-                            v.row("nc", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                                hero.link(mut v, "nm", p.name, .Default, false, t, inspect_msg.clone())
-                                if !p.net_proto.is_empty() {
-                                    hero.text(mut v, "pr", p.net_proto, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                    v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tracks) { mut v =>
+                        for cid in cols {
+                            match cid {
+                                "name" => {
+                                    v.row("nc", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                                        hero.link(mut v, "nm", p.name, .Default, false, t, inspect_msg.clone())
+                                        if !p.net_proto.is_empty() {
+                                            hero.text(mut v, "pr", p.net_proto, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                                        }
+                                    }
                                 }
+                                "origin" => draw_origin_cell(mut v, p, t)
+                                "pid" => { v.row("pc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "pid", "${p.pid}", true, t) } }
+                                "rx" => { v.row("rxc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => num_with_bar(mut v, "rx", rx_txt, rx_frac, rx_col, t) } }
+                                "tx" => { v.row("txc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => num_with_bar(mut v, "tx", tx_txt, tx_frac, tx_col, t) } }
+                                "total" => { v.row("tc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "tt", tt_txt, !p.net_readable, t) } }
+                                "conns" => { v.row("cc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "cn", cn_txt, true, t) } }
+                                "state" => draw_state_cell(mut v, p.state, t)
+                                _ => v.spacer("sp_$cid", .Fill, .Hug)
                             }
-                            draw_origin_cell(mut v, p, t)
-                            v.row("rxc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => num_with_bar(mut v, "rx", rx_txt, rx_frac, rx_col, t) }
-                            v.row("txc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => num_with_bar(mut v, "tx", tx_txt, tx_frac, tx_col, t) }
-                            v.row("tc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "tt", tt_txt, !p.net_readable, t) }
-                            v.row("cc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "cn", cn_txt, true, t) }
-                            draw_state_cell(mut v, p.state, t)
-                            draw_row_menu_trigger(s, mut v, p.pid, t)
                         }
-                    } else {
-                        let tr: [ui.GridTrack; 6] = [
-                            ui.GridTrack.Fr { n: 1.9 },
-                            ui.GridTrack.Fixed { pt: 96.0 },
-                            ui.GridTrack.Fixed { pt: 78.0 },
-                            ui.GridTrack.Fixed { pt: 78.0 },
-                            ui.GridTrack.Fixed { pt: 52.0 },
-                            ui.GridTrack.Fixed { pt: 34.0 }
-                        ]
-                        v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tr) { mut v =>
-                            v.row("nc", ui.Box { w: .Fill, h: .Fill, gap: 5.0, align: .Center }) { mut v =>
-                                hero.link(mut v, "nm", p.name, .Default, false, t, inspect_msg.clone())
-                                if !p.net_proto.is_empty() {
-                                    hero.text(mut v, "pr", p.net_proto, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
-                                }
-                            }
-                            draw_origin_cell(mut v, p, t)
-                            v.row("rxc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => num_with_bar(mut v, "rx", rx_txt, rx_frac, rx_col, t) }
-                            v.row("txc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => num_with_bar(mut v, "tx", tx_txt, tx_frac, tx_col, t) }
-                            v.row("cc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => tabular_num(mut v, "cn", cn_txt, true, t) }
-                            draw_row_menu_trigger(s, mut v, p.pid, t)
-                        }
+                        draw_row_menu_trigger(s, mut v, p.pid, t)
                     }
                 }
                 v.on_input { move e =>

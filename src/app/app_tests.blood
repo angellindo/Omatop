@@ -82,6 +82,21 @@ test "app state transitions: views, drawers, priority modal, confirmation dialog
     assert(m.active_tip == .Some(.LoadAvg))
     update_model(mut m, .HoverTip { tip: .LoadAvg, event: .Leave }, mut cmds)
     assert(m.active_tip.is_none())
+
+    // Table column visibility, Excel-style drag resize, double-click reset, and Settings Tables tab
+    update_model(mut m, .OpenColumnsMenu { table: .Connections, rect: ui.Rect.new(900.0, 200.0, 32.0, 28.0), owner: ui.Id.none() }, mut cmds)
+    assert(m.overlay == .ColumnsMenu)
+    assert(m.columns_menu_table == .Connections)
+    update_model(mut m, .ToggleTableCol { table: .Connections, col: "local" }, mut cmds)
+    assert(!col_is_visible(get_table_pref(m.table_configs, .Connections), "local"))
+    update_model(mut m, .ColResizeStart { table: .Connections, col: "type", base_w: 70.0 }, mut cmds)
+    update_model(mut m, .ColResizeMove { dx: 34.0 }, mut cmds)
+    update_model(mut m, .ColResizeEnd, mut cmds)
+    assert(col_custom_width(get_table_pref(m.table_configs, .Connections), "type") == .Some(104.0))
+    update_model(mut m, .ResetColWidth { table: .Connections, col: "type" }, mut cmds)
+    assert(col_custom_width(get_table_pref(m.table_configs, .Connections), "type").is_none())
+    update_model(mut m, .ResetAllTables, mut cmds)
+    assert(col_is_visible(get_table_pref(m.table_configs, .Connections), "local"))
 }
 
 test "native UI harness renders responsive split, Processes tab, Tree view, Popovers, and Drawers" {
@@ -98,6 +113,13 @@ test "native UI harness renders responsive split, Processes tab, Tree view, Popo
     update_model(mut h.model, .OpenRowMenu { pid: 4120, rect: ui.Rect.new(1380.0, 420.0, 28.0, 28.0), owner: ui.Id.none() }, mut cmds)
     h.redraw()
     assert(h.model.overlay == .RowMenu)
+    update_model(mut h.model, .OpenColumnsMenu { table: .Apps, rect: ui.Rect.new(1200.0, 110.0, 32.0, 28.0), owner: ui.Id.none() }, mut cmds)
+    h.redraw()
+    assert(h.model.overlay == .ColumnsMenu)
+    update_model(mut h.model, .OpenOverlay { kind: .Settings, owner: ui.Id.none() }, mut cmds)
+    update_model(mut h.model, .SelectSettingsTab { nav: hero.Navigation { index: 1, target: ui.Id.none(), from_key: false } }, mut cmds)
+    h.redraw()
+    assert(h.model.overlay == .Settings && h.model.settings_tab == .Tables)
     update_model(mut h.model, .OpenOverlay { kind: .BatteryDrawer, owner: ui.Id.none() }, mut cmds)
     h.redraw()
     assert(h.model.overlay == .BatteryDrawer)

@@ -30,6 +30,12 @@ pub enum ProcTab {
 }
 
 @derive(Copy, Eq, Hash, Show)
+pub enum SettingsTab {
+    General
+    Tables
+}
+
+@derive(Copy, Eq, Hash, Show)
 pub enum OverlayKind {
     None
     Settings
@@ -40,6 +46,7 @@ pub enum OverlayKind {
     ConfirmDialog
     RowMenu
     OriginFilterMenu
+    ColumnsMenu
 }
 
 @derive(Copy, Eq, Hash, Show)
@@ -63,6 +70,7 @@ pub enum PendingHostEffect {
     SendSignal { pid: u64, name: str, sig: ProcessSignal }
     SetPriority { pid: u64, name: str, nice: i32 }
     CopyClipboard { text: str }
+    SaveConfig { toml_text: str }
 }
 
 pub enum Msg {
@@ -79,6 +87,18 @@ pub enum Msg {
     SelectTheme { choice: ThemeChoice }
     SelectThemeIndex { nav: hero.Navigation }
     SetRefreshMs { ms: u64 }
+    SelectSettingsTab { nav: hero.Navigation }
+    SelectSettingsTable { nav: hero.Navigation }
+    OpenColumnsMenu { table: TableId, rect: ui.Rect, owner: ui.Id }
+    ToggleTableCol { table: TableId, col: str }
+    ApplyTablePreset { table: TableId, preset: TablePreset }
+    ResetTableConfig { table: TableId }
+    ResetAllTables
+    ColResizeStart { table: TableId, col: str, base_w: f32 }
+    ColResizeMove { dx: f32 }
+    ColResizeEnd
+    ColResizeCancel
+    ResetColWidth { table: TableId, col: str }
     SelectProcTab { nav: hero.Navigation }
     ToggleTreeTab
     SortProcs { key: ProcSortKey }
@@ -174,6 +194,16 @@ pub struct Model {
     pub row_menu_pid: u64 = 0
     pub row_menu_rect: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
     pub origin_menu_rect: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    pub columns_menu_table: TableId = .Apps
+    pub columns_menu_rect: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    pub settings_tab: SettingsTab = .General
+    pub settings_table: TableId = .Apps
+    pub table_configs: TableConfigs = default_table_configs()
+    pub col_drag_active: bool = false
+    pub col_drag_table: TableId = .Apps
+    pub col_drag_col: str = ""
+    pub col_drag_base_w: f32 = 100.0
+    pub col_drag_had_custom: bool = false
 
     pub confirm_kind: ConfirmKind = .Close
     pub confirm_pid: u64 = 0
@@ -590,6 +620,23 @@ pub fn Model.new_demo() -> Model {
     m
 }
 
+/// Apply persisted `~/.config/omatop/config.toml` values onto a newly initialized Model.
+pub fn apply_loaded_config(mut s: Model, move cfg: AppConfig) {
+    s.theme_choice = cfg.theme
+    s.refresh_ms = cfg.refresh_ms
+    s.table_configs = move cfg.tables
+}
+
+priv fn enqueue_save_config(mut s: Model) {
+    if !s.host_mode { return }
+    let cfg = AppConfig {
+        theme: s.theme_choice
+        refresh_ms: s.refresh_ms
+        tables: s.table_configs.clone()
+    }
+    s.pending_effects.push(.SaveConfig { toml_text: serialize_app_config(cfg) })
+}
+
 priv fn open_overlay(mut s: Model, kind: OverlayKind, owner: ui.Id, mut cmds: ui.Cmds<Msg>) {
     s.overlay = kind
     s.active_tip = .None
@@ -708,6 +755,7 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.theme_label = res.label
                 rebuild_all_charts(mut s)
             }
+            enqueue_save_config(mut s)
         }
         .SelectThemeIndex { nav } => {
             let choice = theme_choice_from_index(nav.index)
@@ -721,8 +769,84 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 rebuild_all_charts(mut s)
             }
             if nav.from_key { cmds.focus(nav.target) }
+            enqueue_save_config(mut s)
         }
-        .SetRefreshMs { ms } => s.refresh_ms = ms
+        .SetRefreshMs { ms } => {
+            s.refresh_ms = ms
+            enqueue_save_config(mut s)
+        }
+        .SelectSettingsTab { nav } => {
+            s.settings_tab = if nav.index == 1 { .Tables } else { .General }
+            if nav.from_key { cmds.focus(nav.target) }
+        }
+        .SelectSettingsTable { nav } => {
+            s.settings_table = table_id_from_index(nav.index)
+            if nav.from_key { cmds.focus(nav.target) }
+        }
+        .OpenColumnsMenu { table, rect, owner } => {
+            if s.overlay == .ColumnsMenu && s.columns_menu_table == table {
+                close_overlay(mut s, mut cmds)
+            } else {
+                s.columns_menu_table = table
+                if rect.w > 0.0 || rect.h > 0.0 {
+                    s.columns_menu_rect = rect
+                }
+                open_overlay(mut s, .ColumnsMenu, owner, mut cmds)
+            }
+        }
+        .ToggleTableCol { table, col } => {
+            toggle_table_col(mut s.table_configs, table, col)
+            enqueue_save_config(mut s)
+        }
+        .ApplyTablePreset { table, preset } => {
+            apply_table_preset(mut s.table_configs, table, preset)
+            enqueue_save_config(mut s)
+        }
+        .ResetTableConfig { table } => {
+            set_table_pref(mut s.table_configs, table, default_table_pref(table))
+            if s.overlay == .ColumnsMenu {
+                close_overlay(mut s, mut cmds)
+            }
+            enqueue_save_config(mut s)
+        }
+        .ResetAllTables => {
+            s.table_configs = default_table_configs()
+            enqueue_save_config(mut s)
+        }
+        .ColResizeStart { table, col, base_w } => {
+            let pref = get_table_pref(s.table_configs, table)
+            s.col_drag_active = true
+            s.col_drag_table = table
+            s.col_drag_col = col.clone()
+            s.col_drag_had_custom = col_custom_width(pref, col).is_some()
+            s.col_drag_base_w = col_custom_width(pref, col) ?? base_w
+        }
+        .ColResizeMove { dx } => {
+            if s.col_drag_active {
+                let target_w = s.col_drag_base_w + dx
+                set_table_col_width(mut s.table_configs, s.col_drag_table, s.col_drag_col, target_w)
+            }
+        }
+        .ColResizeEnd => {
+            if s.col_drag_active {
+                s.col_drag_active = false
+                enqueue_save_config(mut s)
+            }
+        }
+        .ColResizeCancel => {
+            if s.col_drag_active {
+                if s.col_drag_had_custom {
+                    set_table_col_width(mut s.table_configs, s.col_drag_table, s.col_drag_col, s.col_drag_base_w)
+                } else {
+                    reset_table_col_width(mut s.table_configs, s.col_drag_table, s.col_drag_col)
+                }
+                s.col_drag_active = false
+            }
+        }
+        .ResetColWidth { table, col } => {
+            reset_table_col_width(mut s.table_configs, table, col)
+            enqueue_save_config(mut s)
+        }
         .SelectProcTab { nav } => {
             s.proc_tab = match nav.index { 1 => .Tree, 2 => .Pids, _ => .Apps }
             s.apps_scroll = 0.0

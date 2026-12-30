@@ -1,5 +1,5 @@
-/// Settings modal (`hero.modal`): native `hero.radio_group` for Omarchy theme sync / palettes,
-/// and compact refresh cadence controls.
+/// Settings modal (`hero.modal`) with `General` (Omarchy theme + refresh cadence) and
+/// `Tables` (per-table column visibility, quick presets, and reset controls for all 6 tables).
 namespace omatop
 
 priv fn theme_choice_index(c: ThemeChoice) -> u64 {
@@ -13,9 +13,7 @@ priv fn theme_choice_index(c: ThemeChoice) -> u64 {
     }
 }
 
-pub fn draw_settings_modal(s: Model, mut v: ui.View<Msg>) {
-    let t = s.theme
-    let mw = std.f32.min(430.0, std.f32.max(300.0, v.width() - 32.0))
+priv fn draw_settings_general(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme) {
     let theme_items: [hero.Item; 6] = [
         hero.Item { key: "omarchy", label: theme_choice_label(.OmarchySync) },
         hero.Item { key: "tokyo", label: theme_choice_label(.TokyoNight) },
@@ -23,6 +21,89 @@ pub fn draw_settings_modal(s: Model, mut v: ui.View<Msg>) {
         hero.Item { key: "gruvbox", label: theme_choice_label(.Gruvbox) },
         hero.Item { key: "blood", label: theme_choice_label(.BloodRed) },
         hero.Item { key: "flexoki", label: theme_choice_label(.FlexokiLight) }
+    ]
+
+    hero.description(mut v, "th_d", "Color theme (Auto mode syncs live with Omarchy 4.0 / 3.x colors.toml):", t)
+    hero.radio_group(
+        mut v,
+        "theme_rg",
+        theme_items,
+        theme_choice_index(s.theme_choice),
+        t,
+        hero.Choice {},
+    ) { nav => .SelectThemeIndex { nav } }
+
+    hero.separator(mut v, "sep", .Horizontal, t)
+    hero.description(mut v, "rf_d", "Sensor and process refresh interval:", t)
+    v.row("rf_row", ui.Box { gap: 8.0 }) { mut v =>
+        hero.toggle_button(mut v, "r1", "1.0 s", s.refresh_ms == 1000, t, hero.Button { size: .Sm }, .SetRefreshMs { ms: 1000 })
+        hero.toggle_button(mut v, "r2", "2.0 s", s.refresh_ms == 2000, t, hero.Button { size: .Sm }, .SetRefreshMs { ms: 2000 })
+        hero.toggle_button(mut v, "r5", "5.0 s", s.refresh_ms == 5000, t, hero.Button { size: .Sm }, .SetRefreshMs { ms: 5000 })
+    }
+    hero.text(mut v, "cfg_path", "Saved automatically to ~/.config/omatop/config.toml", t, hero.Text { size: t.font_xs, muted: true })
+}
+
+priv fn draw_settings_tables(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme) {
+    let tid = s.settings_table
+    let pref = get_table_pref(s.table_configs, tid)
+    let specs = table_col_specs(tid)
+    let tbl_items: [hero.Item; 6] = [
+        hero.Item { key: "apps", label: "Apps" },
+        hero.Item { key: "tree", label: "Tree" },
+        hero.Item { key: "pids", label: "PIDs" },
+        hero.Item { key: "disk", label: "Disk" },
+        hero.Item { key: "net", label: "Net" },
+        hero.Item { key: "conns", label: "Conns" }
+    ]
+
+    hero.description(mut v, "tb_d", "Choose visible columns per table. Drag any column border to resize, or double-click a border to reset.", t)
+    hero.tabs(mut v, "st_tbl_pick", tbl_items, table_id_index(tid), t, hero.Tabs { size: .Sm }) { nav => .SelectSettingsTable { nav } }
+
+    v.row("presets", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        hero.text(mut v, "pl", "Preset:", t, hero.Text { size: t.font_xs, muted: true })
+        hero.button(mut v, "p_cmp", "Compact", t, hero.Button { variant: .Outline, size: .Sm }, .ApplyTablePreset { table: tid, preset: .Compact })
+        hero.button(mut v, "p_def", "Default", t, hero.Button { variant: .Outline, size: .Sm }, .ApplyTablePreset { table: tid, preset: .Default })
+        hero.button(mut v, "p_ful", "Full", t, hero.Button { variant: .Outline, size: .Sm }, .ApplyTablePreset { table: tid, preset: .Full })
+        v.spacer("sp", .Fill, .Hug)
+        hero.button(mut v, "p_rst", "Reset widths", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.RotateCcw) }, .ResetTableConfig { table: tid })
+    }
+
+    let two: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]
+    v.col("cols_box", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
+        v.grid("cols_grid", ui.Box { w: .Fill, gap: 8.0 }, two) { mut v =>
+            for i in 0..specs.len() {
+                let sp = specs[i]
+                let checked = sp.required || col_is_visible(pref, sp.id)
+                let lbl = if sp.required {
+                    "${sp.label} (fixed)"
+                } else if col_custom_width(pref, sp.id) is .Some(w) {
+                    "${sp.label} (${w.to_u64()}px)"
+                } else {
+                    sp.label.clone()
+                }
+                v.row_ix(i, ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    hero.checkbox(
+                        mut v,
+                        "cb",
+                        lbl,
+                        checked,
+                        t,
+                        hero.Choice { disabled: sp.required },
+                        .ToggleTableCol { table: tid, col: sp.id.clone() },
+                    )
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_settings_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let mw = std.f32.min(500.0, std.f32.max(320.0, v.width() - 32.0))
+    let st_idx: u64 = if s.settings_tab == .Tables { 1 } else { 0 }
+    let st_items: [hero.Item; 2] = [
+        hero.Item { key: "general", label: "General" },
+        hero.Item { key: "tables", label: "Tables" }
     ]
 
     hero.modal(
@@ -33,25 +114,18 @@ pub fn draw_settings_modal(s: Model, mut v: ui.View<Msg>) {
         hero.Panel { width: mw, header_icon: .Some(.Settings) },
         .CloseOverlay,
     ) { mut v =>
-        hero.description(mut v, "th_d", "Color theme (Auto mode syncs live with Omarchy 4.0 / 3.x colors.toml):", t)
-        hero.radio_group(
-            mut v,
-            "theme_rg",
-            theme_items,
-            theme_choice_index(s.theme_choice),
-            t,
-            hero.Choice {},
-        ) { nav => .SelectThemeIndex { nav } }
+        hero.tabs(mut v, "st_tabs", st_items, st_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectSettingsTab { nav } }
 
-        hero.separator(mut v, "sep", .Horizontal, t)
-        hero.description(mut v, "rf_d", "Sensor and process refresh interval:", t)
-        v.row("rf_row", ui.Box { gap: 8.0 }) { mut v =>
-            hero.toggle_button(mut v, "r1", "1.0 s", s.refresh_ms == 1000, t, hero.Button { size: .Sm }, .SetRefreshMs { ms: 1000 })
-            hero.toggle_button(mut v, "r2", "2.0 s", s.refresh_ms == 2000, t, hero.Button { size: .Sm }, .SetRefreshMs { ms: 2000 })
-            hero.toggle_button(mut v, "r5", "5.0 s", s.refresh_ms == 5000, t, hero.Button { size: .Sm }, .SetRefreshMs { ms: 5000 })
+        if s.settings_tab == .Tables {
+            draw_settings_tables(s, mut v, t)
+        } else {
+            draw_settings_general(s, mut v, t)
         }
 
         hero.card_footer(mut v) { mut v =>
+            if s.settings_tab == .Tables {
+                hero.button(mut v, "rst_all", "Reset all tables", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.RotateCcw) }, .ResetAllTables)
+            }
             v.spacer("sp", .Fill, .Hug)
             hero.button(mut v, "done", "Done", t, hero.Button {}, .CloseOverlay)
         }

@@ -180,6 +180,7 @@ priv fn draw_overlay_stack(s: Model, mut v: ui.View<Msg>) {
         .Settings => draw_settings_modal(s, mut v)
         .RowMenu => draw_row_action_menu(s, mut v)
         .OriginFilterMenu => draw_origin_filter_popover(s, mut v)
+        .ColumnsMenu => draw_columns_popover(s, mut v)
         .None => ()
     }
     if s.active_tip is .Some(tip_id) {

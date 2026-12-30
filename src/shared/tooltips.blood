@@ -51,6 +51,7 @@ pub enum TipId {
     ColShr
     ColNice
     ColActions
+    ColumnsMenuBtn
     TabDisk
     TabNet
     ColDiskRead
@@ -138,6 +139,7 @@ pub fn tip_text(id: TipId) -> str {
         .ColShr => "Shared Memory (SHR): libraries shared in RAM across multiple processes without duplication."
         .ColNice => "Priority (Nice / NI): ranges from -20 (highest priority) to +19 (background). Lower number = higher priority."
         .ColActions => "Actions Menu: inspect details, adjust priority (Nice), pause, close, or force kill a process."
+        .ColumnsMenuBtn => "Visible Columns: choose which columns to display in this table. Drag column borders to resize, or double-click a border to reset."
         .TabDisk => "Per-Process Disk I/O: shows which applications and processes are actively reading from or writing to storage."
         .TabNet => "Network & Connections: live traffic per app, per PID, and every outbound connection leaving this machine across TCP, UDP, RAW, MPTCP, and SCTP."
         .ColDiskRead => "Read/s: physical storage read rate per second for this process."

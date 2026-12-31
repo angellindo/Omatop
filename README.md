@@ -1,85 +1,70 @@
 # OmaTop
 
-> Monitor visual de sistema modernizado tipo `btop` para **Omarchy**, escrito en **[Blood](https://blood-lang.org/)** (`0.0.25`) + **[BloodHeroUI](https://github.com/Porabuild/BloodHeroUI)** (`v0.2.0`), diseñado para ser legible por cualquier usuario de Linux.
+> Modernized visual `btop` for **Omarchy** (Arch Linux + Hyprland), built natively in **[Blood](https://blood-lang.org/)** (`0.0.25`) + **[BloodHeroUI](https://github.com/Porabuild/BloodHeroUI)** (`v0.2.0`). 100% local, zero outbound network traffic, GPU-rendered on Wayland/Vulkan, and readable for Linux beginners through concise conceptual tooltips.
 
-## Características principales
+## Key Features
 
-* **Interfaz GPU nativa (Vulkan / Wayland / X11):** sin Electron, sin WebView y sin GTK, renderizada directamente con Blood `pkg/ui` + BloodHeroUI `v0.2.0` (`hero.area_chart`, `hero.sparkline`, `hero.drawer`, `hero.modal`, `hero.alert_dialog`, `hero.dropdown`, `hero.table`, `hero.tooltip`).
-* **Tooltips educativos concisos en todos los títulos y etiquetas técnicas:** explican en lenguaje claro **qué es** cada concepto (`Load Average`, `iowait`, `Caché y Buffers`, `Swap/zram`, `VRAM/GTT`, `IOPS`, `RX/TX`, `PID`, `RES/VIRT/SHR`, `Nice`, `R/S/T/D/Z`, sensores de batería) sin repetir valores numéricos ni saturar la pantalla.
-* **Sincronización nativa con temas de Omarchy:** lee automáticamente `~/.local/state/omarchy/current/theme/colors.toml` (**Omarchy 4.0 Quattro**) con fallback a `~/.config/omarchy/current/theme/colors.toml` (**Omarchy 3.x**), más 5 presets incluidos (`Tokyo Night`, `Catppuccin Mocha`, `Gruvbox Dark`, `BloodRed`, `Flexoki Light`) dentro de **`⚙ Configuración`**.
-* **CPU en vivo + Historial de 10 minutos:** gráfica apilada nativa (`Apps`, `Sistema`, `Espera disco`) con switch `En vivo / Historial 10m` en la esquina superior derecha y desglose por núcleo.
-* **Memoria pensada para humanos:** prioriza **RAM Disponible** en lugar de asustar con el uso de Caché/Buffers, con desglose de Apps, Caché, Libre y Swap/zram.
-* **GPU segura para laptops + Disco + Red:** detecta GPUs sin despertar dGPUs NVIDIA suspendidas (`runtime_status == suspended`), y lista discos físicos (MB/s, IOPS, % activo) e interfaces de red (`RX`/`TX`).
-* **Todos los ventiladores y sensores térmicos (`/sys/class/hwmon`):** descubrimiento dinámico de todos los ventiladores (`RPM`) y todas las sondas de temperatura del hardware.
-* **Panel lateral `hero.drawer` de Batería y Energía (descubrimiento total):** muestra todas las mediciones reales disponibles combinando `/sys/class/power_supply/`, `/sys/class/hwmon/`, `/sys/class/powercap/` (RAPL) y **UPower** (opcional) — carga, autonomía, Wh/Ah, umbrales inicio/fin de carga, gráfica de consumo en Watts, dominios de potencia, salud/desgaste, ciclos, perfil ACPI, `charge_type`, voltaje, corriente, $T_{BAT}$, $T_{JUNC}$, USB-C PD y periféricos Bluetooth/HID.
-* **Gestión de procesos clara y segura:**
-  * Pestañas **`Apps (cgroup)`**, **`Árbol (Parent)`** (jerarquía padre → hijo colapsable) y **`Todos los PIDs`**.
-  * **Panel lateral deslizable (`hero.drawer`)** al hacer clic en cualquier fila (0 px ocupados arriba de la tabla): historial CPU del proceso, **Proceso padre (`PPID`) clicable**, comando completo, hilos y disco E/S.
-  * **Menú de acciones unificado (`Acciones · ⋯`)** con **Modal de Prioridad (`Nice` `-20..+19`)** y **confirmación obligatoria (`hero.alert_dialog`)** al **Cerrar (`SIGTERM`)**, **Pausar (`SIGSTOP`)** o **Forzar cierre (`SIGKILL`)**, con alerta especial para procesos críticos del sistema (`root` / `Hyprland` / `systemd`).
+- **Native GPU UI (Vulkan / Wayland):** No Electron, no WebView, and no GTK — rendered natively with Blood `pkg/ui` + BloodHeroUI `v0.2.0` (`hero.area_chart`, `hero.sparkline`, `hero.drawer`, `hero.modal`, `hero.alert_dialog`, `hero.tabs`, `hero.popover`, `hero.tooltip`, and custom virtualized tables).
+- **100% Local / Zero Outbound Traffic:** OmaTop never opens outbound network sockets, emits telemetry, performs DNS lookups, or checks for updates. All connection labeling uses strictly local data (`ss`, `/etc/hosts`, static prefixes) — verifiable live in **Network → Connections**.
+- **Educational English Tooltips on Every Title & Technical Label:** Concise 1–2 sentence conceptual explanations (`Load Average`, `iowait`, `Cache & Buffers`, `Swap/zram`, `VRAM/GTT`, `IOPS`, `RX/TX`, `Energy`, `P-Cores / E-Cores`, `Scope`, `Nice`, process & service states) without repeating live numbers.
+- **Native Omarchy Theme Sync + 5 Built-in Presets:** Automatically watches `~/.local/state/omarchy/current/theme/colors.toml` (**Omarchy 4.0 Quattro**) with fallback to `~/.config/omarchy/current/theme/colors.toml` (**Omarchy 3.x**), plus `Tokyo Night`, `Catppuccin Mocha`, `Gruvbox Dark`, `BloodRed`, and `Flexoki Light` in **Settings → General**.
+- **5 Dedicated Views (plus Wide Split Layout `>= 1400pt`):**
+  - **Summary:** CPU stacked area chart (`Apps (user)`, `System (sys)`, `Disk (iowait)`, optional `Background (nice)`) with **Live / 10m History** rewind slider, gap-aware `Reading<T>` metrics, hybrid **P-Cores / E-Cores** topology, human-first **Available RAM** + Swap/zram, independent **Disk**, **GPU** (suspend-safe), and **Network** cards, **Fans & Temperatures** (dynamic `/sys/class/hwmon` discovery + `View all` drawer), and **Top processes**.
+  - **Processes (`Apps` / `Tree` / `PIDs`):** Virtualized cgroup app grouping, collapsible parent → child tree, origin filter popover, instant search, optional `Energy` column, customizable & Excel-style drag-resizable columns persisted in `~/.config/omatop/config.toml`, slide-over **Process Details** drawer (CPU sparkline, clickable parent PID, sockets, copy command), **Change priority (`Nice` `-20..+19`)** modal, and `hero.alert_dialog`-confirmed **Pause/Resume**, **Close (`SIGTERM`)**, and **Force kill (`SIGKILL`)** guarded by immutable `(pid, start_time)` verification.
+  - **Disk:** Live Read/Write chart, **Storage & Mounts** (`df -kPT` with Omarchy Btrfs subvolume deduplication), and per-process physical disk I/O (`By App` / `By PID`).
+  - **Network:** Live RX/TX chart, physical + secondary/virtual NIC disclosure, per-process `By App` / `By PID` traffic, and live **Connections** table (`TCP`, `UDP`, `RAW`, `MPTCP`, `SCTP`, 4-tier scope badges, `Outbound only`, zero DNS).
+  - **Services:** Lazy-polled **Systemd Services** (User & System) and **Startup Apps** (Hyprland `autostart.lua`/`.conf`, XDG autostart, enabled user units), `journalctl -n 40` log drawer with Copy logs, strictly read-only System units, and confirmation-guarded `--user` Start/Stop/Restart actions.
+- **Battery & Power Drawer + Top Energy Consumers:** Dynamic discovery across `/sys/class/power_supply/*`, RAPL `powercap`, ACPI `platform_profile`, hwmon, and cached `upower -d` peripherals, plus estimated **Top Energy Consumers**.
+- **System Info Drawer & Opt-in Self-Monitor:** Clickable bottom status bar (`hostname · uptime · compositor`) opens a one-time **System Info** inventory with `Copy specs` (`wl-copy`), alongside an opt-in **Self-Monitor** HUD (`Settings → General`, off by default) showing OmaTop's own CPU %, RSS, and poll time.
+- **Laptop-First Performance:** Suspend-safe `iGPU-first` Vulkan startup (suppresses unused EGL/Gallium/LLVM probing on Vulkan hosts so discrete GPUs stay asleep and RSS stays lean) and strict lazy polling for `ss`, `systemctl`, `df`, and `upower`.
 
----
+## Keyboard Shortcuts
 
-## Estructura del proyecto (Vertical Slices + tests co-localizados)
+- `/` — Jump to `Processes`
+- `t` — Toggle `Tree` view
+- `h` — Toggle CPU `10m History`
+- `b` — Open `Battery & Power` drawer
+- `,` — Open `Settings`
 
-```text
-├── AGENTS.md                  # Guía concisa para agentes de IA (comandos, reglas, invariantes)
-├── package.blood              # Manifiesto Blood 0.0.25 + BloodHeroUI v0.2.0 + toml
-├── package.lock               # Grafo de dependencias verificado
-├── docs/
-│   └── design-prototype.html  # Prototipo visual interactivo de referencia
-├── packaging/
-│   ├── omatop.desktop         # Lanzador de escritorio para Omarchy
-│   ├── hyprland.lua           # Regla de ventana flotante (Omarchy 4.0 Quattro)
-│   └── hyprland.conf          # Regla de ventana flotante (Omarchy 3.x)
-└── src/
-    ├── main.blood             # Loop de ventana nativa GPU + efectos de host Linux
-    ├── app/                   # Orquestación global: collector, state, demo_fixture, shell, settings_modal, app_tests
-    ├── cpu/                   # Slice CPU: collector (/proc/stat, cpufreq), view (hero.area_chart), cpu_tests
-    ├── memory/                # Slice Memoria: collector (/proc/meminfo), view, memory_tests
-    ├── hardware/              # Slice Hardware: gpu_disk_net (DRM suspend-safe), hwmon (todos los fans/temps), view
-    ├── battery/               # Slice Batería/Energía: collector (power_supply/RAPL/UPower), drawer, battery_tests
-    ├── processes/             # Slice Procesos: collector (cgroups/árbol), control (kill/renice), table_view, overlays, processes_tests
-    └── shared/                # Utilidades compartidas: format, fs_helpers, theme (+ theme_tests), tooltips
-```
+## Requirements & Building on Arch / Omarchy
 
----
-
-## Requisitos y compilación en Linux / Omarchy (Arch)
-
-### 1. Instalar Blood (`0.0.25`)
+### 1. Install Blood (`0.0.25`)
 ```sh
 curl -fsSL https://blood-lang.org/install.sh | sh
 export PATH="$HOME/.blood/bin:$PATH"
 blood --version
 ```
 
-### 2. Dependencias nativas de GUI en Arch / Omarchy
+### 2. Native Build & Runtime Dependencies
 ```sh
-sudo pacman -S --needed clang lld wayland libxkbcommon freetype2 harfbuzz fontconfig vulkan-icd-loader vulkan-tools
+sudo pacman -S --needed clang lld wayland libxkbcommon freetype2 harfbuzz fontconfig vulkan-icd-loader vulkan-tools git wl-clipboard iproute2
 ```
-Instala **`wgpu-native` v29.0.1.1** ([releases](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1)) en `/usr/local/include/webgpu/` y `/usr/local/lib/libwgpu_native.so` (ver [guía de Linux de BloodHeroUI](https://github.com/Porabuild/BloodHeroUI/blob/v0.2.0/docs/platforms.md)).
+Install **`wgpu-native` v29.0.1.1** ([releases](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1)) into `/usr/local/include/webgpu/` and `/usr/local/lib/libwgpu_native.so` (see [BloodHeroUI Linux setup](https://github.com/Porabuild/BloodHeroUI/blob/v0.2.0/docs/platforms.md)). `upower` is optional for Bluetooth/wireless peripheral batteries.
 
-### 3. Verificar, probar y compilar
+### 3. Verify, Test & Build
+Keep `BLOOD_DB` outside the git checkout:
 ```sh
-export BLOOD_DB="$HOME/.cache/omatop-blood-store"
+export BLOOD_DB="${TMPDIR:-/tmp}/omatop-store"
 blood pkg fetch
 blood load .
-blood check
+blood check --all-errors
 blood lint
-blood test --engine vm
+blood test                   # Full native suite (use `blood test --engine vm` on headless hosts)
 blood build omatop.main -o omatop
-./omatop
+./omatop                     # Live system telemetry (`./omatop --demo` for sample fixture)
 ```
 
-### 4. Integración con Omarchy / Hyprland
+### 4. Omarchy / Hyprland Integration
 ```sh
 install -Dm755 omatop ~/.local/bin/omatop
 install -Dm644 packaging/omatop.desktop ~/.local/share/applications/omatop.desktop
 ```
-Copia la regla de ventana flotante desde `packaging/hyprland.lua` (Omarchy 4.0) o `packaging/hyprland.conf` (Omarchy 3.x).
+Copy the floating window rule from [packaging/hyprland.lua](packaging/hyprland.lua) (Omarchy 4.0) or [packaging/hyprland.conf](packaging/hyprland.conf) (Omarchy 3.x).
 
----
+## Architecture & Interactive Prototypes
 
-## Prototipo visual interactivo
-
-Puedes abrir [docs/design-prototype.html](docs/design-prototype.html) directamente en cualquier navegador para explorar el diseño, los tooltips, los temas de Omarchy, los drawers de Proceso y Batería, la vista en Árbol y los modales sin compilar nada.
+- Detailed vertical-slice architecture, data sources, and contributor references live in [docs/references/architecture.md](docs/references/architecture.md) and [docs/references/commands-and-testing.md](docs/references/commands-and-testing.md).
+- Interactive HTML design prototypes (open directly in any browser):
+  - [docs/phase-2/index.html](docs/phase-2/index.html) — Energy Attribution, P/E-Cores & Self-Monitor
+  - [docs/phase-3/index.html](docs/phase-3/index.html) — Storage & Mounts, System Info & Services
+  - [docs/phase-4/index.html](docs/phase-4/index.html) — Lazy Polling & iGPU-First Vulkan Startup

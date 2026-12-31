@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>HU-4.1 — Lazy Polling (ss + upower Cache)</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #16161e; --surface: #1f2335; --surface-2: #181a25; --surface-3: #292e42;
+    --fill-hover: rgba(192,202,245,0.12); --border: #333a54; --border-soft: rgba(192,202,245,0.10);
+    --fg: #c0caf5; --fg-strong: #e2e8ff; --muted: #8b95bf;
+    --accent: #7aa2f7; --accent-soft: rgba(122,162,247,0.17); --accent-border: rgba(122,162,247,0.45); --accent-text: #a4c2ff;
+    --success: #9ece6a; --success-soft: rgba(158,206,106,0.16); --success-text: #b2e080;
+    --warning: #e0af68; --warning-soft: rgba(224,175,104,0.17); --warning-text: #f0c885;
+    --danger: #f7768e; --danger-soft: rgba(247,118,142,0.18); --danger-text: #ff9aac;
+    --shadow: 0 8px 26px rgba(0,0,0,0.4); --radius: 6px;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      color-scheme: light;
+      --bg: #eceae0; --surface: #ffffff; --surface-2: #f2f0e5; --surface-3: #e6e4d9;
+      --fill-hover: rgba(16,15,15,0.09); --border: #cecbb8; --border-soft: #e2dfd0;
+      --fg: #100f0f; --fg-strong: #100f0f; --muted: #575653;
+      --accent: #205ea6; --accent-soft: rgba(32,94,166,0.12); --accent-border: rgba(32,94,166,0.42); --accent-text: #1a4f8c;
+      --success: #4f7919; --success-soft: rgba(79,121,25,0.13); --success-text: #3d6010;
+      --warning: #ad8301; --warning-soft: rgba(173,131,1,0.14); --warning-text: #856300;
+      --danger: #af3029; --danger-soft: rgba(175,48,41,0.13); --danger-text: #8f231d;
+      --shadow: 0 8px 22px rgba(16,15,15,0.12);
+    }
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #eceae0; --surface: #ffffff; --surface-2: #f2f0e5; --surface-3: #e6e4d9;
+    --fill-hover: rgba(16,15,15,0.09); --border: #cecbb8; --border-soft: #e2dfd0;
+    --fg: #100f0f; --fg-strong: #100f0f; --muted: #575653;
+    --accent: #205ea6; --accent-soft: rgba(32,94,166,0.12); --accent-border: rgba(32,94,166,0.42); --accent-text: #1a4f8c;
+    --success: #4f7919; --success-soft: rgba(79,121,25,0.13); --success-text: #3d6010;
+    --warning: #ad8301; --warning-soft: rgba(173,131,1,0.14); --warning-text: #856300;
+    --danger: #af3029; --danger-soft: rgba(175,48,41,0.13); --danger-text: #8f231d;
+    --shadow: 0 8px 22px rgba(16,15,15,0.12);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 13px; line-height: 1.48; }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 18px 16px 36px; }
+  .story-hd { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 13px 15px; margin-bottom: 14px; }
+  .story-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .eyebrow { font-family: var(--mono); font-size: 11px; color: var(--success-text); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+  h1 { margin: 3px 0 4px; font-size: 16px; color: var(--fg-strong); }
+  .lead { margin: 0; font-size: 12.2px; color: var(--muted); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--border-soft); }
+  .btn { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); border-radius: 5px; padding: 4px 9px; font-size: 11.5px; cursor: pointer; font-family: var(--sans); font-weight: 500; }
+  .btn:hover { background: var(--fill-hover); color: var(--fg-strong); }
+  .btn.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); font-weight: 600; }
+  .back-link { color: var(--accent-text); text-decoration: none; font-size: 12px; font-family: var(--mono); }
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 13px; display: flex; flex-direction: column; gap: 9px; box-shadow: var(--shadow); }
+  .inset { background: var(--surface-2); border-radius: var(--radius); padding: 9px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .kv { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11.8px; }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+  .strong { color: var(--fg-strong); font-weight: 600; }
+  .chip { display: inline-flex; font-family: var(--mono); font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 5px; }
+  .c-ok { background: var(--success-soft); color: var(--success-text); }
+  .c-warn { background: var(--warning-soft); color: var(--warning-text); }
+  .c-err { background: var(--danger-soft); color: var(--danger-text); }
+  .c-acc { background: var(--accent-soft); color: var(--accent-text); }
+  code { font-family: var(--mono); font-size: 11px; background: var(--surface-2); padding: 1px 4px; border-radius: 3px; color: var(--fg); }
+  ul { margin: 0; padding-left: 17px; font-size: 12px; color: var(--muted); }
+  li { margin-bottom: 4px; }
+  @media (max-width: 740px) { .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="story-hd">
+    <div class="story-top">
+      <div>
+        <div class="eyebrow">Fase 4 · Historia HU-4.1 · Optimización de Motor (0 cambios visuales)</div>
+        <h1>Lazy Polling de <code>ss</code> y Caché de <code>upower</code></h1>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <a class="back-link" href="index.html">← Índice Fase 4</a>
+        <button class="btn" id="theme-btn" onclick="toggleTheme()">☾ Tokyo Night</button>
+      </div>
+    </div>
+    <p class="lead">Elimina forks innecesarios en cada tick de 2 s cuando el usuario no está viendo el tab <code>Network</code> ni inspeccionando sockets en <code>ProcDrawer</code>, y cachea <code>upower</code> cada ~15 s (igual que <code>df</code>). Verificable en vivo con <code>Self-Monitor</code>.</p>
+    <div class="controls">
+      <span class="mono muted" style="font-size:10.5px;">TAB ACTIVO</span>
+      <button class="btn active" id="t-sum" onclick="render('sum')">Summary / Processes / Disk</button>
+      <button class="btn" id="t-net" onclick="render('net')">Network Tab activo</button>
+      <button class="btn" id="t-drw" onclick="render('drw')">ProcDrawer abierto</button>
+    </div>
+  </header>
+
+  <section class="grid2">
+    <div class="card">
+      <div class="kv"><span class="strong">Antes (hoy en cada tick de 2 s)</span><span class="chip c-err" id="b-forks">2–3 forks/tick</span></div>
+      <div class="inset">
+        <div class="kv"><span><code>ss -tuwMSinpaH</code></span><span class="chip c-err">Siempre corre (cada 2 s)</span></div>
+        <div class="kv"><span><code>upower -e</code> + <code>-i</code></span><span class="chip c-warn">Siempre corre (cada 2 s)</span></div>
+        <div class="kv"><span><code>df -kPT</code></span><span class="chip c-ok">Cacheado (cada 30 s)</span></div>
+        <div class="kv"><span><code>systemctl</code></span><span class="chip c-ok">Lazy (solo en Services)</span></div>
+      </div>
+      <div class="kv"><span class="muted">Self-Monitor estimado (Summary)</span><span class="mono strong">~14–28 ms/poll · ~1.1% CPU</span></div>
+    </div>
+
+    <div class="card">
+      <div class="kv"><span class="strong">Después (HU-4.1)</span><span class="chip c-ok" id="a-forks">0 forks/tick</span></div>
+      <div class="inset" id="after-box"></div>
+      <div class="kv"><span class="muted">Self-Monitor estimado</span><span class="mono strong" style="color:var(--success-text);" id="a-perf">~3–6 ms/poll · &lt;0.5% CPU</span></div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-top:12px;">
+    <div class="strong">Alcance exacto de HU-4.1</div>
+    <ul>
+      <li>Añade <code>PollScope</code> (<code>include_net_sockets: bool</code>) a <code>TelemetryCollector.sample()</code> — <code>true</code> solo cuando <code>main_view == .Network</code>, <code>overlay == .ProcDrawer</code> o el usuario acaba de saltar a <code>Network</code> (<code>JumpToNetwork</code> dispara <code>needs_poll = true</code>).</li>
+      <li>Cachea periféricos <code>UPower</code> en <code>PowerTracker</code> cada 8 polls (~16 s) o al abrir <code>BatteryDrawer</code>, evitando múltiples forks de <code>upower -i</code> cada 2 s.</li>
+      <li><strong>0 cambios visuales:</strong> todas las pantallas y tablas se ven idénticas; al cambiar a <code>Network</code> los sockets se refrescan al instante.</li>
+    </ul>
+  </section>
+</div>
+<script>
+const STATES = {
+  sum: {
+    forks: "0 forks/tick", perf: "~3–6 ms/poll · <0.5% CPU",
+    rows: [
+      ["ss -tuwMSinpaH", "Omitido (lazy)", "c-ok"],
+      ["upower -e / -i", "Cacheado (~16 s)", "c-ok"],
+      ["/proc/* + /sys/*", "Lectura directa sin fork", "c-acc"]
+    ]
+  },
+  net: {
+    forks: "1 fork/tick (ss)", perf: "~7–11 ms/poll · en vivo",
+    rows: [
+      ["ss -tuwMSinpaH", "Activo (tab Network visible)", "c-acc"],
+      ["upower -e / -i", "Cacheado (~16 s)", "c-ok"],
+      ["/proc/* + /sys/*", "Lectura directa sin fork", "c-acc"]
+    ]
+  },
+  drw: {
+    forks: "1 fork/tick (ss)", perf: "~7–11 ms/poll · sockets frescos",
+    rows: [
+      ["ss -tuwMSinpaH", "Activo (ProcDrawer abierto)", "c-acc"],
+      ["upower -e / -i", "Cacheado (~16 s)", "c-ok"],
+      ["/proc/* + /sys/*", "Lectura directa sin fork", "c-acc"]
+    ]
+  }
+};
+function render(k) {
+  ["sum","net","drw"].forEach(x => document.getElementById("t-" + x).classList.toggle("active", x === k));
+  const d = STATES[k];
+  document.getElementById("a-forks").textContent = d.forks;
+  document.getElementById("a-perf").textContent = d.perf;
+  document.getElementById("after-box").innerHTML = d.rows.map(r => `<div class="kv"><span><code>${r[0]}</code></span><span class="chip ${r[2]}">${r[1]}</span></div>`).join("");
+}
+function getTheme() { const f = document.documentElement.getAttribute("data-theme"); if (f) return f; return window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; }
+function toggleTheme() { const n = getTheme() === "light" ? "dark" : "light"; document.documentElement.setAttribute("data-theme", n); try { localStorage.setItem("omatop-p4-theme", n); } catch (_) {} document.getElementById("theme-btn").textContent = n === "light" ? "☀ Flexoki Light" : "☾ Tokyo Night"; }
+(function init() { try { const s = localStorage.getItem("omatop-p4-theme"); if (s) document.documentElement.setAttribute("data-theme", s); } catch (_) {} document.getElementById("theme-btn").textContent = getTheme() === "light" ? "☀ Flexoki Light" : "☾ Tokyo Night"; render("sum"); })();
+</script>
+</body>
+</html>

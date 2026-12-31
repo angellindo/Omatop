@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OmaTop — Fase 4: Prototipos Interactivos (HU-4.1 a HU-4.3)</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #16161e; --app-bg: #1a1b26; --surface: #1f2335; --surface-2: #181a25; --surface-3: #292e42;
+    --fill-hover: rgba(192,202,245,0.12); --border: #333a54; --border-soft: rgba(192,202,245,0.10);
+    --fg: #c0caf5; --fg-strong: #e2e8ff; --muted: #8b95bf;
+    --accent: #7aa2f7; --accent-soft: rgba(122,162,247,0.17); --accent-border: rgba(122,162,247,0.45); --accent-text: #a4c2ff;
+    --success: #9ece6a; --success-soft: rgba(158,206,106,0.16); --success-text: #b2e080;
+    --warning: #e0af68; --warning-soft: rgba(224,175,104,0.17); --warning-text: #f0c885;
+    --danger: #f7768e; --danger-soft: rgba(247,118,142,0.18); --danger-text: #ff9aac;
+    --shadow: 0 8px 24px rgba(0,0,0,0.38); --radius: 6px;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      color-scheme: light;
+      --bg: #eceae0; --app-bg: #fffcf0; --surface: #ffffff; --surface-2: #f2f0e5; --surface-3: #e6e4d9;
+      --fill-hover: rgba(16,15,15,0.09); --border: #cecbb8; --border-soft: #e2dfd0;
+      --fg: #100f0f; --fg-strong: #100f0f; --muted: #575653;
+      --accent: #205ea6; --accent-soft: rgba(32,94,166,0.12); --accent-border: rgba(32,94,166,0.42); --accent-text: #1a4f8c;
+      --success: #4f7919; --success-soft: rgba(79,121,25,0.13); --success-text: #3d6010;
+      --warning: #ad8301; --warning-soft: rgba(173,131,1,0.14); --warning-text: #856300;
+      --danger: #af3029; --danger-soft: rgba(175,48,41,0.13); --danger-text: #8f231d;
+      --shadow: 0 6px 20px rgba(16,15,15,0.09);
+    }
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #eceae0; --app-bg: #fffcf0; --surface: #ffffff; --surface-2: #f2f0e5; --surface-3: #e6e4d9;
+    --fill-hover: rgba(16,15,15,0.09); --border: #cecbb8; --border-soft: #e2dfd0;
+    --fg: #100f0f; --fg-strong: #100f0f; --muted: #575653;
+    --accent: #205ea6; --accent-soft: rgba(32,94,166,0.12); --accent-border: rgba(32,94,166,0.42); --accent-text: #1a4f8c;
+    --success: #4f7919; --success-soft: rgba(79,121,25,0.13); --success-text: #3d6010;
+    --warning: #ad8301; --warning-soft: rgba(173,131,1,0.14); --warning-text: #856300;
+    --danger: #af3029; --danger-soft: rgba(175,48,41,0.13); --danger-text: #8f231d;
+    --shadow: 0 6px 20px rgba(16,15,15,0.09);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 13px; line-height: 1.48; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 14px 12px 32px; }
+  .nav-shell { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; box-shadow: var(--shadow); }
+  .pills { display: flex; flex-wrap: wrap; gap: 5px; }
+  .pill-nav { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); border-radius: 6px; padding: 5px 9px; font-size: 11.5px; font-weight: 500; cursor: pointer; font-family: var(--sans); }
+  .pill-nav:hover { background: var(--fill-hover); color: var(--fg-strong); }
+  .pill-nav.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); font-weight: 650; }
+  .btn { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); border-radius: 5px; padding: 4px 9px; font-size: 11.5px; cursor: pointer; font-family: var(--sans); font-weight: 500; }
+  .btn:hover { background: var(--fill-hover); color: var(--fg-strong); }
+  .btn.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); font-weight: 600; }
+  .view-panel { display: none; }
+  .view-panel.active { display: block; }
+  .hidden { display: none !important; }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+  .strong { color: var(--fg-strong); font-weight: 600; }
+  code { font-family: var(--mono); font-size: 11px; background: var(--surface-2); padding: 1px 4px; border-radius: 3px; color: var(--fg); }
+  .chip { display: inline-flex; align-items: center; font-family: var(--mono); font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 5px; white-space: nowrap; }
+  .c-def { background: var(--surface-3); color: var(--fg); }
+  .c-acc { background: var(--accent-soft); color: var(--accent-text); }
+  .c-ok { background: var(--success-soft); color: var(--success-text); }
+  .c-warn { background: var(--warning-soft); color: var(--warning-text); }
+  .c-err { background: var(--danger-soft); color: var(--danger-text); }
+  .kv { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; flex-wrap: wrap; }
+  .eyebrow { font-family: var(--mono); font-size: 11px; color: var(--accent-text); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+  h1 { margin: 3px 0 5px; font-size: 16.5px; color: var(--fg-strong); }
+  .lead { margin: 0; font-size: 12.2px; color: var(--muted); }
+  .hub-hd, .story-hd { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 13px 15px; margin-bottom: 12px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--border-soft); }
+  .hub-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+  .story-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 13px 14px; display: flex; flex-direction: column; gap: 8px; box-shadow: var(--shadow); }
+  .story-card.wide { grid-column: 1 / -1; }
+  .s-title { margin: 0; font-size: 14px; color: var(--fg-strong); }
+  .s-desc { margin: 0; font-size: 12px; color: var(--muted); }
+  .s-meta { background: var(--surface-2); border-radius: 6px; padding: 7px 9px; font-size: 11.5px; display: flex; flex-direction: column; gap: 3px; }
+  .open-btn { align-self: flex-start; margin-top: 2px; background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent-text); font-weight: 600; font-size: 12px; padding: 5px 11px; border-radius: 6px; cursor: pointer; font-family: var(--sans); }
+  .open-btn:hover { background: var(--accent); color: #fff; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 12px; display: flex; flex-direction: column; gap: 8px; box-shadow: var(--shadow); }
+  .inset { background: var(--surface-2); border-radius: var(--radius); padding: 9px 10px; display: flex; flex-direction: column; gap: 5px; }
+
+  /* HU-4.3 embedded interactive Flight Recorder */
+  .app-shell { background: var(--app-bg); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow); }
+  .replay-bar { background: var(--surface); border-bottom: 1px solid var(--accent-border); padding: 9px 12px; display: flex; flex-direction: column; gap: 7px; }
+  .scrubber-track { background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px 5px; }
+  .spikes { display: flex; align-items: flex-end; gap: 3px; height: 24px; margin-bottom: 5px; }
+  .spike-bar { flex: 1; border-radius: 2px 2px 0 0; cursor: pointer; opacity: 0.72; }
+  .spike-bar:hover, .spike-bar.sel { opacity: 1; outline: 1px solid var(--fg-strong); }
+  input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; margin: 0; }
+  .track { width: 100%; height: 6px; background: var(--surface-3); border-radius: 3px; overflow: hidden; }
+  .fill { height: 100%; border-radius: 3px; }
+  .proc-row { display: grid; grid-template-columns: minmax(0, 1fr) 50px 62px 72px; gap: 5px; padding: 4px 5px; border-bottom: 1px solid var(--border-soft); font-size: 11.2px; align-items: center; }
+  .proc-row span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .proc-row:last-child { border-bottom: none; }
+  .status-bar { background: var(--surface-2); border-top: 1px solid var(--border); padding: 5px 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 11px; }
+  .rec-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 5px; background: var(--surface); border: 1px solid var(--border); font-family: var(--mono); cursor: pointer; color: var(--fg); }
+  .rec-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--danger); display: inline-block; }
+
+  @media (max-width: 720px) { .hub-grid, .grid2, .grid3 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav class="nav-shell" aria-label="Navegación Fase 4">
+    <div class="pills">
+      <button class="pill-nav active" id="nav-index" type="button" onclick="openView('index')">Índice Fase 4</button>
+      <button class="pill-nav" id="nav-hu41" type="button" onclick="openView('hu41')">HU-4.1 Lazy Polling</button>
+      <button class="pill-nav" id="nav-hu42" type="button" onclick="openView('hu42')">HU-4.2 iGPU-First</button>
+      <button class="pill-nav" id="nav-hu43" type="button" onclick="openView('hu43')">HU-4.3 Flight Recorder</button>
+    </div>
+    <button class="btn mono" id="theme-btn" type="button" onclick="toggleTheme()">☾ Tokyo Night</button>
+  </nav>
+
+  <!-- INDEX -->
+  <section class="view-panel active" id="view-index">
+    <div class="hub-hd">
+      <div class="eyebrow">OmaTop · Fase 4 · Rendimiento Nativo y Flight Recorder en Memoria (3 Historias)</div>
+      <h1>Prototipos Segmentados de Fase 4 (Última Fase del Plan)</h1>
+      <p class="lead">Haz clic en cualquier <strong>Abrir prototipo</strong> o pestaña superior. Respeta tu decisión A4: Flight Recorder <strong>solo en memoria</strong> (sin exportar/reabrir archivos <code>.omatrace</code>).</p>
+    </div>
+    <div class="hub-grid">
+      <article class="story-card">
+        <div class="kv"><span class="chip c-ok">HU-4.1 · 0 cambios visuales</span><span class="chip c-def">Sin dependencias</span></div>
+        <h2 class="s-title">Lazy Polling de <code>ss</code> y Caché de <code>upower</code></h2>
+        <p class="s-desc">Ejecuta <code>ss</code> solo en <code>Network</code> o con <code>ProcDrawer</code> abierto y cachea <code>upower</code> cada ~16 s. Reduce drásticamente CPU y <code>poll_ms</code>.</p>
+        <div class="s-meta"><div><strong>Superficie:</strong> solo collectors (<code>src/app/collector.blood</code>, <code>src/battery/collector.blood</code>, <code>src/main.blood</code>)</div></div>
+        <button class="open-btn" type="button" onclick="openView('hu41')">Abrir prototipo HU-4.1 →</button>
+      </article>
+
+      <article class="story-card">
+        <div class="kv"><span class="chip c-acc">HU-4.2 · 0 cambios visuales</span><span class="chip c-def">Sin dependencias</span></div>
+        <h2 class="s-title">Inicio Vulkan <code>iGPU-first</code> (suspend-safe)</h2>
+        <p class="s-desc">Detecta iGPU activa antes de abrir ventana Vulkan para no despertar la dGPU suspendida en laptops híbridos, más <code>packaging/omatop.desktop</code>.</p>
+        <div class="s-meta"><div><strong>Superficie:</strong> <code>src/hardware/gpu_disk_net.blood</code>, <code>src/main.blood</code>, <code>packaging/omatop.desktop</code></div></div>
+        <button class="open-btn" type="button" onclick="openView('hu42')">Abrir prototipo HU-4.2 →</button>
+      </article>
+
+      <article class="story-card wide">
+        <div class="kv"><span class="chip c-err">HU-4.3 · Flight Recorder en Memoria</span><span class="chip c-warn">Descartada por decisión del usuario</span></div>
+        <h2 class="s-title">Rebobinado Sincronizado en Memoria (<code>Off | 15m | 1h</code>)</h2>
+        <p class="s-desc">Ring buffer opt-in en RAM (~1–3.6 MB max) con píldora <code>● REC</code> en la barra inferior y scrubber interactivo que congela y rebobina todas las tarjetas + Top 15 procesos al mismo segundo.</p>
+        <div class="s-meta">
+          <div><strong>Superficie:</strong> nueva slice <code>src/recorder/</code> + opción en <code>Settings → General</code> + píldora en barra inferior + scrubber</div>
+          <div><strong>No toca:</strong> nada cuando está en <code>Off</code> (default); cero escritura en disco</div>
+        </div>
+        <button class="open-btn" type="button" onclick="openView('hu43')">Abrir prototipo HU-4.3 →</button>
+      </article>
+    </div>
+  </section>
+
+  <!-- HU-4.1 -->
+  <section class="view-panel" id="view-hu41">
+    <div class="story-hd">
+      <div class="eyebrow">HU-4.1 · Optimización de Collectors (0 cambios visuales)</div>
+      <h1>Lazy Polling de <code>ss</code> y Caché de <code>upower</code></h1>
+      <div class="controls">
+        <button class="btn active" id="t41-sum" onclick="render41('sum')">Summary / Processes / Disk</button>
+        <button class="btn" id="t41-net" onclick="render41('net')">Tab Network</button>
+        <button class="btn" id="t41-drw" onclick="render41('drw')">ProcDrawer abierto</button>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <div class="kv"><span class="strong">Hoy (cada 2 s)</span><span class="chip c-err">2–3 forks/tick</span></div>
+        <div class="inset">
+          <div class="kv"><span><code>ss -tuwMSinpaH</code></span><span class="chip c-err">Siempre</span></div>
+          <div class="kv"><span><code>upower -e / -i</code></span><span class="chip c-warn">Siempre</span></div>
+        </div>
+        <div class="kv"><span class="muted">Self-Monitor (Summary)</span><span class="mono strong">~14–28 ms/poll</span></div>
+      </div>
+      <div class="card">
+        <div class="kv"><span class="strong">Con HU-4.1</span><span class="chip c-ok" id="f41">0 forks/tick</span></div>
+        <div class="inset" id="b41"></div>
+        <div class="kv"><span class="muted">Self-Monitor estimado</span><span class="mono strong" style="color:var(--success-text);" id="p41">~3–6 ms/poll</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- HU-4.2 -->
+  <section class="view-panel" id="view-hu42">
+    <div class="story-hd">
+      <div class="eyebrow">HU-4.2 · Inicio Vulkan Suspend-Safe (0 cambios visuales)</div>
+      <h1>Preferencia <code>iGPU-first</code> al arrancar</h1>
+      <p class="lead">Evita despertar dGPUs AMD/NVIDIA suspendidas al inicializar <code>wgpu-native</code>.</p>
+    </div>
+    <div class="grid3">
+      <div class="card"><span class="chip c-acc">1. Sondeo pasivo</span><div class="strong">DRM sysfs</div><div class="inset mono" style="font-size:10.5px;">card1: 8086:591b (active)<br>card0: 1002:67ef (suspended)</div></div>
+      <div class="card"><span class="chip c-warn">2. Hints Vulkan</span><div class="strong">Sin sobrescribir usuario</div><div class="inset mono" style="font-size:10.5px;">WGPU_POWER_PREFERENCE=low<br>MESA_VK_DEVICE_SELECT=8086:591b!</div></div>
+      <div class="card"><span class="chip c-ok">3. Resultado</span><div class="strong">dGPU sigue dormida</div><div class="inset mono" style="font-size:10.5px;">card0: suspended ✓<br>ahorro: 4–10 W en batería</div></div>
+    </div>
+  </section>
+
+  <!-- HU-4.3 -->
+  <section class="view-panel" id="view-hu43">
+    <div class="story-hd">
+      <div class="eyebrow">HU-4.3 · Flight Recorder Sincronizado (Solo en Memoria · Sin .omatrace)</div>
+      <h1>Rebobinado Sincronizado en Memoria (<code>Off | 15m | 1h</code>)</h1>
+      <div class="controls">
+        <button class="btn" id="b43-off" onclick="set43Buf('off')">Off (Default · 0 MB)</button>
+        <button class="btn" id="b43-15" onclick="set43Buf('15m')">15m (~1 MB)</button>
+        <button class="btn active" id="b43-60" onclick="set43Buf('1h')">1h (~3.6 MB)</button>
+        <button class="btn" onclick="jump43Spike()">Saltar al pico CPU 94% (-18m)</button>
+      </div>
+    </div>
+    <div class="app-shell">
+      <div class="replay-bar" id="rb43">
+        <div class="kv">
+          <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+            <span class="chip c-err" id="badge43">● REC 1h</span>
+            <span class="mono strong" id="ts43">Replay · 11:14:20 (-18m)</span>
+            <span class="chip c-warn" id="sn43">CPU 94% spike</span>
+          </div>
+          <button class="btn active" type="button" onclick="live43()">Back to Live</button>
+        </div>
+        <div class="scrubber-track">
+          <div class="spikes" id="sp43"></div>
+          <input type="range" id="rng43" min="0" max="7" value="4" oninput="scrub43(Number(this.value))" />
+          <div class="kv muted mono" style="font-size:10px;"><span>-60m</span><span>-30m</span><span>Now (Live)</span></div>
+        </div>
+      </div>
+      <div class="grid2" style="padding:11px;">
+        <div class="card">
+          <div class="kv"><span class="strong">Snapshot Sincronizado</span><span class="chip c-warn" id="mc43">Frozen Replay</span></div>
+          <div class="grid2">
+            <div class="inset"><span class="muted" style="font-size:10.5px;">CPU</span><span class="mono strong" id="cpu43">94.2%</span><div class="track"><div class="fill" id="bc43" style="width:94%;background:var(--danger);"></div></div></div>
+            <div class="inset"><span class="muted" style="font-size:10.5px;">RAM</span><span class="mono strong" id="ram43">11.4 / 16 GB</span><div class="track"><div class="fill" id="br43" style="width:71%;background:var(--accent);"></div></div></div>
+            <div class="inset"><span class="muted" style="font-size:10.5px;">Disk R/W</span><span class="mono strong" id="dsk43">142 / 38 MB/s</span></div>
+            <div class="inset"><span class="muted" style="font-size:10.5px;">Net · Power</span><span class="mono strong" id="net43">4.2 MB/s · 28.4 W</span></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="kv"><span class="strong">Top Procesos en ese segundo</span><span class="mono muted" style="font-size:10.5px;">Top 15 / tick</span></div>
+          <div id="pr43"></div>
+        </div>
+      </div>
+      <div class="status-bar">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="mono muted">omarchy · 4h 22m</span>
+          <button class="rec-pill" id="rp43" type="button" onclick="tog43Bar()"><span class="rec-dot"></span><span id="rpt43">REC 42m · Replay</span></button>
+        </div>
+        <span class="mono muted" id="sr43">Buffer: 1h en RAM (~3.6 MB max · sin archivos en disco)</span>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+function openView(id) {
+  ["index","hu41","hu42","hu43"].forEach(k => {
+    document.getElementById("view-" + k).classList.toggle("active", k === id);
+    document.getElementById("nav-" + k).classList.toggle("active", k === id);
+  });
+}
+const S41 = {
+  sum: { f:"0 forks/tick", p:"~3–6 ms/poll · <0.5% CPU", r:[["ss -tuwMSinpaH","Omitido (lazy)","c-ok"],["upower -e / -i","Cacheado (~16 s)","c-ok"]] },
+  net: { f:"1 fork/tick (ss)", p:"~7–11 ms/poll", r:[["ss -tuwMSinpaH","Activo (tab Network)","c-acc"],["upower -e / -i","Cacheado (~16 s)","c-ok"]] },
+  drw: { f:"1 fork/tick (ss)", p:"~7–11 ms/poll", r:[["ss -tuwMSinpaH","Activo (ProcDrawer)","c-acc"],["upower -e / -i","Cacheado (~16 s)","c-ok"]] }
+};
+function render41(k) {
+  ["sum","net","drw"].forEach(x => document.getElementById("t41-" + x).classList.toggle("active", x === k));
+  const d = S41[k];
+  document.getElementById("f41").textContent = d.f;
+  document.getElementById("p41").textContent = d.p;
+  document.getElementById("b41").innerHTML = d.r.map(x => `<div class="kv"><span><code>${x[0]}</code></span><span class="chip ${x[2]}">${x[1]}</span></div>`).join("");
+}
+
+const F43 = [
+  {a:"-55m",t:"10:37:20",c:18.4,r:4.6,d:"8 / 3 MB/s",n:"0.4 MB/s · 9.8 W",s:"",p:[["Zen Browser","8.2%","1.9 GB","2.1 MB/s"],["T3 Code","3.4%","1.1 GB","0.8 MB/s"],["Hyprland","1.8%","310 MB","0.2 MB/s"]]},
+  {a:"-44m",t:"10:48:20",c:48.5,r:6.2,d:"68 / 24 MB/s",n:"18.4 MB/s · 18.2 W",s:"pacman sync",p:[["pacman","26.4%","420 MB","58 MB/s"],["Zen Browser","9.8%","2.1 GB","3.2 MB/s"],["T3 Code","4.0%","1.2 GB","1.4 MB/s"]]},
+  {a:"-30m",t:"11:02:20",c:31.2,r:6.0,d:"22 / 11 MB/s",n:"3.4 MB/s · 13.8 W",s:"",p:[["T3 Code","12.8%","1.4 GB","8.4 MB/s"],["Zen Browser","9.6%","2.2 GB","2.4 MB/s"],["blood","4.8%","380 MB","4.2 MB/s"]]},
+  {a:"-24m",t:"11:08:20",c:62.0,r:8.4,d:"92 / 28 MB/s",n:"1.8 MB/s · 22.4 W",s:"Build warmup",p:[["clang","38.2%","1.8 GB","64 MB/s"],["blood","14.5%","640 MB","18 MB/s"],["T3 Code","4.8%","1.3 GB","2.1 MB/s"]]},
+  {a:"-18m",t:"11:14:20",c:94.2,r:11.4,d:"142 / 38 MB/s",n:"4.2 MB/s · 28.4 W",s:"CPU 94% spike",p:[["clang","64.8%","3.4 GB","112 MB/s"],["lld","16.4%","1.9 GB","24 MB/s"],["blood","7.2%","720 MB","5.2 MB/s"]]},
+  {a:"-8m",t:"11:24:20",c:24.8,r:6.4,d:"18 / 7 MB/s",n:"34.6 MB/s · 15.2 W",s:"Net 34.6 MB/s",p:[["Zen Browser","12.8%","2.5 GB","14.2 MB/s"],["T3 Code","4.6%","1.2 GB","2.0 MB/s"],["Spotify","2.0%","410 MB","1.1 MB/s"]]},
+  {a:"-2m",t:"11:30:20",c:23.0,r:6.0,d:"22 / 10 MB/s",n:"3.9 MB/s · 14.4 W",s:"",p:[["Zen Browser","11.1%","2.5 GB","8.1 MB/s"],["T3 Code","5.6%","1.2 GB","4.8 MB/s"],["Ghostty","2.1%","240 MB","0.6 MB/s"]]},
+  {a:"Live",t:"11:32:20",c:24.0,r:5.8,d:"28 / 12 MB/s",n:"4.8 MB/s · 14.8 W",s:"",p:[["Zen Browser","11.4%","2.5 GB","9.8 MB/s"],["T3 Code","6.2%","1.2 GB","11.6 MB/s"],["Ghostty","2.1%","240 MB","0.6 MB/s"]]}
+];
+const st43 = { buf:"1h", open:true, i:4 };
+function render43() {
+  ["off","15","60"].forEach(k => document.getElementById("b43-" + k).classList.toggle("active", (k==="off"&&st43.buf==="off")||(k==="15"&&st43.buf==="15m")||(k==="60"&&st43.buf==="1h")));
+  const on = st43.buf !== "off";
+  document.getElementById("rp43").classList.toggle("hidden", !on);
+  document.getElementById("rb43").classList.toggle("hidden", !on || !st43.open);
+  document.getElementById("sr43").textContent = !on ? "Flight Recorder: Off (0 MB RAM)" : (st43.buf === "15m" ? "Buffer: 15m en RAM (~1.0 MB max)" : "Buffer: 1h en RAM (~3.6 MB max · sin archivos)");
+  document.getElementById("badge43").textContent = st43.buf === "15m" ? "● REC 15m" : "● REC 1h";
+  const ci = on ? st43.i : F43.length - 1;
+  const f = F43[ci];
+  const live = ci === F43.length - 1;
+  document.getElementById("rng43").value = ci;
+  document.getElementById("ts43").textContent = live ? `Live · ${f.t}` : `Replay · ${f.t} (${f.a})`;
+  document.getElementById("sn43").textContent = f.s;
+  document.getElementById("sn43").classList.toggle("hidden", !f.s);
+  const mc = document.getElementById("mc43");
+  mc.textContent = live ? "Live" : `Replay (${f.a})`;
+  mc.className = "chip " + (live ? "c-ok" : "c-warn");
+  document.getElementById("cpu43").textContent = f.c.toFixed(1) + "%";
+  const bc = document.getElementById("bc43");
+  bc.style.width = Math.min(100, Math.round(f.c)) + "%";
+  bc.style.background = f.c > 85 ? "var(--danger)" : f.c > 55 ? "var(--warning)" : "var(--success)";
+  document.getElementById("ram43").textContent = `${f.r.toFixed(1)} / 16 GB`;
+  document.getElementById("br43").style.width = Math.round((f.r / 16) * 100) + "%";
+  document.getElementById("dsk43").textContent = f.d;
+  document.getElementById("net43").textContent = f.n;
+  document.getElementById("pr43").innerHTML = f.p.map(x => `<div class="proc-row"><span class="strong">${x[0]}</span><span class="mono" style="text-align:right;">${x[1]}</span><span class="mono muted" style="text-align:right;">${x[2]}</span><span class="mono muted" style="text-align:right;">${x[3]}</span></div>`).join("");
+  document.getElementById("sp43").innerHTML = F43.map((fr, i) => `<div class="spike-bar ${i===ci?"sel":""}" style="height:${Math.max(4,Math.round(fr.c*0.24))}px;background:${fr.c>85?"var(--danger)":fr.c>55?"var(--warning)":"var(--accent)"};" onclick="scrub43(${i})"></div>`).join("");
+}
+function set43Buf(b) { st43.buf = b; if (b !== "off") st43.open = true; render43(); }
+function tog43Bar() { st43.open = !st43.open; render43(); }
+function scrub43(i) { st43.i = i; render43(); }
+function jump43Spike() { st43.buf = "1h"; st43.open = true; st43.i = 4; render43(); }
+function live43() { st43.i = F43.length - 1; render43(); }
+
+function getTheme() { const f = document.documentElement.getAttribute("data-theme"); if (f) return f; return window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; }
+function toggleTheme() { const n = getTheme() === "light" ? "dark" : "light"; document.documentElement.setAttribute("data-theme", n); try { localStorage.setItem("omatop-p4-theme", n); } catch (_) {} document.getElementById("theme-btn").textContent = n === "light" ? "☀ Flexoki Light" : "☾ Tokyo Night"; }
+(function init() {
+  try { const s = localStorage.getItem("omatop-p4-theme"); if (s) document.documentElement.setAttribute("data-theme", s); } catch (_) {}
+  document.getElementById("theme-btn").textContent = getTheme() === "light" ? "☀ Flexoki Light" : "☾ Tokyo Night";
+  render41("sum"); render43();
+})();
+</script>
+</body>
+</html>

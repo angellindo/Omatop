@@ -439,6 +439,26 @@ test "HU-3.2 native UI harness renders Topbar host trigger and System Info drawe
         }
     }
 
+    // Half-screen tiled laptop width (940pt) with Self-Monitor ON still shows host trigger with zero overlap
+    let m_half = Model.new_demo()
+    update_model(mut m_half, .ToggleSelfMonitor, mut cmds)
+    let h_half = hero.scene.Harness.open<Model, Msg>(move m_half, 940.0, 900.0, false)
+    h_half.redraw()
+    let half_host = h_half.find("root/shell/topbar/host")
+    let half_nav = h_half.find("root/shell/topbar/main_nav")
+    let half_pill = h_half.find("root/shell/topbar/self_mon_pill")
+    let half_settings = h_half.find("root/shell/topbar/settings_btn")
+    assert(half_host.is_some())
+    if half_host is .Some(hr) {
+        if half_nav is .Some(nr) { assert(hr.x + hr.w <= nr.x + 0.5) }
+    }
+    if half_nav is .Some(nr) {
+        if half_pill is .Some(pr) { assert(nr.x + nr.w <= pr.x + 0.5) }
+    }
+    if half_settings is .Some(sr) {
+        assert(sr.x + sr.w <= 940.5)
+    }
+
     // Hover tooltip on Topbar host trigger
     update_model(mut h.model, .HoverTip { tip: .SystemInfo, event: .Enter { rect: ui.Rect.new(110.0, 11.0, 120.0, 26.0) } }, mut cmds)
     h.redraw()

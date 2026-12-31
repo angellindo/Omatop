@@ -75,7 +75,9 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let owner_base = v.scope_id()
     let is_split = v.width() >= 1400.0
-    let show_host = if s.self_monitor { v.width() >= 1120.0 } else { v.width() >= 840.0 }
+    let show_host_full = if s.self_monitor { v.width() >= 900.0 } else { v.width() >= 760.0 }
+    let show_host_compact = !show_host_full && (if s.self_monitor { v.width() >= 820.0 } else { v.width() >= 680.0 })
+    let show_host = show_host_full || show_host_compact
     let bar_gap: f32 = if v.width() < 860.0 { 8.0 } else { 10.0 }
     let bar_st = ui.Style {
         bg: .Some(hero.ink(t.surface_secondary))
@@ -94,24 +96,29 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
             style: v.style(bar_st)
         },
     ) { mut v =>
+        let sys_open = s.overlay == .SystemInfoDrawer
         hero.hero_icon(mut v, "logo", .Activity, 18.0, t.accent, "OmaTop")
-        hero.text(mut v, "brand", "OmaTop", t, hero.Text { size: t.font_sm, face: ui.FACE_BOLD })
         if show_host {
-            let sys_open = s.overlay == .SystemInfoDrawer
+            hero.text(mut v, "brand", "OmaTop", t, hero.Text { size: t.font_sm, face: ui.FACE_BOLD })
             let host_owner = v.scope_id().child("host")
-            let host_lbl = "${s.snapshot.hostname} · ${fmt_uptime(s.snapshot.uptime_secs)}"
+            let host_lbl = if show_host_full {
+                "${s.snapshot.hostname} · ${fmt_uptime(s.snapshot.uptime_secs)}"
+            } else {
+                s.snapshot.hostname.clone()
+            }
             let host_st = ui.Style {
                 font: ui.Font { size_pt: t.font_xs, face: ui.FACE_TABULAR_MONO, explicit_face: true }
                 color: .Some(hero.ink(if sys_open { t.accent } else { t.muted }))
                 hover_color: .Some(hero.ink(if sys_open { t.accent } else { t.foreground }))
                 pressed_color: .Some(hero.ink(t.foreground))
-                bg: .Some(if sys_open { hero.ink(rgba_with_alpha(t.accent, 0.14)) } else { ui.Color.clear() })
+                bg: .Some(hero.ink(if sys_open { rgba_with_alpha(t.accent, 0.14) } else { t.fill }))
                 hover_bg: .Some(hero.ink(if sys_open { rgba_with_alpha(t.accent, 0.18) } else { t.fill_hover }))
                 pressed_bg: .Some(hero.ink(t.segment))
-                border: .Some(if sys_open { hero.ink(rgba_with_alpha(t.accent, 0.45)) } else { ui.Color.clear() })
-                border_w: if sys_open { 1.0 } else { 0.0 }
+                border: .Some(hero.ink(if sys_open { rgba_with_alpha(t.accent, 0.45) } else { t.border }))
+                hover_border: .Some(hero.ink(rgba_with_alpha(t.accent, 0.45)))
+                border_w: 1.0
                 radius: t.radius
-                pad: ui.Insets { left: 6.0, right: 6.0, top: 0.0, bottom: 0.0 }
+                pad: ui.Insets { left: 7.0, right: 7.0, top: 0.0, bottom: 0.0 }
                 text_trim: .Cap
             }
             v.button_box(
@@ -121,6 +128,28 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
                 .Fixed(26.0),
                 v.style(host_st),
                 .OpenOverlay { kind: .SystemInfoDrawer, owner: host_owner },
+            )
+            hero.hover_target(mut v, s.active_tip == .Some(.SystemInfo)) { e => .HoverTip { tip: .SystemInfo, event: e } }
+        } else {
+            let brand_owner = v.scope_id().child("brand")
+            let brand_st = ui.Style {
+                font: ui.Font { size_pt: t.font_sm, face: ui.FACE_BOLD, explicit_face: true }
+                color: .Some(hero.ink(if sys_open { t.accent } else { t.foreground }))
+                hover_color: .Some(hero.ink(t.accent))
+                bg: .Some(if sys_open { hero.ink(rgba_with_alpha(t.accent, 0.14)) } else { ui.Color.clear() })
+                hover_bg: .Some(hero.ink(t.fill_hover))
+                pressed_bg: .Some(hero.ink(t.segment))
+                radius: t.radius
+                pad: ui.Insets { left: 4.0, right: 4.0, top: 0.0, bottom: 0.0 }
+                text_trim: .Cap
+            }
+            v.button_box(
+                "brand",
+                "OmaTop",
+                .Hug,
+                .Fixed(26.0),
+                v.style(brand_st),
+                .OpenOverlay { kind: .SystemInfoDrawer, owner: brand_owner },
             )
             hero.hover_target(mut v, s.active_tip == .Some(.SystemInfo)) { e => .HoverTip { tip: .SystemInfo, event: e } }
         }

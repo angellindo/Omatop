@@ -2,6 +2,8 @@
 
 > Modernized visual `btop` for **Omarchy** (Arch Linux + Hyprland), built natively in **[Blood](https://blood-lang.org/)** (`0.0.25`) + **[BloodHeroUI](https://github.com/Porabuild/BloodHeroUI)** (`v0.2.0`). 100% local, zero outbound network traffic, GPU-rendered on Wayland/Vulkan, and readable for Linux beginners through concise conceptual tooltips.
 
+![OmaTop Summary view running natively on Omarchy](docs/assets/omatop-summary.png)
+
 ## Key Features
 
 - **Native GPU UI (Vulkan / Wayland):** No Electron, no WebView, and no GTK — rendered natively with Blood `pkg/ui` + BloodHeroUI `v0.2.0` (`hero.area_chart`, `hero.sparkline`, `hero.drawer`, `hero.modal`, `hero.alert_dialog`, `hero.tabs`, `hero.popover`, `hero.tooltip`, and custom virtualized tables).
@@ -10,7 +12,7 @@
 - **Native Omarchy Theme Sync + 5 Built-in Presets:** Automatically watches `~/.local/state/omarchy/current/theme/colors.toml` (**Omarchy 4.0 Quattro**) with fallback to `~/.config/omarchy/current/theme/colors.toml` (**Omarchy 3.x**), plus `Tokyo Night`, `Catppuccin Mocha`, `Gruvbox Dark`, `BloodRed`, and `Flexoki Light` in **Settings → General**.
 - **5 Dedicated Views (plus Wide Split Layout `>= 1400pt`):**
   - **Summary:** CPU stacked area chart (`Apps (user)`, `System (sys)`, `Disk (iowait)`, optional `Background (nice)`) with **Live / 10m History** rewind slider, gap-aware `Reading<T>` metrics, hybrid **P-Cores / E-Cores** topology, human-first **Available RAM** + Swap/zram, independent **Disk**, **GPU** (suspend-safe), and **Network** cards, **Fans & Temperatures** (dynamic `/sys/class/hwmon` discovery + `View all` drawer), and **Top processes**.
-  - **Processes (`Apps` / `Tree` / `PIDs`):** Virtualized cgroup app grouping, collapsible parent → child tree, origin filter popover, instant search, optional `Energy` column, customizable & Excel-style drag-resizable columns persisted in `~/.config/omatop/config.toml`, slide-over **Process Details** drawer (CPU sparkline, clickable parent PID, sockets, copy command), **Change priority (`Nice` `-20..+19`)** modal, and `hero.alert_dialog`-confirmed **Pause/Resume**, **Close (`SIGTERM`)**, and **Force kill (`SIGKILL`)** guarded by immutable `(pid, start_time)` verification.
+  - **Processes (`Apps` / `Tree` / `PIDs`):** Virtualized cgroup app grouping, collapsible parent → child tree, origin filter popover, instant search, optional `Energy` column, customizable & Excel-style drag-resizable columns with synchronized horizontal scrolling (persisted in `~/.config/omatop/config.toml`), slide-over **Process Details** drawer (CPU sparkline, clickable parent PID, sockets, copy command), **Change priority (`Nice` `-20..+19`)** modal, and `hero.alert_dialog`-confirmed **Pause/Resume**, **Close (`SIGTERM`)**, and **Force kill (`SIGKILL`)** guarded by immutable `(pid, start_time)` verification.
   - **Disk:** Live Read/Write chart, **Storage & Mounts** (`df -kPT` with Omarchy Btrfs subvolume deduplication), and per-process physical disk I/O (`By App` / `By PID`).
   - **Network:** Live RX/TX chart, physical + secondary/virtual NIC disclosure, per-process `By App` / `By PID` traffic, and live **Connections** table (`TCP`, `UDP`, `RAW`, `MPTCP`, `SCTP`, 4-tier scope badges, `Outbound only`, zero DNS).
   - **Services:** Lazy-polled **Systemd Services** (User & System) and **Startup Apps** (Hyprland `autostart.lua`/`.conf`, XDG autostart, enabled user units), `journalctl -n 40` log drawer with Copy logs, strictly read-only System units, and confirmation-guarded `--user` Start/Stop/Restart actions.

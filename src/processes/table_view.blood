@@ -127,20 +127,30 @@ priv fn draw_proc_header_col(
     )
 }
 
-priv fn draw_table_header_row(s: Model, mut v: ui.View<Msg>, tid: TableId, table_w: f32, t: hero.theme.Theme) {
+priv fn draw_table_header_row(
+    s: Model,
+    mut v: ui.View<Msg>,
+    tid: TableId,
+    pref: TablePref,
+    cols: [str],
+    tracks: [ui.GridTrack],
+    table_w: f32,
+    cur_hx: f32,
+    max_hx: f32,
+    t: hero.theme.Theme,
+) {
     let head_st = ui.Style {
         bg: .Some(hero.ink(t.surface))
         border: .Some(hero.ink(t.border))
         border_w: 1.0
     }
-    let pref = get_table_pref(s.table_configs, tid)
-    let (cols, tracks) = build_table_tracks(tid, pref, 36.0)
-    v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 14.0, bottom: 6.0 }, style: v.style(head_st) }, tracks.view_of()) { mut v =>
+    v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 14.0, bottom: 6.0 }, style: v.style(head_st) }, tracks) { mut v =>
         for cid in cols {
             draw_proc_header_col(s, mut v, tid, pref, cid, table_w, t)
         }
         v.spacer("h_act", .Fill, .Hug)
     }
+    v.on_input { move e => table_header_wheel_input(e, tid, cur_hx, max_hx) }
 }
 
 pub fn row_surface_style(t: hero.theme.Theme, selected: bool) -> ui.Style {
@@ -339,10 +349,16 @@ priv fn draw_virtual_flat_rows(
     s: Model,
     mut v: ui.View<Msg>,
     tid: TableId,
+    pref: TablePref,
+    cols: [str],
+    tracks: [ui.GridTrack],
     src: [ProcEntry],
     indices: [u64],
-    scroll_off: f32,
-    list_h: f32,
+    at: ui.ListAt,
+    cur_off: f32,
+    max_off: f32,
+    cur_hx: f32,
+    max_hx: f32,
     t: hero.theme.Theme,
 ) {
     let total = indices.len()
@@ -352,12 +368,8 @@ priv fn draw_virtual_flat_rows(
     }
     let is_app_mode = tid == .Apps
     let stride = table_row_stride()
-    let (at, max_off) = flat_list_at(total, scroll_off, list_h)
-    let cur_off = std.f32.clamp(scroll_off, 0.0, max_off)
     let mem_tot_mb = std.f64.max(1024.0, s.snapshot.mem.total_kb.to_f64() / 1024.0)
     let list_st = ui.Style { clip_children: true }
-    let pref = get_table_pref(s.table_configs, tid)
-    let (cols, tracks) = build_table_tracks(tid, pref, 36.0)
     let show_energy = col_is_visible(pref, "energy")
     let total_energy_impact = if show_energy {
         sum_measurable_energy_impact(src)
@@ -384,7 +396,6 @@ priv fn draw_virtual_flat_rows(
     }
     let vp_key = if is_app_mode { "apps_vp" } else { "pids_vp" }
     let list_key = if is_app_mode { "apps_list" } else { "pids_list" }
-    let sb_key = if is_app_mode { "apps_sb" } else { "pids_sb" }
     let self_pid = if s.self_monitor { s.snapshot.self_metrics.pid } else { 0 }
     let self_app_key = if s.self_monitor && is_app_mode && self_pid > 0 {
         resolve_self_app_key(s.snapshot)
@@ -401,7 +412,7 @@ priv fn draw_virtual_flat_rows(
                 let st = if is_self_row { self_row_surface_style(t, selected) } else { row_surface_style(t, selected) }
 
                 v.col_ix(p.pid, ui.Box { w: .Fill, h: .Fixed(stride), style: v.style(st) }) { mut v =>
-                    v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tracks.view_of()) { mut v =>
+                    v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tracks) { mut v =>
                         for cid in cols {
                             draw_proc_flat_cell(mut v, cid, p, is_self_row, row_ctx, t)
                         }
@@ -409,18 +420,11 @@ priv fn draw_virtual_flat_rows(
                     }
                 }
                 v.on_input { move e =>
-                    if e.kind is .Wheel { dy, .. } {
-                        let next = std.f32.clamp(cur_off + dy, 0.0, max_off)
-                        if next != cur_off {
-                            .Send(if is_app_mode { .ScrollApps { offset: next } } else { .ScrollPids { offset: next } })
-                        } else { .Pass }
-                    } else { .Pass }
+                    table_wheel_input(e, tid, cur_off, max_off, cur_hx, max_hx) { next =>
+                        if is_app_mode { .ScrollApps { offset: next } } else { .ScrollPids { offset: next } }
+                    }
                 }
             }
-        }
-        let sb_st = ui.Style { clip_children: true }
-        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(sb_st) }) { mut v =>
-            draw_list_scrollbar(mut v, sb_key, cur_off, max_off, list_h, t)
         }
     }
 }
@@ -529,8 +533,8 @@ pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>, full_height: bool) {
         hero.Item { key: "pids", label: "PIDs" }
     ]
     let active_tid = proc_table_id(s.proc_tab)
-    let table_w = std.f32.max(400.0, v.width() - 48.0)
-    let wide_bar = v.width() >= 880.0
+    let table_w = std.f32.max(320.0, if v.width() >= 1400.0 { v.width() - 636.0 } else { v.width() - 48.0 })
+    let wide_bar = table_w >= 830.0
     let has_filter = s.proc_filter != .All || !s.search_query.trim().is_empty()
 
     let (shown_cnt, total_cnt): (u64, u64) = match s.proc_tab {
@@ -540,8 +544,13 @@ pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>, full_height: bool) {
     }
     let count_lbl = if shown_cnt == total_cnt { "$total_cnt" } else { "$shown_cnt of $total_cnt" }
 
+    let pref = get_table_pref(s.table_configs, active_tid)
+    let tbl = build_table_layout(active_tid, pref, table_w, 6.0, 36.0)
+    let cur_hx = std.f32.clamp(get_table_scroll_x(s, active_tid), 0.0, tbl.max_scroll_x)
+    let hbar_h: f32 = if tbl.max_scroll_x > 0.5 { 14.0 } else { 0.0 }
+
     // Adaptive list viewport height (matches flex `h: .Fill` inside `fill_card`)
-    let chrome_h: f32 = if wide_bar { 202.0 } else { 242.0 }
+    let chrome_h: f32 = (if wide_bar { 202.0 } else { 242.0 }) + hbar_h
     let list_h = if full_height {
         std.f32.max(120.0, v.height() - chrome_h)
     } else {
@@ -603,13 +612,36 @@ pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>, full_height: bool) {
             radius: t.radius
             clip_children: true
         }
-        v.col("proc_frame", ui.Box { w: .Fill, h: .Fill, style: v.style(frame_st) }) { mut v =>
-            draw_table_header_row(s, mut v, active_tid, table_w, t)
-            match s.proc_tab {
-                .Tree => draw_virtual_tree_rows(s, mut v, list_h, t)
-                .Apps => draw_virtual_flat_rows(s, mut v, .Apps, s.snapshot.apps.view_of(), s.cached_apps_idx.view_of(), s.apps_scroll, list_h, t)
-                .Pids => draw_virtual_flat_rows(s, mut v, .Pids, s.snapshot.procs.view_of(), s.cached_pids_idx.view_of(), s.pids_scroll, list_h, t)
+        let (at, cur_off, max_off, sb_key): (ui.ListAt, f32, f32, str) = match s.proc_tab {
+            .Tree => {
+                let (t_at, t_max) = tree_list_at(s.cached_tree_rows.len(), s.tree_scroll, list_h)
+                (t_at, std.f32.clamp(s.tree_scroll, 0.0, t_max), t_max, "tree_sb")
             }
+            .Apps => {
+                let (a_at, a_max) = flat_list_at(s.cached_apps_idx.len(), s.apps_scroll, list_h)
+                (a_at, std.f32.clamp(s.apps_scroll, 0.0, a_max), a_max, "apps_sb")
+            }
+            .Pids => {
+                let (p_at, p_max) = flat_list_at(s.cached_pids_idx.len(), s.pids_scroll, list_h)
+                (p_at, std.f32.clamp(s.pids_scroll, 0.0, p_max), p_max, "pids_sb")
+            }
+        }
+        v.col("proc_frame", ui.Box { w: .Fill, h: .Fill, style: v.style(frame_st) }) { mut v =>
+            v.stack("proc_vp_outer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                draw_hscroll_viewport(mut v, "hclip", tbl.content_w, table_w, cur_hx) { mut v =>
+                    draw_table_header_row(s, mut v, active_tid, pref, tbl.cols.view_of(), tbl.tracks.view_of(), table_w, cur_hx, tbl.max_scroll_x, t)
+                    match s.proc_tab {
+                        .Tree => draw_virtual_tree_rows(s, mut v, tbl.cols.view_of(), tbl.tracks.view_of(), at, cur_off, max_off, cur_hx, tbl.max_scroll_x, t)
+                        .Apps => draw_virtual_flat_rows(s, mut v, .Apps, pref, tbl.cols.view_of(), tbl.tracks.view_of(), s.snapshot.apps.view_of(), s.cached_apps_idx.view_of(), at, cur_off, max_off, cur_hx, tbl.max_scroll_x, t)
+                        .Pids => draw_virtual_flat_rows(s, mut v, .Pids, pref, tbl.cols.view_of(), tbl.tracks.view_of(), s.snapshot.procs.view_of(), s.cached_pids_idx.view_of(), at, cur_off, max_off, cur_hx, tbl.max_scroll_x, t)
+                    }
+                }
+                let sb_st = ui.Style { clip_children: true }
+                v.col("sb_overlay", ui.Box { w: .Fill, h: .Fill, align: .End, pad: ui.Insets { top: 30.0, right: 2.0, left: 0.0, bottom: 0.0 }, style: v.style(sb_st) }) { mut v =>
+                    draw_list_scrollbar(mut v, sb_key, cur_off, max_off, list_h, t)
+                }
+            }
+            draw_hscroll_bar(s, mut v, active_tid, cur_hx, tbl.max_scroll_x, table_w, t)
         }
     }
 }

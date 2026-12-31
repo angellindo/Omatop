@@ -237,7 +237,7 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
         }
 
         fill_card(mut v, "disk_tbl_card", t, 12.0, 8.0) { mut v =>
-            let table_w = std.f32.max(400.0, v.width() - 48.0)
+            let table_w = std.f32.max(320.0, v.width() - 48.0)
             if wide_tb {
                 v.row("dt_tb", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     tip_text_label(s, mut v, "dt_t", "Per-process disk usage", .TabDisk, t, true)
@@ -268,37 +268,51 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
             }
 
             let pref = get_table_pref(s.table_configs, .Disk)
-            let (cols, tracks) = build_table_tracks(.Disk, pref, 34.0)
+            let tbl = build_table_layout(.Disk, pref, table_w, 6.0, 34.0)
+            let cur_hx = std.f32.clamp(get_table_scroll_x(s, .Disk), 0.0, tbl.max_scroll_x)
+            let eff_list_h = std.f32.max(72.0, list_h - (if tbl.max_scroll_x > 0.5 { 14.0 } else { 0.0 }))
+            let (at, max_off) = flat_list_at(indices.len(), s.disk_scroll, eff_list_h)
+            let cur_off = std.f32.clamp(s.disk_scroll, 0.0, max_off)
             let frame_st = ui.Style { bg: .Some(hero.ink(t.surface_secondary)), border: .Some(hero.ink(t.border)), border_w: 1.0, radius: t.radius, clip_children: true }
             let head_st = ui.Style { bg: .Some(hero.ink(t.surface)), border: .Some(hero.ink(t.border)), border_w: 1.0 }
             v.col("disk_frame", ui.Box { w: .Fill, h: .Fill, style: v.style(frame_st) }) { mut v =>
-                v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 14.0, bottom: 6.0 }, style: v.style(head_st) }, tracks.view_of()) { mut v =>
-                    for cid in cols {
-                        let base_w = estimate_col_width(.Disk, pref, cid, table_w, 6.0, 34.0)
-                        let (lbl, tip, right, sk): (str, TipId, bool, ProcSortKey) = match cid {
-                            "name" => (if s.disk_tab_mode == .Apps { "Application" } else { "Process" }, .TabApps, false, .Name)
-                            "origin" => ("Origin", .ColOrigin, false, .Origin)
-                            "pid" => ("PID", .ColPid, true, .Pid)
-                            "read" => ("Read/s", .ColDiskRead, true, .DiskRead)
-                            "write" => ("Write/s", .ColDiskWrite, true, .DiskWrite)
-                            "total" => ("Total I/O", .ColDiskTotal, true, .DiskTotal)
-                            "syscalls" => ("Syscalls", .ColDiskSyscalls, true, .DiskSyscalls)
-                            "state" => ("State", .ColState, false, .State)
-                            _ => (cid.clone(), .TabDisk, false, .Name)
+                v.stack("disk_vp_outer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    draw_hscroll_viewport(mut v, "hclip", tbl.content_w, table_w, cur_hx) { mut v =>
+                        v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 14.0, bottom: 6.0 }, style: v.style(head_st) }, tbl.tracks.view_of()) { mut v =>
+                            for cid in tbl.cols {
+                                let base_w = estimate_col_width(.Disk, pref, cid, table_w, 6.0, 34.0)
+                                let (lbl, tip, right, sk): (str, TipId, bool, ProcSortKey) = match cid {
+                                    "name" => (if s.disk_tab_mode == .Apps { "Application" } else { "Process" }, .TabApps, false, .Name)
+                                    "origin" => ("Origin", .ColOrigin, false, .Origin)
+                                    "pid" => ("PID", .ColPid, true, .Pid)
+                                    "read" => ("Read/s", .ColDiskRead, true, .DiskRead)
+                                    "write" => ("Write/s", .ColDiskWrite, true, .DiskWrite)
+                                    "total" => ("Total I/O", .ColDiskTotal, true, .DiskTotal)
+                                    "syscalls" => ("Syscalls", .ColDiskSyscalls, true, .DiskSyscalls)
+                                    "state" => ("State", .ColState, false, .State)
+                                    _ => (cid.clone(), .TabDisk, false, .Name)
+                                }
+                                draw_resizable_header_cell(
+                                    s,
+                                    mut v,
+                                    "h_$cid",
+                                    HeaderCellSpec { table: .Disk, col_id: cid.clone(), label: lbl, tip, right, sort_active: s.disk_sort.key == sk, sort_desc: s.disk_sort.desc, base_w },
+                                    .Some(.SortDiskProcs { key: sk }),
+                                    t,
+                                )
+                            }
+                            v.spacer("h_act", .Fill, .Hug)
                         }
-                        draw_resizable_header_cell(
-                            s,
-                            mut v,
-                            "h_$cid",
-                            HeaderCellSpec { table: .Disk, col_id: cid.clone(), label: lbl, tip, right, sort_active: s.disk_sort.key == sk, sort_desc: s.disk_sort.desc, base_w },
-                            .Some(.SortDiskProcs { key: sk }),
-                            t,
-                        )
-                    }
-                    v.spacer("h_act", .Fill, .Hug)
-                }
+                        v.on_input { move e => table_header_wheel_input(e, .Disk, cur_hx, tbl.max_scroll_x) }
 
-                draw_virtual_disk_rows(s, mut v, src, indices, cols.view_of(), tracks.view_of(), list_h, max_r, max_w, t)
+                        draw_virtual_disk_rows(s, mut v, src, indices, tbl.cols.view_of(), tbl.tracks.view_of(), at, cur_off, max_off, cur_hx, tbl.max_scroll_x, max_r, max_w, t)
+                    }
+                    let sb_st = ui.Style { clip_children: true }
+                    v.col("sb_overlay", ui.Box { w: .Fill, h: .Fill, align: .End, pad: ui.Insets { top: 30.0, right: 2.0, left: 0.0, bottom: 0.0 }, style: v.style(sb_st) }) { mut v =>
+                        draw_list_scrollbar(mut v, "disk_sb", cur_off, max_off, eff_list_h, t)
+                    }
+                }
+                draw_hscroll_bar(s, mut v, .Disk, cur_hx, tbl.max_scroll_x, table_w, t)
             }
 
             hero.text(
@@ -319,7 +333,11 @@ priv fn draw_virtual_disk_rows(
     indices: [u64],
     cols: [str],
     tracks: [ui.GridTrack],
-    list_h: f32,
+    at: ui.ListAt,
+    cur_off: f32,
+    max_off: f32,
+    cur_hx: f32,
+    max_hx: f32,
     max_r: f64,
     max_w: f64,
     t: hero.theme.Theme,
@@ -330,8 +348,6 @@ priv fn draw_virtual_disk_rows(
         return
     }
     let stride = disk_row_stride()
-    let (at, max_off) = flat_list_at(total, s.disk_scroll, list_h)
-    let cur_off = std.f32.clamp(s.disk_scroll, 0.0, max_off)
     let r_col = rgba_with_alpha(t.accent, 0.22)
     let w_col = rgba_with_alpha(t.warning, 0.22)
     let list_st = ui.Style { clip_children: true }
@@ -381,16 +397,11 @@ priv fn draw_virtual_disk_rows(
                     }
                 }
                 v.on_input { move e =>
-                    if e.kind is .Wheel { dy, .. } {
-                        let next = std.f32.clamp(cur_off + dy, 0.0, max_off)
-                        if next != cur_off { .Send(.ScrollDiskProcs { offset: next }) } else { .Pass }
-                    } else { .Pass }
+                    table_wheel_input(e, .Disk, cur_off, max_off, cur_hx, max_hx) { next =>
+                        .ScrollDiskProcs { offset: next }
+                    }
                 }
             }
-        }
-        let sb_st = ui.Style { clip_children: true }
-        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(sb_st) }) { mut v =>
-            draw_list_scrollbar(mut v, "disk_sb", cur_off, max_off, list_h, t)
         }
     }
 }

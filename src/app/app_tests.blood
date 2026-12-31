@@ -749,7 +749,7 @@ test "native UI harness verifies table tabs have no global scroll and fit cleanl
         h.redraw()
         let sb_p = h.find("root/shell/statusbar")
         let card_p = h.find("root/shell/procs_full/proc_card")
-        let vp_p = h.find("root/shell/procs_full/proc_card/proc_frame/apps_vp")
+        let vp_p = h.find("root/shell/procs_full/proc_card/proc_frame/proc_vp_outer/hclip/apps_vp")
         assert(card_p.is_some() && vp_p.is_some() && sb_p.is_some())
         if card_p is .Some(cr) {
             if sb_p is .Some(sr) {
@@ -765,7 +765,7 @@ test "native UI harness verifies table tabs have no global scroll and fit cleanl
         assert(h.find("root/shell/disk_full/disk_tab_scroll").is_none())
         let sb_d = h.find("root/shell/statusbar")
         let card_d = h.find("root/shell/disk_full/disk_tab_col/disk_tbl_card")
-        let vp_d = h.find("root/shell/disk_full/disk_tab_col/disk_tbl_card/disk_frame/disk_vp")
+        let vp_d = h.find("root/shell/disk_full/disk_tab_col/disk_tbl_card/disk_frame/disk_vp_outer/hclip/disk_vp")
         assert(card_d.is_some() && vp_d.is_some() && sb_d.is_some())
         if card_d is .Some(cr) {
             if sb_d is .Some(sr) {
@@ -781,7 +781,7 @@ test "native UI harness verifies table tabs have no global scroll and fit cleanl
         assert(h.find("root/shell/net_full/net_tab_scroll").is_none())
         let sb_n = h.find("root/shell/statusbar")
         let card_n = h.find("root/shell/net_full/net_tab_col/net_tbl_card")
-        let vp_n = h.find("root/shell/net_full/net_tab_col/net_tbl_card/net_frame/conn_vp")
+        let vp_n = h.find("root/shell/net_full/net_tab_col/net_tbl_card/net_frame/conn_vp_outer/hclip/conn_vp")
         assert(card_n.is_some() && vp_n.is_some() && sb_n.is_some())
         if card_n is .Some(cr) {
             if sb_n is .Some(sr) {
@@ -814,7 +814,7 @@ test "native UI harness verifies table tabs have no global scroll and fit cleanl
     assert(hw.find("root/shell/split_ws/metrics_scroll").is_some())
     let sb_w = hw.find("root/shell/statusbar")
     let card_w = hw.find("root/shell/split_ws/procs_pane/proc_card")
-    let vp_w = hw.find("root/shell/split_ws/procs_pane/proc_card/proc_frame/apps_vp")
+    let vp_w = hw.find("root/shell/split_ws/procs_pane/proc_card/proc_frame/proc_vp_outer/hclip/apps_vp")
     assert(card_w.is_some() && vp_w.is_some() && sb_w.is_some())
     if card_w is .Some(cr) {
         if sb_w is .Some(sr) {
@@ -823,6 +823,107 @@ test "native UI harness verifies table tabs have no global scroll and fit cleanl
         }
     }
     if vp_w is .Some(vr) { assert(vr.h >= 500.0) }
+}
+
+test "build_table_layout computes horizontal overflow cleanly and prevents flex collapse" {
+    let pref = default_table_pref(.Apps)
+    // Default Apps columns fit comfortably inside 892pt -> no horizontal scroll, name remains .Fr
+    let fit = build_table_layout(.Apps, pref, 892.0, 6.0, 36.0)
+    assert(fit.max_scroll_x == 0.0)
+    assert(fit.content_w == 892.0)
+    assert(fit.tracks[0] is .Fr { .. })
+
+    // Widening several columns past 892pt activates horizontal overflow and locks flex columns at >= min_width
+    let tc = default_table_configs()
+    apply_table_preset(mut tc, .Apps, .Full)
+    set_table_col_width(mut tc, .Apps, "origin", 240.0)
+    set_table_col_width(mut tc, .Apps, "cpu", 160.0)
+    set_table_col_width(mut tc, .Apps, "ram", 170.0)
+    let over = build_table_layout(.Apps, get_table_pref(tc, .Apps), 892.0, 6.0, 36.0)
+    assert(over.max_scroll_x > 100.0)
+    assert(over.content_w > 992.0)
+    // Unresized flex column (`name`) is locked to Fixed(min_width = 120.0) instead of collapsing to 0
+    if over.tracks[0] is .Fixed { pt } {
+        assert(pt == 120.0)
+    } else {
+        assert(false)
+    }
+}
+
+test "native UI harness verifies horizontal table scrolling when columns overflow viewport" {
+    let cmds = ui.Cmds.new<Msg>()
+    let h = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), 940.0, 1148.0, false)
+    update_model(mut h.model, .JumpToProcesses, mut cmds)
+    h.redraw()
+
+    // Default widths fit inside 940pt -> no horizontal scrollbar rendered
+    assert(h.find("root/shell/procs_full/proc_card/proc_frame/hscroll_bar").is_none())
+
+    // Widen columns manually so total width exceeds viewport
+    set_table_col_width(mut h.model.table_configs, .Apps, "name", 520.0)
+    set_table_col_width(mut h.model.table_configs, .Apps, "origin", 240.0)
+    set_table_col_width(mut h.model.table_configs, .Apps, "cpu", 160.0)
+    set_table_col_width(mut h.model.table_configs, .Apps, "ram", 170.0)
+    h.redraw()
+
+    // Horizontal scrollbar appears, card stays strictly inside window and above statusbar
+    assert(h.find("root/shell/procs_full/proc_card/proc_frame/hscroll_bar").is_some())
+    let card = h.find("root/shell/procs_full/proc_card")
+    let sb = h.find("root/shell/statusbar")
+    let clip0 = h.find("root/shell/procs_full/proc_card/proc_frame/proc_vp_outer/hclip")
+    let inner0 = h.find("root/shell/procs_full/proc_card/proc_frame/proc_vp_outer/hclip/h_inner")
+    assert(card.is_some() && sb.is_some() && clip0.is_some() && inner0.is_some())
+    if card is .Some(cr) {
+        assert(cr.w <= 940.0 - 23.0)
+        if sb is .Some(sr) { assert(cr.y + cr.h <= sr.y + 0.5) }
+    }
+    let start_x: f32 = 0.0
+    if clip0 is .Some(cl) {
+        if inner0 is .Some(inn) {
+            assert(std.f32.abs(inn.x - cl.x) <= 2.0)
+            assert(inn.w > cl.w + 150.0)
+            start_x = inn.x
+        }
+    }
+
+    // Pan horizontally by 220pt -> header + rows shift left by 220pt so off-screen right columns enter view
+    update_model(mut h.model, .ScrollTableX { table: .Apps, offset: 220.0 }, mut cmds)
+    h.redraw()
+    let inner1 = h.find("root/shell/procs_full/proc_card/proc_frame/proc_vp_outer/hclip/h_inner")
+    assert(inner1.is_some())
+    if inner1 is .Some(inn) {
+        assert(std.f32.abs((start_x - inn.x) - 220.0) <= 2.0)
+    }
+
+    // Dragging the horizontal scrollbar thumb updates offset cleanly
+    update_model(mut h.model, .HScrollDragStart { table: .Apps, base_x: 220.0, ratio: 1.5, max_x: 400.0 }, mut cmds)
+    update_model(mut h.model, .HScrollDragMove { dx: 40.0 }, mut cmds)
+    update_model(mut h.model, .HScrollDragEnd, mut cmds)
+    assert(std.f32.abs(h.model.apps_scroll_x - 280.0) <= 0.5)
+
+    // Resetting columns restores offset to 0 and hides the horizontal scrollbar
+    update_model(mut h.model, .ResetTableConfig { table: .Apps }, mut cmds)
+    h.redraw()
+    assert(h.model.apps_scroll_x == 0.0)
+    assert(h.find("root/shell/procs_full/proc_card/proc_frame/hscroll_bar").is_none())
+
+    // Also verify Network -> Connections table horizontal overflow & panning
+    update_model(mut h.model, .JumpToNetwork, mut cmds)
+    set_table_col_width(mut h.model.table_configs, .Connections, "remote", 540.0)
+    set_table_col_width(mut h.model.table_configs, .Connections, "process", 280.0)
+    h.redraw()
+    assert(h.find("root/shell/net_full/net_tab_col/net_tbl_card/net_frame/hscroll_bar").is_some())
+    let cclip = h.find("root/shell/net_full/net_tab_col/net_tbl_card/net_frame/conn_vp_outer/hclip")
+    let c0 = h.find("root/shell/net_full/net_tab_col/net_tbl_card/net_frame/conn_vp_outer/hclip/h_inner")
+    assert(cclip.is_some() && c0.is_some())
+    update_model(mut h.model, .ScrollTableX { table: .Connections, offset: 180.0 }, mut cmds)
+    h.redraw()
+    let c1 = h.find("root/shell/net_full/net_tab_col/net_tbl_card/net_frame/conn_vp_outer/hclip/h_inner")
+    if c0 is .Some(r0) {
+        if c1 is .Some(r1) {
+            assert(std.f32.abs((r0.x - r1.x) - 180.0) <= 2.0)
+        }
+    }
 }
 
 test "HU-4.1 lazy polling scope skips ss off Network/ProcDrawer and triggers immediate refresh on entry" {

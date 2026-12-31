@@ -117,6 +117,10 @@ pub enum Msg {
     ColResizeEnd
     ColResizeCancel
     ResetColWidth { table: TableId, col: str }
+    ScrollTableX { table: TableId, offset: f32 }
+    HScrollDragStart { table: TableId, base_x: f32, ratio: f32, max_x: f32 }
+    HScrollDragMove { dx: f32 }
+    HScrollDragEnd
     SelectProcTab { nav: hero.Navigation }
     ToggleTreeTab
     SortProcs { key: ProcSortKey }
@@ -247,6 +251,17 @@ pub struct Model {
     pub col_drag_col: str = ""
     pub col_drag_base_w: f32 = 100.0
     pub col_drag_had_custom: bool = false
+    pub apps_scroll_x: f32 = 0.0
+    pub tree_scroll_x: f32 = 0.0
+    pub pids_scroll_x: f32 = 0.0
+    pub disk_scroll_x: f32 = 0.0
+    pub net_scroll_x: f32 = 0.0
+    pub conns_scroll_x: f32 = 0.0
+    pub hscroll_drag_active: bool = false
+    pub hscroll_drag_table: TableId = .Apps
+    pub hscroll_drag_base_x: f32 = 0.0
+    pub hscroll_drag_ratio: f32 = 1.0
+    pub hscroll_drag_max_x: f32 = 0.0
 
     pub confirm_kind: ConfirmKind = .Close
     pub confirm_pid: u64 = 0
@@ -293,6 +308,28 @@ pub fn state_tone(s: str) -> hero.core.Color {
         "D" => .Danger
         "Z" => .Warning
         _ => .Default
+    }
+}
+
+pub fn get_table_scroll_x(s: Model, table: TableId) -> f32 {
+    match table {
+        .Apps => s.apps_scroll_x
+        .Tree => s.tree_scroll_x
+        .Pids => s.pids_scroll_x
+        .Disk => s.disk_scroll_x
+        .Network => s.net_scroll_x
+        .Connections => s.conns_scroll_x
+    }
+}
+
+pub fn set_table_scroll_x(mut s: Model, table: TableId, offset: f32) {
+    match table {
+        .Apps => s.apps_scroll_x = offset
+        .Tree => s.tree_scroll_x = offset
+        .Pids => s.pids_scroll_x = offset
+        .Disk => s.disk_scroll_x = offset
+        .Network => s.net_scroll_x = offset
+        .Connections => s.conns_scroll_x = offset
     }
 }
 
@@ -1295,6 +1332,7 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .ResetTableConfig { table } => {
             set_table_pref(mut s.table_configs, table, default_table_pref(table))
+            set_table_scroll_x(mut s, table, 0.0)
             if s.overlay == .ColumnsMenu {
                 close_overlay(mut s, mut cmds)
             }
@@ -1302,6 +1340,12 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .ResetAllTables => {
             s.table_configs = default_table_configs()
+            s.apps_scroll_x = 0.0
+            s.tree_scroll_x = 0.0
+            s.pids_scroll_x = 0.0
+            s.disk_scroll_x = 0.0
+            s.net_scroll_x = 0.0
+            s.conns_scroll_x = 0.0
             enqueue_save_config(mut s)
         }
         .ColResizeStart { table, col, base_w } => {
@@ -1337,6 +1381,25 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ResetColWidth { table, col } => {
             reset_table_col_width(mut s.table_configs, table, col)
             enqueue_save_config(mut s)
+        }
+        .ScrollTableX { table, offset } => {
+            set_table_scroll_x(mut s, table, std.f32.max(0.0, offset))
+        }
+        .HScrollDragStart { table, base_x, ratio, max_x } => {
+            s.hscroll_drag_active = true
+            s.hscroll_drag_table = table
+            s.hscroll_drag_base_x = base_x
+            s.hscroll_drag_ratio = ratio
+            s.hscroll_drag_max_x = max_x
+        }
+        .HScrollDragMove { dx } => {
+            if s.hscroll_drag_active {
+                let next = std.f32.clamp(s.hscroll_drag_base_x + dx * s.hscroll_drag_ratio, 0.0, s.hscroll_drag_max_x)
+                set_table_scroll_x(mut s, s.hscroll_drag_table, next)
+            }
+        }
+        .HScrollDragEnd => {
+            s.hscroll_drag_active = false
         }
         .SelectProcTab { nav } => {
             s.proc_tab = match nav.index { 1 => .Tree, 2 => .Pids, _ => .Apps }

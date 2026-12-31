@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>HU-3.2 — System Info Drawer (Clickable Hostname Badge)</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #16161e; --surface: #1f2335; --surface-2: #181a25; --surface-3: #292e42;
+    --fill-hover: rgba(192,202,245,0.12);
+    --border: #333a54; --border-soft: rgba(192,202,245,0.10);
+    --fg: #c0caf5; --fg-strong: #e2e8ff; --muted: #8b95bf;
+    --accent: #7aa2f7; --accent-soft: rgba(122,162,247,0.17); --accent-border: rgba(122,162,247,0.45); --accent-text: #a4c2ff;
+    --success: #9ece6a; --success-soft: rgba(158,206,106,0.16); --success-text: #b2e080;
+    --shadow: 0 8px 26px rgba(0,0,0,0.4); --radius: 6px;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      color-scheme: light;
+      --bg: #eceae0; --surface: #ffffff; --surface-2: #f2f0e5; --surface-3: #e6e4d9;
+      --fill-hover: rgba(16,15,15,0.09); --border: #cecbb8; --border-soft: #e2dfd0;
+      --fg: #100f0f; --fg-strong: #100f0f; --muted: #575653;
+      --accent: #205ea6; --accent-soft: rgba(32,94,166,0.12); --accent-border: rgba(32,94,166,0.42); --accent-text: #1a4f8c;
+      --success: #4f7919; --success-soft: rgba(79,121,25,0.13); --success-text: #3d6010;
+      --shadow: 0 8px 22px rgba(16,15,15,0.12);
+    }
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #eceae0; --surface: #ffffff; --surface-2: #f2f0e5; --surface-3: #e6e4d9;
+    --fill-hover: rgba(16,15,15,0.09); --border: #cecbb8; --border-soft: #e2dfd0;
+    --fg: #100f0f; --fg-strong: #100f0f; --muted: #575653;
+    --accent: #205ea6; --accent-soft: rgba(32,94,166,0.12); --accent-border: rgba(32,94,166,0.42); --accent-text: #1a4f8c;
+    --success: #4f7919; --success-soft: rgba(79,121,25,0.13); --success-text: #3d6010;
+    --shadow: 0 8px 22px rgba(16,15,15,0.12);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 13px; line-height: 1.48; }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 18px 16px 36px; }
+  .story-hd { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 13px 15px; margin-bottom: 14px; }
+  .story-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .eyebrow { font-family: var(--mono); font-size: 11px; color: var(--accent-text); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+  h1 { margin: 3px 0 4px; font-size: 16px; color: var(--fg-strong); }
+  .lead { margin: 0; font-size: 12.2px; color: var(--muted); }
+  .btn { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); border-radius: 5px; padding: 4px 9px; font-size: 11.5px; cursor: pointer; font-family: var(--sans); font-weight: 500; }
+  .btn:hover { background: var(--fill-hover); color: var(--fg-strong); }
+  .btn.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); font-weight: 600; }
+  .back-link { color: var(--accent-text); text-decoration: none; font-size: 12px; font-family: var(--mono); }
+  .back-link:hover { text-decoration: underline; }
+
+  /* Trigger Preview in Topbar */
+  .topbar-strip { background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; min-height: 46px; padding: 6px 14px; display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+  .host-trigger { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 5px; background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent-text); font-family: var(--mono); font-size: 11.5px; cursor: pointer; }
+  .host-trigger:hover { background: var(--fill-hover); }
+
+  .stage { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 14px; align-items: start; }
+  .drawer { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 15px 16px; display: flex; flex-direction: column; gap: 11px; box-shadow: var(--shadow); }
+  .inset { background: var(--surface-2); border-radius: var(--radius); padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .kv { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11.5px; }
+  .kv-val { font-family: var(--mono); text-align: right; color: var(--fg-strong); overflow-wrap: anywhere; }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+  .strong { color: var(--fg-strong); font-weight: 600; }
+  .copy-ok { background: var(--success-soft); color: var(--success-text); border-radius: 5px; padding: 6px 9px; font-size: 11.5px; display: none; }
+  .copy-ok.show { display: block; }
+  .spec-col { display: flex; flex-direction: column; gap: 10px; }
+  .spec-box { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+  .spec-box h2 { margin: 0 0 6px; font-size: 13px; color: var(--fg-strong); }
+  .spec-box ul { margin: 0; padding-left: 17px; font-size: 12px; color: var(--muted); }
+  .spec-box li { margin-bottom: 4px; }
+  code { font-family: var(--mono); font-size: 11px; background: var(--surface-2); padding: 1px 4px; border-radius: 3px; color: var(--fg); }
+  @media (max-width: 820px) { .stage { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="story-hd">
+    <div class="story-top">
+      <div>
+        <div class="eyebrow">Fase 3 · Historia HU-3.2 · Topbar Trigger + Drawer System Info</div>
+        <h1>Inventario Rápido <code>System Info</code> + <code>Copy specs</code></h1>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <a class="back-link" href="index.html">← Índice Fase 3</a>
+        <button class="btn" id="theme-btn" onclick="toggleTheme()">☾ Tokyo Night</button>
+      </div>
+    </div>
+    <p class="lead">Convierte el texto <code>hostname · uptime</code> que ya existe en el Topbar en un disparador discreto que abre un drawer derecho de inventario leído <strong>una sola vez al arrancar</strong> (0 costo por tick, sin despertar dGPU suspendida).</p>
+  </header>
+
+  <div class="topbar-strip">
+    <span class="strong">OmaTop</span>
+    <button class="host-trigger" type="button" onclick="flashDrawer()">omarchy · 4h 22m ⓘ</button>
+    <span class="muted" style="font-size:11.5px;">← Mismo espacio actual del Topbar (0 botones extra)</span>
+  </div>
+
+  <main class="stage">
+    <aside class="drawer" id="sys-drawer" aria-label="System Info drawer">
+      <div class="kv">
+        <span class="strong" style="font-size:14px;">System Info</span>
+        <button class="btn active" type="button" onclick="copySpecs()">Copy specs</button>
+      </div>
+      <div class="copy-ok" id="copy-toast">✓ Copied system specs to Wayland clipboard (wl-copy).</div>
+
+      <div class="inset">
+        <div class="strong" style="font-size:11.5px;margin-bottom:2px;">OS &amp; Session</div>
+        <div class="kv"><span class="muted">Operating System</span><span class="kv-val">Omarchy (Arch Linux)</span></div>
+        <div class="kv"><span class="muted">Kernel</span><span class="kv-val">6.18.2-arch1-1</span></div>
+        <div class="kv"><span class="muted">Compositor</span><span class="kv-val">Hyprland 0.57.2 (Wayland)</span></div>
+        <div class="kv"><span class="muted">Hostname · Uptime</span><span class="kv-val">omarchy · 4h 22m</span></div>
+      </div>
+
+      <div class="inset">
+        <div class="strong" style="font-size:11.5px;margin-bottom:2px;">Hardware</div>
+        <div class="kv"><span class="muted">Processor</span><span class="kv-val">Intel Core i7-7820HQ · 8 threads</span></div>
+        <div class="kv"><span class="muted">Memory</span><span class="kv-val">16.0 GB RAM · 8.0 GB Swap</span></div>
+        <div class="kv"><span class="muted">Graphics</span><span class="kv-val">Intel Graphics (card1) · AMD (suspended)</span></div>
+        <div class="kv"><span class="muted">Storage</span><span class="kv-val">nvme0n1 (464 GB btrfs)</span></div>
+      </div>
+
+      <div class="inset">
+        <div class="strong" style="font-size:11.5px;margin-bottom:2px;">Board &amp; Firmware (DMI)</div>
+        <div class="kv"><span class="muted">System</span><span class="kv-val">Apple Inc. MacBookPro14,3</span></div>
+        <div class="kv"><span class="muted">Board</span><span class="kv-val">Mac-551B86E5744E2388</span></div>
+        <div class="kv"><span class="muted">BIOS / UEFI</span><span class="kv-val">529.140.2.0.0 · 06/23/2024</span></div>
+      </div>
+    </aside>
+
+    <section class="spec-col">
+      <div class="spec-box">
+        <h2>Alcance exacto de HU-3.2</h2>
+        <ul>
+          <li><strong>Lectura única al iniciar:</strong> <code>/etc/os-release</code>, <code>/proc/sys/kernel/osrelease</code>, <code>/sys/class/dmi/id/{sys_vendor,product_name,board_name,bios_version,bios_date}</code> y versión de Hyprland (<code>hyprctl version</code> una sola vez si <code>HYPRLAND_INSTANCE_SIGNATURE</code> existe).</li>
+          <li><strong>Omisión limpia:</strong> si una VM/contenedor no expone DMI, oculta la caja <em>Board &amp; Firmware</em> en vez de mostrar campos vacíos.</li>
+          <li><strong>Reutiliza infraestructura existente:</strong> nuevo <code>OverlayKind.SystemInfoDrawer</code> + botón <code>Copy specs</code> usando el efecto <code>PendingHostEffect.CopyClipboard</code> (<code>wl-copy</code>) ya existente.</li>
+        </ul>
+      </div>
+      <div class="spec-box">
+        <h2>Qué NO toca esta historia</h2>
+        <ul>
+          <li>No añade pestañas ni iconos nuevos en el Topbar; tampoco toca CPU, Disk, Network, Processes, Battery ni Settings.</li>
+          <li>Respeta el invariante de <strong>no despertar dGPU suspendida</strong> (lee los nombres ya descubiertos por <code>collect_gpus()</code>).</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+</div>
+<script>
+function copySpecs() {
+  const el = document.getElementById("copy-toast");
+  el.classList.add("show");
+  setTimeout(() => el.classList.remove("show"), 2600);
+}
+function flashDrawer() {
+  const d = document.getElementById("sys-drawer");
+  d.style.borderColor = "var(--accent)";
+  setTimeout(() => d.style.borderColor = "var(--border)", 600);
+}
+function getTheme() { const f = document.documentElement.getAttribute("data-theme"); if (f) return f; return window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; }
+function toggleTheme() { const n = getTheme() === "light" ? "dark" : "light"; document.documentElement.setAttribute("data-theme", n); try { localStorage.setItem("omatop-p3-theme", n); } catch (_) {} document.getElementById("theme-btn").textContent = n === "light" ? "☀ Flexoki Light" : "☾ Tokyo Night"; }
+(function init() { try { const s = localStorage.getItem("omatop-p3-theme"); if (s) document.documentElement.setAttribute("data-theme", s); } catch (_) {} document.getElementById("theme-btn").textContent = getTheme() === "light" ? "☀ Flexoki Light" : "☾ Tokyo Night"; })();
+</script>
+</body>
+</html>

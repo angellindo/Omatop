@@ -73,85 +73,96 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
         ui.GridTrack.Fr { n: 1.0 }
     ]
 
-    v.grid(
-        "topbar",
+    v.row(
+        "topbar_wrap",
         ui.Box {
             w: .Fill
-            h: .Fixed(44.0)
-            gap: 8.0
+            h: .Fixed(48.0)
             align: .Center
             pad: ui.Insets { top: 0.0, left: 14.0, right: 14.0, bottom: 0.0 }
             style: v.style(bar_st)
         },
-        tracks,
     ) { mut v =>
-        v.row("tb_left", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            hero.hero_icon(mut v, "logo", .Activity, 18.0, t.accent, "OmaTop")
-            hero.text(mut v, "brand", "OmaTop", t, hero.Text { size: t.font_sm, face: ui.FACE_BOLD })
-        }
-
-        if is_split {
-            let nav_idx: u64 = match s.main_view {
-                .Disk => 1
-                .Network => 2
-                _ => 0
+        v.grid(
+            "topbar",
+            ui.Box {
+                w: .Fill
+                h: .Hug
+                gap: 8.0
+                align: .Center
+            },
+            tracks,
+        ) { mut v =>
+            v.row("tb_left", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                hero.hero_icon(mut v, "logo", .Activity, 18.0, t.accent, "OmaTop")
+                hero.text(mut v, "brand", "OmaTop", t, hero.Text { size: t.font_sm, face: ui.FACE_BOLD })
             }
-            let nav_items: [hero.Item; 3] = [
-                hero.Item { key: "summary", label: "Summary" },
-                hero.Item { key: "disk", label: "Disk" },
-                hero.Item { key: "net", label: "Network" }
-            ]
-            hero.tabs(mut v, "main_nav_split", nav_items, nav_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectMainView { nav, is_split: true } }
-        } else {
-            let nav_idx: u64 = match s.main_view {
-                .Summary => 0
-                .Processes => 1
-                .Disk => 2
-                .Network => 3
-            }
-            let nav_items: [hero.Item; 4] = [
-                hero.Item { key: "summary", label: "Summary" },
-                hero.Item { key: "procs", label: "Processes" },
-                hero.Item { key: "disk", label: "Disk" },
-                hero.Item { key: "net", label: "Network" }
-            ]
-            hero.tabs(mut v, "main_nav", nav_items, nav_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectMainView { nav, is_split: false } }
-        }
 
-        v.row("tb_right", ui.Box { w: .Fill, gap: 8.0, align: .Center, justify: .End }) { mut v =>
-            let right_base = v.scope_id()
-            if !s.snapshot.power.batteries.is_empty() || s.snapshot.power.total_watts.is_some() {
-                let icon = energy_pill_icon(s)
+            v.row("tb_center", ui.Box { w: .Hug, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                if is_split {
+                    let nav_idx: u64 = match s.main_view {
+                        .Disk => 1
+                        .Network => 2
+                        _ => 0
+                    }
+                    let nav_items: [hero.Item; 3] = [
+                        hero.Item { key: "summary", label: "Summary" },
+                        hero.Item { key: "disk", label: "Disk" },
+                        hero.Item { key: "net", label: "Network" }
+                    ]
+                    hero.tabs(mut v, "main_nav_split", nav_items, nav_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectMainView { nav, is_split: true } }
+                } else {
+                    let nav_idx: u64 = match s.main_view {
+                        .Summary => 0
+                        .Processes => 1
+                        .Disk => 2
+                        .Network => 3
+                    }
+                    let nav_items: [hero.Item; 4] = [
+                        hero.Item { key: "summary", label: "Summary" },
+                        hero.Item { key: "procs", label: "Processes" },
+                        hero.Item { key: "disk", label: "Disk" },
+                        hero.Item { key: "net", label: "Network" }
+                    ]
+                    hero.tabs(mut v, "main_nav", nav_items, nav_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectMainView { nav, is_split: false } }
+                }
+            }
+
+            v.row("tb_right", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, justify: .End }) { mut v =>
+                let right_base = v.scope_id()
+                if !s.snapshot.power.batteries.is_empty() || s.snapshot.power.total_watts.is_some() {
+                    let icon = energy_pill_icon(s)
+                    hero.button(
+                        mut v,
+                        "energy_btn",
+                        energy_pill_label(s, compact_energy),
+                        t,
+                        hero.Button {
+                            variant: if s.overlay == .BatteryDrawer { .Secondary } else { .Outline }
+                            size: .Sm
+                            icon: .Some(icon)
+                            expanded: s.overlay == .BatteryDrawer
+                        },
+                        .OpenOverlay { kind: .BatteryDrawer, owner: right_base.child("energy_btn").child("action") },
+                    )
+                    hero.hover_target(mut v, s.active_tip == .Some(.BatteryHeader)) { e => .HoverTip { tip: .BatteryHeader, event: e } }
+                }
+
                 hero.button(
                     mut v,
-                    "energy_btn",
-                    energy_pill_label(s, compact_energy),
+                    "settings_btn",
+                    "Settings",
                     t,
                     hero.Button {
-                        variant: if s.overlay == .BatteryDrawer { .Secondary } else { .Outline }
+                        variant: if s.overlay == .Settings { .Secondary } else { .Outline }
                         size: .Sm
-                        icon: .Some(icon)
-                        expanded: s.overlay == .BatteryDrawer
+                        icon: .Some(.Settings)
+                        icon_only: true
+                        expanded: s.overlay == .Settings
                     },
-                    .OpenOverlay { kind: .BatteryDrawer, owner: right_base.child("energy_btn").child("action") },
+                    .OpenOverlay { kind: .Settings, owner: right_base.child("settings_btn").child("action") },
                 )
-                hero.hover_target(mut v, s.active_tip == .Some(.BatteryHeader)) { e => .HoverTip { tip: .BatteryHeader, event: e } }
             }
-
-            hero.button(
-                mut v,
-                "settings_btn",
-                "Settings",
-                t,
-                hero.Button {
-                    variant: if s.overlay == .Settings { .Secondary } else { .Outline }
-                    size: .Sm
-                    icon: .Some(.Settings)
-                    icon_only: true
-                    expanded: s.overlay == .Settings
-                },
-                .OpenOverlay { kind: .Settings, owner: right_base.child("settings_btn").child("action") },
-            )
         }
     }
     hero.separator(mut v, "tb_sep", .Horizontal, t)

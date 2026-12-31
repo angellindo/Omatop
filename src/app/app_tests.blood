@@ -351,20 +351,53 @@ test "HU-2.5 native UI harness renders Self-Monitor OFF and ON across Topbar wid
             let h = hero.scene.Harness.open<Model, Msg>(move m, w, 720.0, false)
             h.redraw()
 
-            let nav_path = if w >= 1400.0 { "root/shell/topbar/main_nav_split" } else { "root/shell/topbar/main_nav" }
-            let left_r = h.find("root/shell/topbar/tb_left")
+            let nav_path = if w >= 1400.0 {
+                "root/shell/topbar_wrap/topbar/tb_center/main_nav_split"
+            } else {
+                "root/shell/topbar_wrap/topbar/tb_center/main_nav"
+            }
+            let wrap_r = h.find("root/shell/topbar_wrap")
+            let left_r = h.find("root/shell/topbar_wrap/topbar/tb_left")
+            let brand_r = h.find("root/shell/topbar_wrap/topbar/tb_left/brand")
             let nav_r = h.find(nav_path)
-            let energy_r = h.find("root/shell/topbar/tb_right/energy_btn")
-            let settings_r = h.find("root/shell/topbar/tb_right/settings_btn")
+            let energy_r = h.find("root/shell/topbar_wrap/topbar/tb_right/energy_btn")
+            let settings_r = h.find("root/shell/topbar_wrap/topbar/tb_right/settings_btn")
             let host_r = h.find("root/shell/statusbar/host")
             let pill_r = h.find("root/shell/statusbar/self_mon_pill")
 
+            assert(wrap_r.is_some())
             assert(left_r.is_some())
+            assert(brand_r.is_some())
             assert(nav_r.is_some())
             assert(energy_r.is_some())
             assert(settings_r.is_some())
             assert(host_r.is_some())
             assert(pill_r.is_some())
+
+            // Verify vertical centering inside the 48pt topbar (nothing stuck to y = 0)
+            if wrap_r is .Some(wr) {
+                let mid_y = wr.y + wr.h * 0.5
+                if brand_r is .Some(br) {
+                    assert(br.y >= 4.0)
+                    let cy = br.y + br.h * 0.5
+                    assert(cy >= mid_y - 2.0 && cy <= mid_y + 2.0)
+                }
+                if nav_r is .Some(nr) {
+                    assert(nr.y >= 4.0)
+                    let cy = nr.y + nr.h * 0.5
+                    assert(cy >= mid_y - 2.0 && cy <= mid_y + 2.0)
+                }
+                if energy_r is .Some(er) {
+                    assert(er.y >= 4.0)
+                    let cy = er.y + er.h * 0.5
+                    assert(cy >= mid_y - 2.0 && cy <= mid_y + 2.0)
+                }
+                if settings_r is .Some(sr) {
+                    assert(sr.y >= 4.0)
+                    let cy = sr.y + sr.h * 0.5
+                    assert(cy >= mid_y - 2.0 && cy <= mid_y + 2.0)
+                }
+            }
 
             if left_r is .Some(lr) {
                 if nav_r is .Some(nr) {
@@ -452,8 +485,8 @@ test "HU-3.2 native UI harness renders Topbar host trigger and System Info drawe
     h_half.redraw()
     let half_host = h_half.find("root/shell/statusbar/host")
     let half_pill = h_half.find("root/shell/statusbar/self_mon_pill")
-    let half_nav = h_half.find("root/shell/topbar/main_nav")
-    let half_settings = h_half.find("root/shell/topbar/tb_right/settings_btn")
+    let half_nav = h_half.find("root/shell/topbar_wrap/topbar/tb_center/main_nav")
+    let half_settings = h_half.find("root/shell/topbar_wrap/topbar/tb_right/settings_btn")
     assert(half_host.is_some())
     assert(half_pill.is_some())
     assert(half_nav.is_some())

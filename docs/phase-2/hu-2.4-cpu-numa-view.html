@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>HU-2.4 — Conditional NUMA View (Processor Card)</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #16161e; --surface: #1f2335; --surface-2: #181a25; --surface-3: #292e42;
+    --fill-hover: rgba(192,202,245,0.12);
+    --border: #333a54; --border-soft: rgba(192,202,245,0.10);
+    --fg: #c0caf5; --fg-strong: #e2e8ff; --muted: #8b95bf;
+    --accent: #7aa2f7; --accent-soft: rgba(122,162,247,0.17); --accent-border: rgba(122,162,247,0.45); --accent-text: #a4c2ff;
+    --success: #9ece6a; --success-soft: rgba(158,206,106,0.16); --success-text: #b2e080;
+    --warning: #e0af68; --warning-soft: rgba(224,175,104,0.17); --warning-text: #f0c885;
+    --ecore: #7dcfff; --ecore-soft: rgba(125,207,255,0.16); --ecore-text: #9ee0ff;
+    --shadow: 0 8px 26px rgba(0,0,0,0.4); --radius: 6px;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      color-scheme: light;
+      --bg: #eceae0; --surface: #ffffff; --surface-2: #f2f0e5; --surface-3: #e6e4d9;
+      --fill-hover: rgba(16,15,15,0.09); --border: #cecbb8; --border-soft: #e2dfd0;
+      --fg: #100f0f; --fg-strong: #100f0f; --muted: #575653;
+      --accent: #205ea6; --accent-soft: rgba(32,94,166,0.12); --accent-border: rgba(32,94,166,0.42); --accent-text: #1a4f8c;
+      --success: #4f7919; --success-soft: rgba(79,121,25,0.13); --success-text: #3d6010;
+      --warning: #ad8301; --warning-soft: rgba(173,131,1,0.14); --warning-text: #856300;
+      --ecore: #24837b; --ecore-soft: rgba(36,131,123,0.13); --ecore-text: #1b6962;
+      --shadow: 0 8px 22px rgba(16,15,15,0.12);
+    }
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #eceae0; --surface: #ffffff; --surface-2: #f2f0e5; --surface-3: #e6e4d9;
+    --fill-hover: rgba(16,15,15,0.09); --border: #cecbb8; --border-soft: #e2dfd0;
+    --fg: #100f0f; --fg-strong: #100f0f; --muted: #575653;
+    --accent: #205ea6; --accent-soft: rgba(32,94,166,0.12); --accent-border: rgba(32,94,166,0.42); --accent-text: #1a4f8c;
+    --success: #4f7919; --success-soft: rgba(79,121,25,0.13); --success-text: #3d6010;
+    --warning: #ad8301; --warning-soft: rgba(173,131,1,0.14); --warning-text: #856300;
+    --ecore: #24837b; --ecore-soft: rgba(36,131,123,0.13); --ecore-text: #1b6962;
+    --shadow: 0 8px 22px rgba(16,15,15,0.12);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 13px; line-height: 1.48; }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 18px 16px 36px; }
+  .story-hd { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 13px 15px; margin-bottom: 14px; }
+  .story-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .eyebrow { font-family: var(--mono); font-size: 11px; color: var(--accent-text); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+  h1 { margin: 3px 0 4px; font-size: 16px; color: var(--fg-strong); }
+  .lead { margin: 0; font-size: 12.2px; color: var(--muted); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--border-soft); }
+  .ctrl-lbl { font-family: var(--mono); font-size: 10.5px; color: var(--muted); text-transform: uppercase; }
+  .btn { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); border-radius: 5px; padding: 4px 9px; font-size: 11.5px; cursor: pointer; font-family: var(--sans); font-weight: 500; }
+  .btn:hover { background: var(--fill-hover); color: var(--fg-strong); }
+  .btn.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); font-weight: 600; }
+  .back-link { color: var(--accent-text); text-decoration: none; font-size: 12px; font-family: var(--mono); }
+  .back-link:hover { text-decoration: underline; }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 13px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow); }
+  .card-hd { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .chip { display: inline-flex; font-family: var(--mono); font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 5px; }
+  .chip-acc { background: var(--accent-soft); color: var(--accent-text); }
+  .chip-ok { background: var(--success-soft); color: var(--success-text); }
+  .chip-warn { background: var(--warning-soft); color: var(--warning-text); }
+  .inset { background: var(--surface-2); border-radius: var(--radius); padding: 10px; box-shadow: inset 2px 0 0 var(--accent); }
+  .panel-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 9px; }
+  .mini-tabs { display: inline-flex; gap: 2px; background: var(--surface-3); padding: 2px; border-radius: 5px; }
+  .mini-tab { border: none; background: transparent; color: var(--muted); font-size: 11px; padding: 2px 8px; border-radius: 4px; cursor: pointer; font-family: var(--sans); }
+  .mini-tab.active { background: var(--surface); color: var(--fg-strong); font-weight: 600; }
+  .numa-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .numa-node { background: var(--surface); border-radius: 6px; padding: 9px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .kv { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; gap: 8px; }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+  .strong { color: var(--fg-strong); font-weight: 600; }
+  .track { width: 100%; height: 6px; background: var(--surface-3); border-radius: 3px; overflow: hidden; }
+  .fill { height: 100%; border-radius: 3px; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+  .tip-lbl { cursor: help; border-bottom: 1px dotted transparent; }
+  .tip-lbl:hover { border-bottom-color: var(--accent); color: var(--fg-strong); }
+
+  .spec-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+  .spec-box { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+  .spec-box h2 { margin: 0 0 6px; font-size: 13px; color: var(--fg-strong); }
+  .spec-box ul { margin: 0; padding-left: 17px; font-size: 12px; color: var(--muted); }
+  .spec-box li { margin-bottom: 4px; }
+  code { font-family: var(--mono); font-size: 11px; background: var(--surface-2); padding: 1px 4px; border-radius: 3px; color: var(--fg); }
+  .tip-pop { position: fixed; max-width: 290px; background: var(--bg); color: var(--fg-strong); border: 1px solid var(--border); border-radius: 7px; padding: 7px 10px; font-size: 11.5px; box-shadow: var(--shadow); pointer-events: none; z-index: 99; display: none; }
+  .tip-pop.show { display: block; }
+  @media (max-width: 740px) { .numa-grid, .spec-row { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="story-hd">
+    <div class="story-top">
+      <div>
+        <div class="eyebrow">Fase 2 · Historia HU-2.4 · Tarjeta Processor (CPU)</div>
+        <h1>Vista Condicional <code>NUMA</code> (solo si existen &gt;1 nodos)</h1>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <a class="back-link" href="index.html">← Índice Fase 2</a>
+        <button class="btn" id="theme-btn" onclick="toggleTheme()">☾ Tokyo Night</button>
+      </div>
+    </div>
+    <p class="lead">Agrega un conmutador <code>Logical | NUMA</code> dentro del panel de hilos de CPU <strong>únicamente</strong> en sistemas multi-socket / Threadripper / EPYC con más de 1 nodo en <code>/sys/devices/system/node/</code>. En laptops y desktops de 1 nodo queda 100% invisible.</p>
+    <div class="controls">
+      <span class="ctrl-lbl">Máquina simulada</span>
+      <button class="btn active" id="m-2n" onclick="setMachine('2n')">2 Nodos NUMA (Workstation)</button>
+      <button class="btn" id="m-4n" onclick="setMachine('4n')">4 Nodos NUMA (Servidor)</button>
+      <button class="btn" id="m-1n" onclick="setMachine('1n')">1 Nodo (Laptop · selector oculto)</button>
+    </div>
+  </header>
+
+  <section class="card" aria-label="CPU Card conditional NUMA preview">
+    <div class="card-hd">
+      <span class="strong" style="font-size:14px;">Processor (CPU)</span>
+      <span class="chip chip-acc" id="numa-badge">2 NUMA Nodes</span>
+      <span style="flex:1;"></span>
+      <span class="muted mono" style="font-size:11.5px;" id="cpu-sub">AMD EPYC 9124 Dual-Socket · 16 threads</span>
+    </div>
+
+    <div class="inset">
+      <div class="panel-hd">
+        <span class="strong tip-lbl" style="font-size:12px;" data-tip="NUMA (Non-Uniform Memory Access) groups CPU cores with their closest local RAM banks on multi-socket workstations and servers.">
+          Per-thread usage
+        </span>
+        <div class="mini-tabs" id="view-switch">
+          <button class="mini-tab" id="tab-logical" onclick="setMode('logical')">Logical</button>
+          <button class="mini-tab active" id="tab-numa" onclick="setMode('numa')">NUMA</button>
+        </div>
+      </div>
+
+      <div id="panel-body"></div>
+    </div>
+  </section>
+
+  <section class="spec-row">
+    <div class="spec-box">
+      <h2>Alcance exacto de HU-2.4</h2>
+      <ul>
+        <li>Al iniciar, descubre <code>/sys/devices/system/node/node*/cpulist</code> (una sola vez, 0 costo por tick).</li>
+        <li>Si <code>numa_nodes.len() &lt;= 1</code>, <strong>no renderiza el selector ni cambia nada en pantalla</strong>.</li>
+        <li>Si <code>numa_nodes.len() &gt; 1</code>, muestra <code>Logical | NUMA</code> con tarjetas borderless por nodo (promedio de uso, rango de hilos y pico de hilo más cargado).</li>
+      </ul>
+    </div>
+    <div class="spec-box">
+      <h2>Qué NO toca esta historia</h2>
+      <ul>
+        <li>Cero cambios en máquinas de 1 nodo NUMA (la gran mayoría de laptops Omarchy).</li>
+        <li>No modifica P/E-Cores (<strong>HU-2.3</strong>), ni Battery, ni tablas, ni Topbar, ni Settings.</li>
+      </ul>
+    </div>
+  </section>
+</div>
+<div class="tip-pop" id="tip-pop"></div>
+<script>
+let machine = "2n", mode = "numa";
+const NODES = {
+  "2n": [
+    { name: "NUMA Node 0", threads: "T0–T7", avg: 34, peak: "T2 · 68%", col: "var(--accent)", chip: "chip-acc" },
+    { name: "NUMA Node 1", threads: "T8–T15", avg: 19, peak: "T10 · 37%", col: "var(--success)", chip: "chip-ok" }
+  ],
+  "4n": [
+    { name: "NUMA Node 0", threads: "T0–T15", avg: 54, peak: "T4 · 84%", col: "var(--accent)", chip: "chip-acc" },
+    { name: "NUMA Node 1", threads: "T16–T31", avg: 41, peak: "T22 · 72%", col: "var(--success)", chip: "chip-ok" },
+    { name: "NUMA Node 2", threads: "T32–T47", avg: 18, peak: "T36 · 31%", col: "var(--ecore)", chip: "chip-acc" },
+    { name: "NUMA Node 3", threads: "T48–T63", avg: 12, peak: "T51 · 24%", col: "var(--warning)", chip: "chip-warn" }
+  ]
+};
+function render() {
+  ["2n","4n","1n"].forEach(k => document.getElementById("m-" + k).classList.toggle("active", machine === k));
+  const multi = machine !== "1n";
+  document.getElementById("numa-badge").style.display = multi ? "inline-flex" : "none";
+  document.getElementById("numa-badge").textContent = machine === "4n" ? "4 NUMA Nodes" : "2 NUMA Nodes";
+  document.getElementById("cpu-sub").textContent = machine === "1n"
+    ? "AMD Ryzen 7 7840U · 8 threads (1 NUMA node — selector hidden)"
+    : (machine === "4n" ? "AMD Threadripper PRO · 64 threads · 4 NUMA nodes" : "AMD EPYC 9124 Dual-Socket · 16 threads · 2 NUMA nodes");
+  document.getElementById("view-switch").style.display = multi ? "inline-flex" : "none";
+  document.getElementById("tab-logical").classList.toggle("active", mode === "logical");
+  document.getElementById("tab-numa").classList.toggle("active", mode === "numa");
+
+  const body = document.getElementById("panel-body");
+  if (!multi || mode === "logical") {
+    const list = [22,18,41,15,29,20,14,31];
+    body.innerHTML = `<div class="grid2">${list.map((v, i) => `
+      <div>
+        <div class="kv" style="margin-bottom:3px;"><span class="muted mono">T${i}${multi ? " · N" + (i < 4 ? 0 : 1) : ""}</span><span class="mono">${v}%</span></div>
+        <div class="track"><div class="fill" style="width:${v}%;background:${multi && i >= 4 ? "var(--success)" : "var(--accent)"};"></div></div>
+      </div>
+    `).join("")}</div>`;
+    return;
+  }
+  const nodes = NODES[machine];
+  body.innerHTML = `<div class="numa-grid">${nodes.map(n => `
+    <div class="numa-node">
+      <div class="kv"><span class="strong">${n.name}</span><span class="chip ${n.chip}">${n.avg}% avg</span></div>
+      <div class="muted mono" style="font-size:11px;">Threads ${n.threads}</div>
+      <div class="track"><div class="fill" style="width:${n.avg}%;background:${n.col};"></div></div>
+      <div class="kv"><span class="muted">Peak thread</span><span class="mono">${n.peak}</span></div>
+    </div>
+  `).join("")}</div>`;
+}
+function setMachine(m) { machine = m; mode = m === "1n" ? "logical" : "numa"; render(); }
+function setMode(m) { mode = m; render(); }
+function getTheme() { const f = document.documentElement.getAttribute("data-theme"); if (f) return f; return window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; }
+function toggleTheme() { const n = getTheme() === "light" ? "dark" : "light"; document.documentElement.setAttribute("data-theme", n); try { localStorage.setItem("omatop-p2-theme", n); } catch (_) {} document.getElementById("theme-btn").textContent = n === "light" ? "☀ Flexoki Light" : "☾ Tokyo Night"; }
+const tip = document.getElementById("tip-pop");
+document.addEventListener("mouseover", e => { const t = e.target.closest(".tip-lbl"); if (!t || !t.dataset.tip) { tip.classList.remove("show"); return; } tip.textContent = t.dataset.tip; const r = t.getBoundingClientRect(); tip.style.left = Math.min(window.innerWidth - 304, Math.max(10, r.left)) + "px"; tip.style.top = Math.min(window.innerHeight - 90, r.bottom + 8) + "px"; tip.classList.add("show"); });
+document.addEventListener("mouseout", e => { if (e.target.closest(".tip-lbl")) tip.classList.remove("show"); });
+(function init() { try { const s = localStorage.getItem("omatop-p2-theme"); if (s) document.documentElement.setAttribute("data-theme", s); } catch (_) {} document.getElementById("theme-btn").textContent = getTheme() === "light" ? "☀ Flexoki Light" : "☾ Tokyo Night"; render(); })();
+</script>
+</body>
+</html>

@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>HU-2.5 — Opt-in Self-Monitor (Topbar Pill + Settings + Row Highlight)</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #16161e; --app-bg: #1a1b26; --surface: #1f2335; --surface-2: #181a25; --surface-3: #292e42;
+    --fill: rgba(192,202,245,0.06); --fill-hover: rgba(192,202,245,0.12);
+    --border: #333a54; --border-soft: rgba(192,202,245,0.10);
+    --fg: #c0caf5; --fg-strong: #e2e8ff; --muted: #8b95bf;
+    --accent: #7aa2f7; --accent-soft: rgba(122,162,247,0.17); --accent-border: rgba(122,162,247,0.45); --accent-text: #a4c2ff;
+    --success: #9ece6a; --success-soft: rgba(158,206,106,0.16); --success-text: #b2e080;
+    --shadow: 0 8px 26px rgba(0,0,0,0.4); --radius: 6px;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      color-scheme: light;
+      --bg: #eceae0; --app-bg: #fffcf0; --surface: #ffffff; --surface-2: #f2f0e5; --surface-3: #e6e4d9;
+      --fill: rgba(16,15,15,0.05); --fill-hover: rgba(16,15,15,0.09);
+      --border: #cecbb8; --border-soft: #e2dfd0;
+      --fg: #100f0f; --fg-strong: #100f0f; --muted: #575653;
+      --accent: #205ea6; --accent-soft: rgba(32,94,166,0.12); --accent-border: rgba(32,94,166,0.42); --accent-text: #1a4f8c;
+      --success: #4f7919; --success-soft: rgba(79,121,25,0.13); --success-text: #3d6010;
+      --shadow: 0 8px 22px rgba(16,15,15,0.12);
+    }
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #eceae0; --app-bg: #fffcf0; --surface: #ffffff; --surface-2: #f2f0e5; --surface-3: #e6e4d9;
+    --fill: rgba(16,15,15,0.05); --fill-hover: rgba(16,15,15,0.09);
+    --border: #cecbb8; --border-soft: #e2dfd0;
+    --fg: #100f0f; --fg-strong: #100f0f; --muted: #575653;
+    --accent: #205ea6; --accent-soft: rgba(32,94,166,0.12); --accent-border: rgba(32,94,166,0.42); --accent-text: #1a4f8c;
+    --success: #4f7919; --success-soft: rgba(79,121,25,0.13); --success-text: #3d6010;
+    --shadow: 0 8px 22px rgba(16,15,15,0.12);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 13px; line-height: 1.48; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 18px 16px 36px; }
+  .story-hd { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 13px 15px; margin-bottom: 14px; }
+  .story-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .eyebrow { font-family: var(--mono); font-size: 11px; color: var(--success-text); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+  h1 { margin: 3px 0 4px; font-size: 16px; color: var(--fg-strong); }
+  .lead { margin: 0; font-size: 12.2px; color: var(--muted); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--border-soft); }
+  .ctrl-lbl { font-family: var(--mono); font-size: 10.5px; color: var(--muted); text-transform: uppercase; }
+  .btn { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); border-radius: 5px; padding: 4px 9px; font-size: 11.5px; cursor: pointer; font-family: var(--sans); font-weight: 500; }
+  .btn:hover { background: var(--fill-hover); color: var(--fg-strong); }
+  .btn.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); font-weight: 600; }
+  .back-link { color: var(--accent-text); text-decoration: none; font-size: 12px; font-family: var(--mono); }
+  .back-link:hover { text-decoration: underline; }
+
+  .demo-stack { display: flex; flex-direction: column; gap: 12px; }
+  .surface-label { font-family: var(--mono); font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 5px; }
+
+  /* 1. Topbar preview */
+  .topbar-frame { background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; min-height: 48px; padding: 6px 14px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; box-shadow: var(--shadow); }
+  .tabs { display: inline-flex; gap: 2px; background: var(--surface-3); padding: 2px; border-radius: 6px; }
+  .tab { border: none; background: transparent; color: var(--muted); font-size: 11.5px; padding: 3px 9px; border-radius: 4px; font-family: var(--sans); }
+  .tab.active { background: var(--surface); color: var(--fg-strong); font-weight: 600; }
+  .self-pill { display: inline-flex; align-items: center; gap: 7px; padding: 4px 9px; border-radius: 6px; background: var(--surface); border: 1px solid var(--accent-border); font-family: var(--mono); font-size: 11px; color: var(--fg); }
+  .self-pill.hidden { display: none; }
+  .dot-ok { width: 6px; height: 6px; border-radius: 50%; background: var(--success); display: inline-block; }
+  .pill-outline { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--border); font-family: var(--mono); font-size: 11.5px; color: var(--fg); }
+
+  /* 2. Settings + Row Highlight split */
+  .split2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 13px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow); }
+  .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px; border-radius: var(--radius); background: var(--surface-2); }
+  .switch-btn { position: relative; width: 38px; height: 22px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-3); cursor: pointer; flex-shrink: 0; transition: background .15s; }
+  .switch-btn.on { background: var(--accent); border-color: var(--accent); }
+  .knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .switch-btn.on .knob { transform: translateX(16px); }
+
+  .tbl { width: 100%; border-collapse: collapse; font-size: 11.5px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+  .tbl th { background: var(--surface); color: var(--muted); font-weight: 500; padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--border); }
+  .tbl th.num, .tbl td.num { text-align: right; }
+  .tbl td { padding: 7px 8px; border-bottom: 1px solid var(--border-soft); }
+  .tbl tr:last-child td { border-bottom: none; }
+  .tbl tr.self-on { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+  .chip { display: inline-flex; font-family: var(--mono); font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent-text); margin-left: 5px; }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+  .strong { color: var(--fg-strong); font-weight: 600; }
+  .tip-lbl { cursor: help; border-bottom: 1px dotted transparent; }
+  .tip-lbl:hover { border-bottom-color: var(--accent); color: var(--fg-strong); }
+  code { font-family: var(--mono); font-size: 11px; background: var(--surface-2); padding: 1px 4px; border-radius: 3px; color: var(--fg); }
+  .spec-box { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+  .spec-box h2 { margin: 0 0 6px; font-size: 13px; color: var(--fg-strong); }
+  .spec-box ul { margin: 0; padding-left: 17px; font-size: 12px; color: var(--muted); }
+  .spec-box li { margin-bottom: 4px; }
+  .tip-pop { position: fixed; max-width: 290px; background: var(--bg); color: var(--fg-strong); border: 1px solid var(--border); border-radius: 7px; padding: 7px 10px; font-size: 11.5px; box-shadow: var(--shadow); pointer-events: none; z-index: 99; display: none; }
+  .tip-pop.show { display: block; }
+  @media (max-width: 780px) { .split2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="story-hd">
+    <div class="story-top">
+      <div>
+        <div class="eyebrow">Fase 2 · Historia HU-2.5 · Topbar + Settings → General + Fila Propia</div>
+        <h1><code>Self-Monitor</code> opt-in (costo propio de OmaTop)</h1>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <a class="back-link" href="index.html">← Índice Fase 2</a>
+        <button class="btn" id="theme-btn" onclick="toggleTheme()">☾ Tokyo Night</button>
+      </div>
+    </div>
+    <p class="lead">Desactivado por defecto para no añadir ruido. Al activarlo en <code>Settings → General</code> (guardado en <code>config.toml</code>), muestra la píldora de overhead propio en la barra superior (en ventanas anchas &ge; 980pt) y resalta la fila de <code>omatop</code> en la tabla de procesos.</p>
+    <div class="controls">
+      <span class="ctrl-lbl">Estado</span>
+      <button class="btn" id="st-off" onclick="setOn(false)">OFF (Default · 0 cambios visuales)</button>
+      <button class="btn active" id="st-on" onclick="setOn(true)">ON (Activo)</button>
+      <button class="btn" id="st-narrow" onclick="toggleNarrow()">Ancho ventana: 1200pt (píldora completa)</button>
+    </div>
+  </header>
+
+  <div class="demo-stack">
+    <div>
+      <div class="surface-label">1. Topbar (píldora condicional, oculta en OFF y abreviada en ventanas estrechas)</div>
+      <div class="topbar-frame" id="topbar-frame">
+        <span class="strong">OmaTop</span>
+        <span class="muted mono" id="host-meta" style="font-size:11.5px;">omarchy · 4h 22m</span>
+        <div class="tabs">
+          <span class="tab active">Summary</span>
+          <span class="tab">Processes</span>
+          <span class="tab">Disk</span>
+          <span class="tab">Network</span>
+        </div>
+        <span style="flex:1;"></span>
+        <div class="self-pill tip-lbl" id="self-pill" data-tip="Shows OmaTop's own CPU share, resident memory (RSS), and telemetry collector sample time so you can inspect its monitoring overhead.">
+          <span class="dot-ok"></span>
+          <span>OmaTop</span>
+          <span class="muted">·</span>
+          <strong class="strong">0.4%</strong>
+          <span class="muted" id="pill-sep1">·</span>
+          <span id="pill-ram">28 MB</span>
+          <span class="muted" id="pill-sep2">·</span>
+          <span class="muted" id="pill-ms">3.8 ms</span>
+        </div>
+        <span class="pill-outline">82% · 14.8 W</span>
+        <span class="pill-outline">⚙</span>
+      </div>
+    </div>
+
+    <div class="split2">
+      <div>
+        <div class="surface-label">2. Settings → General (persistido en config.toml)</div>
+        <div class="card">
+          <div class="strong">Settings · General</div>
+          <div class="switch-row">
+            <div>
+              <div class="strong tip-lbl" data-tip="Displays OmaTop's own CPU, RAM, and poll cycle latency in the topbar and highlights OmaTop's row in the process table.">
+                Show Self-Monitor (OmaTop overhead)
+              </div>
+              <div class="muted" style="font-size:11.5px;margin-top:2px;">Off by default. Measures CPU %, RSS memory, and collector cycle duration.</div>
+            </div>
+            <button class="switch-btn on" id="sw" onclick="setOn(!on)" aria-label="Toggle Self-Monitor"><span class="knob"></span></button>
+          </div>
+          <div class="mono muted" style="font-size:11px;">~/.config/omatop/config.toml → <code>self_monitor = <span id="cfg-val">true</span></code></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="surface-label">3. Resaltado de fila propia en Processes (Apps / PIDs)</div>
+        <div class="card">
+          <table class="tbl">
+            <thead><tr><th>Process</th><th class="num">PID</th><th class="num">CPU %</th><th class="num">RAM</th></tr></thead>
+            <tbody>
+              <tr><td class="strong">Ghostty</td><td class="num mono muted">2904</td><td class="num mono">2.1%</td><td class="num mono">240 MB</td></tr>
+              <tr id="self-tr" class="self-on"><td class="strong">omatop<span class="chip" id="self-tag">This app</span></td><td class="num mono muted">2075057</td><td class="num mono">0.4%</td><td class="num mono">28 MB</td></tr>
+              <tr><td class="strong">NetworkManager</td><td class="num mono muted">640</td><td class="num mono">0.3%</td><td class="num mono">24 MB</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="spec-box">
+      <h2>Alcance y seguridad de HU-2.5</h2>
+      <ul>
+        <li><strong>Medición real:</strong> lee <code>/proc/self/stat</code> (PID + ticks CPU), <code>/proc/self/status</code> (VmRSS) y tiempo real de <code>TelemetryCollector.sample()</code> en milisegundos (<code>std.perf.now_ns()</code>).</li>
+        <li><strong>Default limpio:</strong> <code>self_monitor = false</code> por defecto — cero píldora y cero resaltado hasta que el usuario lo active.</li>
+        <li><strong>Responsive:</strong> en ventanas &lt; 980pt, muestra formato compacto (<code>0.4% · 3.8 ms</code>) o se oculta bajo 760pt para que la Topbar nunca haga overflow.</li>
+      </ul>
+    </div>
+  </div>
+</div>
+<div class="tip-pop" id="tip-pop"></div>
+<script>
+let on = true, narrow = false;
+function render() {
+  document.getElementById("st-off").classList.toggle("active", !on);
+  document.getElementById("st-on").classList.toggle("active", on);
+  document.getElementById("sw").classList.toggle("on", on);
+  document.getElementById("cfg-val").textContent = on ? "true" : "false";
+  document.getElementById("self-pill").classList.toggle("hidden", !on);
+  document.getElementById("self-tr").classList.toggle("self-on", on);
+  document.getElementById("self-tag").style.display = on ? "inline-flex" : "none";
+  document.getElementById("host-meta").style.display = narrow ? "none" : "inline";
+  document.getElementById("pill-sep1").style.display = narrow ? "none" : "inline";
+  document.getElementById("pill-ram").style.display = narrow ? "none" : "inline";
+  document.getElementById("topbar-frame").style.maxWidth = narrow ? "780px" : "100%";
+  document.getElementById("st-narrow").textContent = narrow ? "Ancho ventana: 780pt (compacta)" : "Ancho ventana: 1200pt (completa)";
+  document.getElementById("st-narrow").classList.toggle("active", narrow);
+}
+function setOn(v) { on = v; render(); }
+function toggleNarrow() { narrow = !narrow; render(); }
+function getTheme() { const f = document.documentElement.getAttribute("data-theme"); if (f) return f; return window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; }
+function toggleTheme() { const n = getTheme() === "light" ? "dark" : "light"; document.documentElement.setAttribute("data-theme", n); try { localStorage.setItem("omatop-p2-theme", n); } catch (_) {} document.getElementById("theme-btn").textContent = n === "light" ? "☀ Flexoki Light" : "☾ Tokyo Night"; }
+const tip = document.getElementById("tip-pop");
+document.addEventListener("mouseover", e => { const t = e.target.closest(".tip-lbl"); if (!t || !t.dataset.tip) { tip.classList.remove("show"); return; } tip.textContent = t.dataset.tip; const r = t.getBoundingClientRect(); tip.style.left = Math.min(window.innerWidth - 304, Math.max(10, r.left)) + "px"; tip.style.top = Math.min(window.innerHeight - 90, r.bottom + 8) + "px"; tip.classList.add("show"); });
+document.addEventListener("mouseout", e => { if (e.target.closest(".tip-lbl")) tip.classList.remove("show"); });
+(function init() { try { const s = localStorage.getItem("omatop-p2-theme"); if (s) document.documentElement.setAttribute("data-theme", s); } catch (_) {} document.getElementById("theme-btn").textContent = getTheme() === "light" ? "☀ Flexoki Light" : "☾ Tokyo Night"; render(); })();
+</script>
+</body>
+</html>

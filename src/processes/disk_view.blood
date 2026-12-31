@@ -18,6 +18,75 @@ priv fn filter_disk_procs(raw: [ProcEntry], s: Model) -> Vec<ProcEntry> {
     out
 }
 
+priv fn fmt_cap_gb(gb: f64) -> str {
+    if gb < 1.0 {
+        return "${(gb * 1024.0 + 0.5).to_u64()} MB"
+    }
+    if gb < 10.0 {
+        return "${fmt_f1(gb)} GB"
+    }
+    "${(gb + 0.5).to_u64()} GB"
+}
+
+priv fn mount_sub_label(m: MountInfo) -> str {
+    let n = m.extra_subvols.len()
+    if n == 0 { return m.source.clone() }
+    let unit = if n == 1 { "subvol" } else { "subvols" }
+    "${m.source} · +$n $unit"
+}
+
+priv fn draw_disk_mounts_panel(s: Model, mut v: ui.View<Msg>, wide_hero: bool, t: hero.theme.Theme) {
+    let mounts = s.snapshot.mounts
+    if mounts.is_empty() { return }
+    let cnt_lbl = if mounts.len() == 1 { "1 mounted volume" } else { "${mounts.len()} mounted volumes" }
+    let tile_st = ui.Style { bg: .Some(hero.ink(t.surface)), radius: t.radius }
+
+    v.col("disk_mounts", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets { top: 8.0, bottom: 8.0, left: 10.0, right: 10.0 }, style: v.style(inset_style(t)) }) { mut v =>
+        v.row("dm_hd", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            tip_text_label(s, mut v, "dm_t", "Storage & Mounts", .DiskMounts, t, false)
+            v.spacer("sp", .Fill, .Hug)
+            hero.text(mut v, "dm_cnt", cnt_lbl, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+        }
+        if wide_hero && mounts.len() > 1 {
+            let two: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]
+            v.grid("dm_grid", ui.Box { w: .Fill, gap: 8.0 }, two) { mut v =>
+                for i in 0..mounts.len() {
+                    draw_mount_tile(mut v, i, mounts[i], tile_st, t)
+                }
+            }
+        } else {
+            v.col("dm_col", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                for i in 0..mounts.len() {
+                    draw_mount_tile(mut v, i, mounts[i], tile_st, t)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_mount_tile(mut v: ui.View<Msg>, idx: u64, m: MountInfo, tile_st: ui.Style, t: hero.theme.Theme) {
+    let frac = (m.used_pct / 100.0).to_f32()
+    let pct_i = (m.used_pct + 0.5).to_u64()
+    let tone: hero.core.Color = if m.used_pct >= 90.0 { .Danger } else if m.used_pct >= 78.0 { .Warning } else { .Accent }
+    let sub_lbl = mount_sub_label(m)
+    let cap_lbl = "${fmt_cap_gb(m.used_gb)} / ${fmt_cap_gb(m.total_gb)} · ${fmt_cap_gb(m.avail_gb)} free"
+
+    v.col_ix(200 + idx, ui.Box { w: .Fill, gap: 5.0, pad: ui.Insets { top: 7.0, bottom: 7.0, left: 10.0, right: 10.0 }, style: v.style(tile_st) }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            hero.text(mut v, "mp", m.mountpoint, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+            hero.chip(mut v, "fs", m.fs_type, t, hero.Chip { color: .Default, size: .Sm })
+            v.spacer("sp", .Fill, .Hug)
+            hero.chip(mut v, "pc", "$pct_i%", t, hero.Chip { color: tone, size: .Sm })
+        }
+        fluid_bar(mut v, "bar", frac, 6.0, tone, t)
+        v.row("bot", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            hero.text(mut v, "src", sub_lbl, t, hero.Text { size: t.font_xs, muted: true })
+            v.spacer("sp", .Fill, .Hug)
+            hero.text(mut v, "cap", cap_lbl, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+        }
+    }
+}
+
 priv fn draw_disk_hero_left(
     s: Model,
     mut v: ui.View<Msg>,
@@ -36,7 +105,7 @@ priv fn draw_disk_hero_left(
             metric_tile(s, mut v, "kio", "IOPS / Active", "$total_iops · ${fmt_f1(max_act)}%", .DiskIops, .None, t)
             metric_tile(s, mut v, "kp", "Active processes", "$active_procs with I/O", .TabDisk, .None, t)
         }
-        if !s.snapshot.disks.is_empty() {
+        if s.snapshot.mounts.is_empty() && !s.snapshot.disks.is_empty() {
             let d0 = s.snapshot.disks[0]
             if d0.used_gb is .Some(ugb) {
                 if d0.total_gb is .Some(tgb) {
@@ -103,7 +172,15 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
         hero.Item { key: "apps", label: "By App" },
         hero.Item { key: "pids", label: "By PID" }
     ]
-    let chrome_h: f32 = if !wide_hero { 540.0 } else if !wide_tb { 462.0 } else { 422.0 }
+    let mount_rows: f32 = if s.snapshot.mounts.is_empty() {
+        0.0
+    } else if wide_hero {
+        ((s.snapshot.mounts.len() + 1) / 2).to_f32()
+    } else {
+        s.snapshot.mounts.len().to_f32()
+    }
+    let mounts_h: f32 = if mount_rows > 0.0 { 44.0 + mount_rows * 72.0 } else { 0.0 }
+    let chrome_h: f32 = (if !wide_hero { 500.0 } else if !wide_tb { 422.0 } else { 384.0 }) + mounts_h
     let list_h = std.f32.max(200.0, v.height() - chrome_h)
 
     v.scroll("disk_tab_scroll", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
@@ -139,6 +216,8 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
                     draw_disk_hero_chart(s, mut v, t)
                 }
             }
+
+            draw_disk_mounts_panel(s, mut v, wide_hero, t)
         }
 
         hero.card(mut v, "disk_tbl_card", t, hero.Card { padding: 12.0, gap: 8.0 }) { mut v =>

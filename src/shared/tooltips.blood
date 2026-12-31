@@ -31,6 +31,7 @@ pub enum TipId {
     GpuVram
     GpuGtt
     DiskTitle
+    DiskMounts
     DiskActive
     DiskRead
     DiskWrite
@@ -124,6 +125,7 @@ pub fn tip_text(id: TipId) -> str {
         .GpuVram => "VRAM: dedicated high-speed graphics memory reserved for textures, windows, and video buffers."
         .GpuGtt => "Shared Memory (GTT): system RAM the GPU can use as shared or overflow graphics memory."
         .DiskTitle => "Disk / Storage: physical drives storing the OS, applications, and files."
+        .DiskMounts => "Storage & Mounts: mounted physical filesystems and storage pools. Shared Btrfs subvolumes are grouped under their primary mount so free space is never counted twice."
         .DiskActive => "Disk Active: percentage of time the drive was busy servicing read or write requests."
         .DiskRead => "Disk Read: rate at which applications are reading data from storage."
         .DiskWrite => "Disk Write: rate at which new data is being written to storage."

@@ -110,6 +110,38 @@ pub fn sample_demo_snapshot() -> SystemSnapshot {
             gtt_used_mb: .Some(307)
         }]
         disks: [DiskInfo { device: "nvme0n1", read_mbs: 28.0, write_mbs: 12.0, iops: 420, active_pct: 6.0, used_gb: .Some(184.0), total_gb: .Some(476.0) }]
+        mounts: [
+            MountInfo {
+                source: "/dev/mapper/root"
+                fs_type: "btrfs"
+                mountpoint: "/"
+                used_gb: 184.0
+                avail_gb: 292.0
+                total_gb: 476.0
+                used_pct: 38.7
+                extra_subvols: ["/home", "/var/log", "/var/cache/pacman/pkg"]
+            },
+            MountInfo {
+                source: "/dev/nvme0n1p1"
+                fs_type: "vfat"
+                mountpoint: "/boot"
+                used_gb: 1.3
+                avail_gb: 0.7
+                total_gb: 2.0
+                used_pct: 65.0
+                extra_subvols: []
+            },
+            MountInfo {
+                source: "/dev/sda1"
+                fs_type: "ext4"
+                mountpoint: "/run/media/angel/Backup"
+                used_gb: 412.0
+                avail_gb: 519.0
+                total_gb: 931.0
+                used_pct: 44.3
+                extra_subvols: []
+            }
+        ]
         nets: [
             NetInfo { iface: "wlan0", operstate: "up", physical: true, rx_mbs: 4.2, tx_mbs: 0.6, total_rx_mb: 1240.0, total_tx_mb: 180.0 },
             NetInfo { iface: "tailscale0", operstate: "unknown", physical: false, rx_mbs: 0.08, tx_mbs: 0.02, total_rx_mb: 42.0, total_tx_mb: 11.0 },

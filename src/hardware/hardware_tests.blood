@@ -39,3 +39,36 @@ test "is_virtual_iface_name separates physical NICs from virtual tunnels and bri
     assert(is_virtual_iface_name("wg0"))
     assert(is_virtual_iface_name("tun0"))
 }
+
+test "parse_df_mounts deduplicates Btrfs subvolumes, promotes root, handles spaces, and skips pseudo-mounts" {
+    let sample = """
+Filesystem       Type     1024-blocks      Used Available Capacity Mounted on
+devtmpfs         devtmpfs     8192000         0   8192000       0% /dev
+tmpfs            tmpfs        8192000     42000   8150000       1% /tmp
+/dev/mapper/root btrfs      486539264 188743680 295698432      39% /home
+/dev/mapper/root btrfs      486539264 188743680 295698432      39% /
+/dev/mapper/root btrfs      486539264 188743680 295698432      39% /var/log
+/dev/mapper/root btrfs      486539264 188743680 295698432      39% /var/cache/pacman/pkg
+/dev/nvme0n1p1   vfat         2097152   1363148    734004      65% /boot
+T3-Code.AppImage fuse.T3-Code.AppImage 261120 261120 0 100% /tmp/.mount_T3-CodANOmgb
+/dev/sda1        ext4       976224256 432013312 544210944      44% /run/media/angel/My Backup Drive
+"""
+
+    let mounts = parse_df_mounts(sample)
+    assert(mounts.len() == 3)
+
+    // Root is always first, with /home + /var/log + /var/cache/pacman/pkg grouped as extra subvols
+    assert(mounts[0].mountpoint == "/")
+    assert(mounts[0].fs_type == "btrfs")
+    assert(mounts[0].extra_subvols.len() == 3)
+    assert(mounts[0].total_gb > 460.0 && mounts[0].total_gb < 470.0)
+
+    // /boot comes before external media
+    assert(mounts[1].mountpoint == "/boot")
+    assert(mounts[1].fs_type == "vfat")
+    assert(mounts[1].used_pct > 64.0 && mounts[1].used_pct < 66.0)
+
+    // External drive with spaces in mountpoint preserved cleanly
+    assert(mounts[2].mountpoint == "/run/media/angel/My Backup Drive")
+    assert(mounts[2].fs_type == "ext4")
+}

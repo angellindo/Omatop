@@ -23,6 +23,17 @@ pub struct DiskInfo {
     pub total_gb: Option<f64> = .None
 }
 
+pub struct MountInfo {
+    pub source: str
+    pub fs_type: str
+    pub mountpoint: str
+    pub used_gb: f64 = 0.0
+    pub avail_gb: f64 = 0.0
+    pub total_gb: f64 = 0.0
+    pub used_pct: f64 = 0.0
+    pub extra_subvols: Vec<str> = []
+}
+
 pub struct NetInfo {
     pub iface: str
     pub operstate: str
@@ -53,6 +64,7 @@ pub struct HardwareTracker {
     pub prev_nets: Map<str, NetRaw> = Map.new()
     pub root_used_gb: Option<f64> = .None
     pub root_total_gb: Option<f64> = .None
+    pub mounts_cache: Vec<MountInfo> = []
     pub df_polls: u64 = 0
 }
 
@@ -142,37 +154,169 @@ pub fn collect_gpus() -> Vec<GpuInfo> needs { std.sys.Fs } {
     out
 }
 
-priv fn refresh_root_fs_capacity(mut hw: HardwareTracker) needs { std.sys.Process } {
+priv fn is_pseudo_mount(source: str, fs_type: str, mountpoint: str) -> bool {
+    if fs_type == "tmpfs"
+        || fs_type == "devtmpfs"
+        || fs_type == "efivarfs"
+        || fs_type == "squashfs"
+        || fs_type == "overlay"
+        || fs_type == "proc"
+        || fs_type == "sysfs"
+        || fs_type == "cgroup"
+        || fs_type == "cgroup2"
+        || fs_type == "ramfs"
+        || fs_type == "debugfs"
+        || fs_type == "tracefs"
+        || fs_type == "securityfs"
+        || fs_type == "pstore"
+        || fs_type == "mqueue"
+        || fs_type == "hugetlbfs"
+        || fs_type == "autofs"
+        || fs_type == "fusectl"
+        || fs_type == "configfs"
+        || fs_type == "binfmt_misc"
+        || fs_type == "devpts"
+        || fs_type == "bpf"
+        || fs_type == "nsfs"
+        || fs_type == "rpc_pipefs"
+    {
+        return true
+    }
+    if fs_type.contains("AppImage") || source.contains("AppImage") { return true }
+    if mountpoint.starts_with("/tmp/.mount_")
+        || mountpoint.starts_with("/run/user/")
+        || mountpoint.starts_with("/snap/")
+        || mountpoint.starts_with("/var/lib/docker/")
+        || mountpoint.starts_with("/var/lib/containers/")
+    {
+        return true
+    }
+    false
+}
+
+priv fn mount_sort_rank(mnt: str) -> u64 {
+    if mnt == "/" { return 0 }
+    if mnt == "/home" { return 1 }
+    if mnt == "/boot" || mnt == "/boot/efi" { return 2 }
+    if mnt.starts_with("/mnt/") || mnt.starts_with("/run/media/") || mnt.starts_with("/media/") { return 3 }
+    4
+}
+
+priv fn sort_mounts(mut list: Vec<MountInfo>) {
+    let n = list.len()
+    let i: u64 = 1
+    while i < n {
+        let key = list[i].clone()
+        let kr = mount_sort_rank(key.mountpoint)
+        let j = i
+        while j > 0 {
+            let pr = mount_sort_rank(list[j - 1].mountpoint)
+            let before = if kr != pr { kr < pr } else { key.mountpoint < list[j - 1].mountpoint }
+            if !before { break }
+            list[j] = list[j - 1].clone()
+            j -= 1
+        }
+        list[j] = move key
+        i += 1
+    }
+}
+
+/// Pure parser for POSIX `df -kPT` output.
+/// Filters pseudo/ephemeral mounts (tmpfs, efivarfs, AppImage, overlay) and deduplicates shared
+/// block devices (e.g. Omarchy Btrfs subvolumes on `/dev/mapper/root`) under their primary mount.
+pub fn parse_df_mounts(df_output: str) -> Vec<MountInfo> {
+    let out: Vec<MountInfo> = []
+    let by_source: Map<str, u64> = Map.new()
+    let line_no: u64 = 0
+
+    for line in df_output.lines() {
+        line_no += 1
+        if line_no == 1 { continue }
+        let cols = split_ws(line)
+        if cols.len() < 7 { continue }
+
+        let source = cols[0]
+        let fs_type = cols[1]
+        let tot_kb = parse_u64_opt(cols[2]) ?? 0
+        let used_kb = parse_u64_opt(cols[3]) ?? 0
+        let avail_kb = parse_u64_opt(cols[4]) ?? 0
+        if tot_kb == 0 { continue }
+
+        // Reconstruct mountpoint in case it contains spaces (columns 6..len)
+        let mnt = cols[6].clone()
+        for ci in 7..cols.len() {
+            mnt = "$mnt ${cols[ci]}"
+        }
+
+        if is_pseudo_mount(source, fs_type, mnt) { continue }
+
+        let total_gb = tot_kb.to_f64() / 1048576.0
+        let used_gb = used_kb.to_f64() / 1048576.0
+        let avail_gb = avail_kb.to_f64() / 1048576.0
+        let used_pct = clamp_pct((used_kb.to_f64() / tot_kb.to_f64()) * 100.0)
+
+        let dedup_key = if source.starts_with("/") { source.clone() } else { "$source|$mnt" }
+        if by_source.lookup(dedup_key) is .Some(idx) {
+            let cur = out[idx].clone()
+            if mnt == "/" && cur.mountpoint != "/" {
+                let prev_mnt = cur.mountpoint.clone()
+                cur.mountpoint = "/"
+                cur.extra_subvols.push(prev_mnt)
+            } else if mnt != cur.mountpoint {
+                cur.extra_subvols.push(mnt)
+            }
+            out[idx] = move cur
+        } else {
+            let idx = out.len()
+            let _ = by_source.insert(dedup_key, idx)
+            out.push(MountInfo {
+                source: source.clone()
+                fs_type: fs_type.clone()
+                mountpoint: mnt
+                used_gb
+                avail_gb
+                total_gb
+                used_pct
+                extra_subvols: []
+            })
+        }
+    }
+
+    sort_mounts(mut out)
+    out
+}
+
+priv fn refresh_mounts_capacity(mut hw: HardwareTracker) needs { std.sys.Process } {
     if hw.df_polls > 0 && (hw.df_polls % 15) != 0 {
         hw.df_polls += 1
         return
     }
     hw.df_polls += 1
     let cmd = std.sys.command("df")
-    cmd.args = ["-k", "/"]
+    cmd.args = ["-kPT"]
     cmd.timeout_ns = 800000000
     let res: Option<std.sys.Output> = try std.sys.Process.run(cmd)
     if res is .Some(out) {
-        let idx: u64 = 0
-        for line in out.stdout.lines() {
-            idx += 1
-            if idx < 2 { continue }
-            let cols = split_ws(line)
-            if cols.len() >= 4 {
-                let tot_kb = parse_u64_opt(cols[1]) ?? 0
-                let used_kb = parse_u64_opt(cols[2]) ?? 0
-                if tot_kb > 0 {
-                    hw.root_total_gb = .Some(tot_kb.to_f64() / 1048576.0)
-                    hw.root_used_gb = .Some(used_kb.to_f64() / 1048576.0)
-                }
+        let parsed = parse_df_mounts(out.stdout)
+        hw.root_used_gb = .None
+        hw.root_total_gb = .None
+        for m in parsed {
+            if m.mountpoint == "/" {
+                hw.root_used_gb = .Some(m.used_gb)
+                hw.root_total_gb = .Some(m.total_gb)
                 break
             }
         }
+        hw.mounts_cache = move parsed
     }
 }
 
+pub fn collect_mounts(hw: HardwareTracker) -> Vec<MountInfo> {
+    hw.mounts_cache.clone()
+}
+
 pub fn collect_disks(mut hw: HardwareTracker, dt_sec: f64) -> Vec<DiskInfo> needs { std.sys.Fs, std.sys.Process } {
-    refresh_root_fs_capacity(mut hw)
+    refresh_mounts_capacity(mut hw)
     let out: Vec<DiskInfo> = []
     let txt = read_file_trimmed("/proc/diskstats") ?? return out
     let first = true

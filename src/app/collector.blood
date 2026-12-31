@@ -17,6 +17,7 @@ pub struct SystemSnapshot {
     pub mem: MemorySnapshot = MemorySnapshot {}
     pub gpus: Vec<GpuInfo> = []
     pub disks: Vec<DiskInfo> = []
+    pub mounts: Vec<MountInfo> = []
     pub nets: Vec<NetInfo> = []
     pub fans: Vec<FanSensor> = []
     pub temps: Vec<TempSensor> = []
@@ -86,6 +87,7 @@ pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot n
     let (fans, temps, hwmon_powers) = collect_hwmon()
     let gpus = collect_gpus()
     let disks = collect_disks(mut tc.hw, dt_sec)
+    let mounts = collect_mounts(tc.hw)
     let nets = collect_nets(mut tc.hw, dt_sec)
     let power = collect_power_snapshot(mut tc.power, dt_sec, hwmon_powers.view_of())
 
@@ -147,6 +149,7 @@ pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot n
         mem
         gpus
         disks
+        mounts
         nets
         fans
         temps

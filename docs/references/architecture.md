@@ -8,12 +8,8 @@ All `.blood` files under `src/` belong to `namespace omatop` without child `pack
 ├── AGENTS.md / CLAUDE.md          # Behavioral rules + on-demand reference routing
 ├── package.blood / package.lock   # Blood 0.0.25 + BloodHeroUI v0.2.0 + toml (+ libc `setenv` FFI)
 ├── docs/
-│   ├── references/                # On-demand agent reference docs (this directory)
-│   ├── tmog-optimization-plan.html# 4-phase precision instrumentation & optimization roadmap
-│   ├── phase-2/                   # Segmented prototypes: Energy, P/E-Cores, Self-Monitor (HU-2.4 skipped)
-│   ├── phase-3/                   # Segmented prototypes: Storage & Mounts, System Info, Services
-│   ├── phase-4/                   # Segmented prototypes: Lazy polling, iGPU-first (HU-4.3 skipped)
-│   └── design-prototype.html      # Legacy v1 visual spec (superseded by phase-2..4 prototypes)
+│   ├── assets/                    # Application screenshots for README
+│   └── references/                # Application architecture, testing, and contributor docs
 ├── packaging/
 │   ├── omatop.desktop             # Omarchy desktop launcher
 │   ├── hyprland.lua               # Floating window rule (Omarchy 4.0 Quattro / Hyprland 0.57+)

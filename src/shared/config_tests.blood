@@ -95,3 +95,31 @@ test "optional Energy column exists in Apps and PIDs, respects presets, and pers
     assert(col_custom_width(apps_p, "energy") == .Some(112.0))
     assert(col_custom_width(pids_p, "energy") == .Some(68.0))
 }
+
+test "self_monitor config defaults to false, round-trips true/false, and stays compatible with legacy TOML" {
+    let def = default_app_config()
+    assert(!def.self_monitor)
+
+    let def_toml = serialize_app_config(def)
+    assert(def_toml.contains("self_monitor = false"))
+    let back_false = parse_app_config(def_toml)
+    assert(!back_false.self_monitor)
+
+    let enabled = default_app_config()
+    enabled.self_monitor = true
+    let enabled_toml = serialize_app_config(enabled)
+    assert(enabled_toml.contains("self_monitor = true"))
+    let back_true = parse_app_config(enabled_toml)
+    assert(back_true.self_monitor)
+
+    // Existing config.toml files without `self_monitor` must safely default to false
+    let legacy_toml = """
+[general]
+theme = "tokyo_night"
+refresh_ms = 1000
+"""
+    let back_legacy = parse_app_config(legacy_toml)
+    assert(back_legacy.theme == .TokyoNight)
+    assert(back_legacy.refresh_ms == 1000)
+    assert(!back_legacy.self_monitor)
+}

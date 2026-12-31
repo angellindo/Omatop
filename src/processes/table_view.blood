@@ -153,6 +153,36 @@ pub fn row_surface_style(t: hero.theme.Theme, selected: bool) -> ui.Style {
     }
 }
 
+priv fn self_row_surface_style(t: hero.theme.Theme, selected: bool) -> ui.Style {
+    let bg_col = if selected { rgba_with_alpha(t.accent, 0.18) } else { rgba_with_alpha(t.accent, 0.11) }
+    ui.Style {
+        bg: .Some(hero.ink(bg_col))
+        hover_bg: .Some(hero.ink(rgba_with_alpha(t.accent, 0.17)))
+        border: .Some(hero.ink(rgba_with_alpha(t.accent, 0.42)))
+        border_w: 1.0
+    }
+}
+
+priv fn resolve_self_app_key(snap: SystemSnapshot) -> str {
+    let self_pid = snap.self_metrics.pid
+    if self_pid == 0 { return "" }
+    for p in snap.procs {
+        if p.pid == self_pid {
+            return if p.cgroup_app.is_empty() { p.name.clone() } else { p.cgroup_app.clone() }
+        }
+    }
+    ""
+}
+
+priv fn is_self_proc_row(p: ProcEntry, is_app_mode: bool, self_pid: u64, self_app_key: str) -> bool {
+    if self_pid == 0 { return false }
+    if p.pid == self_pid { return true }
+    if is_app_mode && !self_app_key.is_empty() {
+        return p.cgroup_app == self_app_key || p.name == self_app_key
+    }
+    false
+}
+
 priv fn filtered_sorted_list(raw: [ProcEntry], s: Model) -> Vec<ProcEntry> {
     let out: Vec<ProcEntry> = []
     for p in raw {
@@ -221,6 +251,7 @@ priv fn draw_proc_flat_cell(
     mut v: ui.View<Msg>,
     cid: str,
     p: ProcEntry,
+    is_self_row: bool,
     ctx: FlatRowContext,
     t: hero.theme.Theme,
 ) {
@@ -237,6 +268,9 @@ priv fn draw_proc_flat_cell(
                 hero.link(mut v, "nm", p.name, .Default, false, t, inspect_msg)
                 if !count_tag.is_empty() {
                     hero.text(mut v, "cnt", count_tag, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                }
+                if is_self_row {
+                    hero.chip(mut v, "self_tag", "This app", t, hero.Chip { color: .Accent, size: .Sm })
                 }
             }
         }
@@ -335,18 +369,25 @@ priv fn draw_virtual_flat_rows(
     let vp_key = if is_app_mode { "apps_vp" } else { "pids_vp" }
     let list_key = if is_app_mode { "apps_list" } else { "pids_list" }
     let sb_key = if is_app_mode { "apps_sb" } else { "pids_sb" }
+    let self_pid = if s.self_monitor { s.snapshot.self_metrics.pid } else { 0 }
+    let self_app_key = if s.self_monitor && is_app_mode && self_pid > 0 {
+        resolve_self_app_key(s.snapshot)
+    } else {
+        ""
+    }
 
     v.stack(vp_key, ui.Box { w: .Fill, h: .Fixed(list_h) }) { mut v =>
         v.list(list_key, ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
             for i in at.first..at.end {
                 let p = items[i]
                 let selected = s.selected_pid == p.pid
-                let st = row_surface_style(t, selected)
+                let is_self_row = is_self_proc_row(p, is_app_mode, self_pid, self_app_key)
+                let st = if is_self_row { self_row_surface_style(t, selected) } else { row_surface_style(t, selected) }
 
                 v.col_ix(p.pid, ui.Box { w: .Fill, h: .Fixed(stride), style: v.style(st) }) { mut v =>
                     v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tracks.view_of()) { mut v =>
                         for cid in cols {
-                            draw_proc_flat_cell(mut v, cid, p, row_ctx, t)
+                            draw_proc_flat_cell(mut v, cid, p, is_self_row, row_ctx, t)
                         }
                         draw_row_menu_trigger(s, mut v, p.pid, t)
                     }

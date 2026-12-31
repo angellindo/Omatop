@@ -253,3 +253,102 @@ test "native UI harness renders responsive split, Processes tab, Tree view, Popo
     h.model.snapshot.power.total_watts = .None
     h.redraw()
 }
+
+test "HU-2.5 self-monitor: parse_self_pid_from_stat, ToggleSelfMonitor, config persistence, and demo fixture" {
+    assert(parse_self_pid_from_stat("2075057 (omatop) R 1084 2075057 1084 0 -1 4194304") == .Some(2075057))
+    assert(parse_self_pid_from_stat("  4219 (oma top (dev)) S 1 4219 4219") == .Some(4219))
+    assert(parse_self_pid_from_stat("") == .None)
+    assert(parse_self_pid_from_stat("   \n") == .None)
+    assert(parse_self_pid_from_stat("0 (zero) S 0") == .None)
+    assert(parse_self_pid_from_stat("abc (bad) S 1") == .None)
+
+    // Default demo model has self_monitor = false and realistic self_metrics matching procs
+    let demo = Model.new_demo()
+    assert(!demo.self_monitor)
+    assert(demo.snapshot.self_metrics.pid == 7420)
+    assert(demo.snapshot.self_metrics.poll_ms > 0.0)
+    if find_proc_by_pid(demo.snapshot, demo.snapshot.self_metrics.pid) is .Some(self_p) {
+        assert(self_p.name == "omatop")
+        assert(self_p.cpu_pct == demo.snapshot.self_metrics.cpu_pct)
+        assert(self_p.res_mb == demo.snapshot.self_metrics.rss_mb)
+    } else {
+        assert(false)
+    }
+
+    // Pure ToggleSelfMonitor transition in demo mode (no host save effect enqueued)
+    let cmds = ui.Cmds.new<Msg>()
+    update_model(mut demo, .ToggleSelfMonitor, mut cmds)
+    assert(demo.self_monitor)
+    assert(demo.pending_effects.is_empty())
+    update_model(mut demo, .ToggleSelfMonitor, mut cmds)
+    assert(!demo.self_monitor)
+
+    // Host mode enqueues SaveConfig with updated self_monitor boolean and apply_loaded_config restores it
+    let host_m = Model.from_snapshot(sample_demo_snapshot(), resolve_builtin_theme(.TokyoNight), true)
+    assert(!host_m.self_monitor)
+    let loaded = default_app_config()
+    loaded.self_monitor = true
+    apply_loaded_config(mut host_m, move loaded)
+    assert(host_m.self_monitor)
+
+    update_model(mut host_m, .ToggleSelfMonitor, mut cmds)
+    assert(!host_m.self_monitor)
+    assert(host_m.pending_effects.len() == 1)
+    if host_m.pending_effects[0] is .SaveConfig { toml_text } {
+        assert(toml_text.contains("self_monitor = false"))
+    } else {
+        assert(false)
+    }
+    update_model(mut host_m, .ToggleSelfMonitor, mut cmds)
+    assert(host_m.self_monitor)
+    assert(host_m.pending_effects.len() == 2)
+    if host_m.pending_effects[1] is .SaveConfig { toml_text } {
+        assert(toml_text.contains("self_monitor = true"))
+    } else {
+        assert(false)
+    }
+}
+
+test "HU-2.5 native UI harness renders Self-Monitor OFF and ON across Topbar widths, Settings General, and Processes" {
+    let cmds = ui.Cmds.new<Msg>()
+
+    // 1. Wide window (>= 980pt): OFF default, then ON with full pill, Settings General, Apps & PIDs self-row highlight
+    let h_wide = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), 1480.0, 880.0, false)
+    assert(!h_wide.model.self_monitor)
+    h_wide.redraw()
+
+    // Open Settings -> General while OFF
+    update_model(mut h_wide.model, .OpenOverlay { kind: .Settings, owner: ui.Id.none() }, mut cmds)
+    assert(h_wide.model.settings_tab == .General)
+    h_wide.redraw()
+
+    // Toggle Self-Monitor ON and re-render Settings -> General
+    update_model(mut h_wide.model, .ToggleSelfMonitor, mut cmds)
+    assert(h_wide.model.self_monitor)
+    h_wide.redraw()
+
+    // Close Settings -> inspect wide Topbar pill + SelfMonitor tooltip + Processes Apps & PIDs highlight
+    update_model(mut h_wide.model, .CloseOverlay, mut cmds)
+    update_model(mut h_wide.model, .HoverTip { tip: .SelfMonitor, event: .Enter { rect: ui.Rect.new(1020.0, 10.0, 180.0, 28.0) } }, mut cmds)
+    h_wide.redraw()
+    update_model(mut h_wide.model, .HoverTip { tip: .SelfMonitor, event: .Leave }, mut cmds)
+
+    // Switch Processes tab between Apps and PIDs with Self-Monitor ON
+    update_model(mut h_wide.model, .SelectProcTab { nav: hero.Navigation { index: 0, target: ui.Id.none(), from_key: false } }, mut cmds)
+    h_wide.redraw()
+    update_model(mut h_wide.model, .SelectProcTab { nav: hero.Navigation { index: 2, target: ui.Id.none(), from_key: false } }, mut cmds)
+    h_wide.redraw()
+
+    // 2. Compact Topbar window (760 <= width < 980): renders compact pill without overflow
+    let m_compact = Model.new_demo()
+    update_model(mut m_compact, .ToggleSelfMonitor, mut cmds)
+    update_model(mut m_compact, .JumpToProcesses, mut cmds)
+    let h_compact = hero.scene.Harness.open<Model, Msg>(move m_compact, 840.0, 720.0, false)
+    h_compact.redraw()
+
+    // 3. Narrow Topbar window (< 760pt): Self-Monitor pill hides cleanly
+    let m_narrow = Model.new_demo()
+    update_model(mut m_narrow, .ToggleSelfMonitor, mut cmds)
+    let h_narrow = hero.scene.Harness.open<Model, Msg>(move m_narrow, 680.0, 720.0, false)
+    h_narrow.redraw()
+}

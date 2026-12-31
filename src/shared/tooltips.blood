@@ -6,6 +6,7 @@ namespace omatop
 pub enum TipId {
     BatteryHeader
     WattageHeader
+    SelfMonitor
     CpuTitle
     HistoryMode
     CpuTemp
@@ -98,6 +99,7 @@ pub fn tip_text(id: TipId) -> str {
     match id {
         .BatteryHeader => "Battery & Power: charge level, power source, and estimated runtime. Click to inspect all power sensors."
         .WattageHeader => "Live Power (Watts): electrical power currently drawn by the system or measurable hardware domains."
+        .SelfMonitor => "Self-Monitor: shows OmaTop's own CPU share, resident memory (RSS), and telemetry collector cycle time so you can inspect monitoring overhead."
         .CpuTitle => "Processor (CPU): the main compute unit running your applications and Linux across all hardware threads."
         .HistoryMode => "10-Minute History: lets you scrub backward through recent CPU usage samples to inspect past spikes."
         .CpuTemp => "CPU Temperature: internal package temperature reported by the processor's thermal sensors."

@@ -49,6 +49,7 @@ pub struct TableConfigs {
 pub struct AppConfig {
     pub theme: ThemeChoice = .OmarchySync
     pub refresh_ms: u64 = 2000
+    pub self_monitor: bool = false
     pub tables: TableConfigs
 }
 
@@ -196,6 +197,7 @@ pub fn default_app_config() -> AppConfig {
     AppConfig {
         theme: .OmarchySync
         refresh_ms: 2000
+        self_monitor: false
         tables: default_table_configs()
     }
 }
@@ -365,6 +367,8 @@ pub fn serialize_app_config(cfg: AppConfig) -> str {
     let out = "# OmaTop configuration — automatically saved when preferences change.\n\n[general]\n"
     out.push("theme = \"${theme_to_key(cfg.theme)}\"\n")
     out.push("refresh_ms = ${cfg.refresh_ms}\n")
+    let sm_val = if cfg.self_monitor { "true" } else { "false" }
+    out.push("self_monitor = $sm_val\n")
 
     let all_ids: [TableId; 6] = [.Apps, .Tree, .Pids, .Disk, .Network, .Connections]
     for tid in all_ids {
@@ -449,6 +453,9 @@ pub fn parse_app_config(text: str) -> AppConfig {
             if ms == 1000 || ms == 2000 || ms == 5000 {
                 cfg.refresh_ms = ms.to_u64()
             }
+        }
+        if gen.get_bool("self_monitor") is .Some(sm) {
+            cfg.self_monitor = sm
         }
     }
 

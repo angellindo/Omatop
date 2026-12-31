@@ -1,6 +1,14 @@
 /// Top-level telemetry coordinator composing all domain collectors into one `SystemSnapshot`.
 namespace omatop
 
+@derive(Copy, Show)
+pub struct SelfMetrics {
+    pub pid: u64 = 0
+    pub cpu_pct: f64 = 0.0
+    pub rss_mb: f64 = 0.0
+    pub poll_ms: f64 = 0.0
+}
+
 pub struct SystemSnapshot {
     pub hostname: str = "omarchy"
     pub uptime_secs: u64 = 0
@@ -17,6 +25,7 @@ pub struct SystemSnapshot {
     pub apps: Vec<ProcEntry> = []
     pub net_conns: Vec<NetConnEntry> = []
     pub ss_available: bool = true
+    pub self_metrics: SelfMetrics = SelfMetrics {}
 }
 
 pub struct TelemetryCollector {
@@ -26,6 +35,17 @@ pub struct TelemetryCollector {
     priv procs: ProcTracker = ProcTracker {}
     priv hostname_cache: str = ""
     priv last_poll_ms: u64 = 0
+    priv self_pid: u64 = 0
+}
+
+/// Extract OmaTop's own PID from Linux `/proc/self/stat` (first whitespace-separated token).
+pub fn parse_self_pid_from_stat(stat_text: str) -> Option<u64> {
+    let parts = split_ws(stat_text)
+    if parts.is_empty() { return .None }
+    match parse_u64_opt(parts[0]) {
+        .Some(pid) => if pid > 0 { .Some(pid) } else { .None }
+        .None => .None
+    }
 }
 
 pub fn TelemetryCollector.new() -> TelemetryCollector {
@@ -34,8 +54,9 @@ pub fn TelemetryCollector.new() -> TelemetryCollector {
 
 /// Collect a complete live Linux snapshot across every hardware and process slice.
 pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot needs { std.sys.Fs, std.sys.Process } {
+    let sample_start_ns = std.perf.now_ns()
     let uptime_raw = read_file_trimmed("/proc/uptime")
-    let fallback_ms = std.perf.now_ns() / 1000000
+    let fallback_ms = sample_start_ns / 1000000
     let sampled_at_ms = match uptime_raw {
         .Some(up) => parse_uptime_ms(up) ?? fallback_ms
         .None => fallback_ms
@@ -49,6 +70,13 @@ pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot n
 
     if tc.hostname_cache.is_empty() {
         tc.hostname_cache = read_file_trimmed("/etc/hostname") ?? "omarchy"
+    }
+    if tc.self_pid == 0 {
+        if read_file_trimmed("/proc/self/stat") is .Some(self_stat) {
+            if parse_self_pid_from_stat(self_stat) is .Some(pid) {
+                tc.self_pid = pid
+            }
+        }
     }
 
     let uptime_secs: u64 = sampled_at_ms / 1000
@@ -79,6 +107,38 @@ pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot n
     let apps = group_processes_by_app(procs.view_of())
     sort_procs_by_usage(mut apps)
 
+    let found_self: Option<(f64, f64)> = if tc.self_pid > 0 {
+        for p in procs {
+            if p.pid == tc.self_pid {
+                break .Some((p.cpu_pct, p.res_mb))
+            }
+        } else { .None }
+    } else {
+        .None
+    }
+    let (self_cpu, self_rss): (f64, f64) = match found_self {
+        .Some((c, r)) => (c, r)
+        .None => {
+            let fallback_rss = match read_file_trimmed("/proc/self/status") {
+                .Some(st) => parse_proc_status_text(st).res_mb
+                .None => 0.0
+            }
+            (0.0, fallback_rss)
+        }
+    }
+    let sample_end_ns = std.perf.now_ns()
+    let poll_ms = if sample_end_ns >= sample_start_ns {
+        (sample_end_ns - sample_start_ns).to_f64() / 1000000.0
+    } else {
+        0.0
+    }
+    let self_metrics = SelfMetrics {
+        pid: tc.self_pid
+        cpu_pct: self_cpu
+        rss_mb: self_rss
+        poll_ms
+    }
+
     SystemSnapshot {
         hostname: tc.hostname_cache.clone()
         uptime_secs
@@ -95,5 +155,6 @@ pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot n
         apps
         net_conns
         ss_available
+        self_metrics
     }
 }

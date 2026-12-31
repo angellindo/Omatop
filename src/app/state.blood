@@ -87,6 +87,7 @@ pub enum Msg {
     SelectTheme { choice: ThemeChoice }
     SelectThemeIndex { nav: hero.Navigation }
     SetRefreshMs { ms: u64 }
+    ToggleSelfMonitor
     SelectSettingsTab { nav: hero.Navigation }
     SelectSettingsTable { nav: hero.Navigation }
     OpenColumnsMenu { table: TableId, rect: ui.Rect, owner: ui.Id }
@@ -143,6 +144,7 @@ pub struct Model {
     pub theme_choice: ThemeChoice = .OmarchySync
     pub theme_label: str = "Omarchy · Tokyo Night"
     pub refresh_ms: u64 = 2000
+    pub self_monitor: bool = false
     pub main_view: MainView = .Summary
     pub history_mode: bool = false
     pub rewind_min: f32 = 0.0
@@ -774,6 +776,7 @@ pub fn Model.new_demo() -> Model {
 pub fn apply_loaded_config(mut s: Model, move cfg: AppConfig) {
     s.theme_choice = cfg.theme
     s.refresh_ms = cfg.refresh_ms
+    s.self_monitor = cfg.self_monitor
     s.table_configs = move cfg.tables
 }
 
@@ -782,6 +785,7 @@ priv fn enqueue_save_config(mut s: Model) {
     let cfg = AppConfig {
         theme: s.theme_choice
         refresh_ms: s.refresh_ms
+        self_monitor: s.self_monitor
         tables: s.table_configs.clone()
     }
     s.pending_effects.push(.SaveConfig { toml_text: serialize_app_config(cfg) })
@@ -930,6 +934,10 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetRefreshMs { ms } => {
             s.refresh_ms = ms
             rebuild_all_charts(mut s)
+            enqueue_save_config(mut s)
+        }
+        .ToggleSelfMonitor => {
+            s.self_monitor = !s.self_monitor
             enqueue_save_config(mut s)
         }
         .SelectSettingsTab { nav } => {

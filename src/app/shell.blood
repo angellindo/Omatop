@@ -22,6 +22,43 @@ priv fn energy_pill_label(s: Model) -> str {
     "Power"
 }
 
+priv fn draw_self_monitor_pill(s: Model, mut v: ui.View<Msg>) {
+    if !s.self_monitor || v.width() < 760.0 { return }
+    let t = s.theme
+    let sm = s.snapshot.self_metrics
+    let full = v.width() >= 980.0
+    let pill_st = ui.Style {
+        bg: .Some(hero.ink(t.surface))
+        border: .Some(hero.ink(rgba_with_alpha(t.accent, 0.45)))
+        border_w: 1.0
+        radius: t.radius
+    }
+    let sep_spec = hero.Text { size: t.font_xs, muted: true }
+    v.row(
+        "self_mon_pill",
+        ui.Box {
+            w: .Hug
+            h: .Fixed(28.0)
+            gap: 6.0
+            align: .Center
+            pad: ui.Insets { top: 0.0, bottom: 0.0, left: 9.0, right: 9.0 }
+            style: v.style(pill_st)
+        },
+    ) { mut v =>
+        swatch_dot(mut v, "dot", t.success, 6.0, true)
+        hero.text(mut v, "lbl", "OmaTop", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+        hero.text(mut v, "s1", "·", t, sep_spec)
+        hero.text(mut v, "cpu", "${fmt_f1(sm.cpu_pct)}%", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+        if full {
+            hero.text(mut v, "s2", "·", t, sep_spec)
+            hero.text(mut v, "ram", fmt_mb(sm.rss_mb), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+        }
+        hero.text(mut v, "s3", "·", t, sep_spec)
+        hero.text(mut v, "ms", "${fmt_f1(sm.poll_ms)} ms", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+    }
+    hero.hover_target(mut v, s.active_tip == .Some(.SelfMonitor)) { e => .HoverTip { tip: .SelfMonitor, event: e } }
+}
+
 priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let owner_base = v.scope_id()
@@ -85,6 +122,8 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
         }
 
         v.spacer("gap", .Fill, .Hug)
+
+        draw_self_monitor_pill(s, mut v)
 
         if !s.snapshot.power.batteries.is_empty() || s.snapshot.power.total_watts.is_some() {
             let icon: hero.theme.IconName = if s.snapshot.power.batteries.is_empty() { .Zap } else { .Battery }

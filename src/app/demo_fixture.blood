@@ -73,6 +73,16 @@ pub fn sample_demo_snapshot() -> SystemSnapshot {
         hostname: "omarchy"
         uptime_secs: 15720
         sampled_at_ms: 15720000
+        sys_info: SystemInfo {
+            os_name: "Omarchy (Arch Linux)"
+            kernel: "6.18.2-arch1-1"
+            compositor: "Hyprland 0.57.2 (Wayland)"
+            sys_vendor: "Lenovo"
+            product_name: "ThinkPad Z13 Gen 2"
+            board_name: "21JVCTO1WW"
+            bios_version: "N3WET45W (1.20)"
+            bios_date: "08/14/2025"
+        }
         cpu: CpuSnapshot {
             model_name: "AMD Ryzen 7 7840U"
             core_count: 8

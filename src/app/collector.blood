@@ -13,6 +13,7 @@ pub struct SystemSnapshot {
     pub hostname: str = "omarchy"
     pub uptime_secs: u64 = 0
     pub sampled_at_ms: u64 = 0
+    pub sys_info: SystemInfo = SystemInfo {}
     pub cpu: CpuSnapshot = CpuSnapshot {}
     pub mem: MemorySnapshot = MemorySnapshot {}
     pub gpus: Vec<GpuInfo> = []
@@ -35,6 +36,8 @@ pub struct TelemetryCollector {
     priv power: PowerTracker = PowerTracker {}
     priv procs: ProcTracker = ProcTracker {}
     priv hostname_cache: str = ""
+    priv sys_info_loaded: bool = false
+    priv sys_info_cache: SystemInfo = SystemInfo {}
     priv last_poll_ms: u64 = 0
     priv self_pid: u64 = 0
 }
@@ -54,7 +57,7 @@ pub fn TelemetryCollector.new() -> TelemetryCollector {
 }
 
 /// Collect a complete live Linux snapshot across every hardware and process slice.
-pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot needs { std.sys.Fs, std.sys.Process } {
+pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let sample_start_ns = std.perf.now_ns()
     let uptime_raw = read_file_trimmed("/proc/uptime")
     let fallback_ms = sample_start_ns / 1000000
@@ -71,6 +74,10 @@ pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot n
 
     if tc.hostname_cache.is_empty() {
         tc.hostname_cache = read_file_trimmed("/etc/hostname") ?? "omarchy"
+    }
+    if !tc.sys_info_loaded {
+        tc.sys_info_cache = collect_system_info()
+        tc.sys_info_loaded = true
     }
     if tc.self_pid == 0 {
         if read_file_trimmed("/proc/self/stat") is .Some(self_stat) {
@@ -145,6 +152,7 @@ pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot n
         hostname: tc.hostname_cache.clone()
         uptime_secs
         sampled_at_ms
+        sys_info: tc.sys_info_cache.clone()
         cpu
         mem
         gpus

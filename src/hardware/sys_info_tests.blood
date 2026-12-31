@@ -1,0 +1,105 @@
+/// Pure unit tests for `SystemInfo` parsers and clipboard spec formatting.
+namespace omatop
+
+test "parse_os_release extracts PRETTY_NAME, falls back to NAME, then Linux" {
+    let omarchy = """
+NAME="Omarchy"
+PRETTY_NAME="Omarchy (Arch Linux)"
+ID=omarchy
+"""
+    assert(parse_os_release(omarchy) == "Omarchy (Arch Linux)")
+
+    let single_quoted = """
+# comment
+NAME='Arch Linux'
+"""
+    assert(parse_os_release(single_quoted) == "Arch Linux")
+
+    let unquoted = """
+PRETTY_NAME=Fedora Linux 42
+NAME=Fedora
+"""
+    assert(parse_os_release(unquoted) == "Fedora Linux 42")
+
+    let empty_pretty = """
+PRETTY_NAME=""
+NAME="NixOS"
+"""
+    assert(parse_os_release(empty_pretty) == "NixOS")
+
+    assert(parse_os_release("") == "Linux")
+    assert(parse_os_release("ID=custom\nVERSION_ID=1\n") == "Linux")
+}
+
+test "parse_hyprland_version extracts version from standard and Tag formats" {
+    let std_out = """
+Hyprland 0.57.2 built from branch v0.57.2 at commit 11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947 clean.
+Date: Mon Nov 9 11:05:46 2026
+Tag: v0.57.2, commits: 8015
+"""
+    assert(parse_hyprland_version(std_out) == .Some("Hyprland 0.57.2"))
+
+    let tag_only = """
+Hyprland, built from branch main at commit abcdef.
+Tag: v0.49.1, commits: 5123
+"""
+    assert(parse_hyprland_version(tag_only) == .Some("Hyprland 0.49.1"))
+
+    let rc_out = "Hyprland 0.58.0-rc1 built from branch main\n"
+    assert(parse_hyprland_version(rc_out) == .Some("Hyprland 0.58.0-rc1"))
+
+    assert(parse_hyprland_version("") == .None)
+    assert(parse_hyprland_version("error: HYPRLAND_INSTANCE_SIGNATURE not set") == .None)
+}
+
+test "format_system_specs includes DMI when present and omits DMI and Compositor when absent" {
+    let snap = sample_demo_snapshot()
+    snap.sys_info = SystemInfo {
+        os_name: "Omarchy (Arch Linux)"
+        kernel: "6.18.2-arch1-1"
+        compositor: "Hyprland 0.57.2 (Wayland)"
+        sys_vendor: "Apple Inc."
+        product_name: "MacBookPro14,3"
+        board_name: "Mac-551B86E5744E2388"
+        bios_version: "529.140.2.0.0"
+        bios_date: "06/23/2024"
+    }
+    assert(sys_info_has_dmi(snap.sys_info))
+
+    let with_dmi = format_system_specs(snap)
+    assert(with_dmi.contains("OS: Omarchy (Arch Linux)"))
+    assert(with_dmi.contains("Kernel: 6.18.2-arch1-1"))
+    assert(with_dmi.contains("Compositor: Hyprland 0.57.2 (Wayland)"))
+    assert(with_dmi.contains("Host: omarchy (up 4h 22m)"))
+    assert(with_dmi.contains("CPU: AMD Ryzen 7 7840U (8 threads)"))
+    assert(with_dmi.contains("Memory: 16.0 GB RAM · 8.0 GB Swap"))
+    assert(with_dmi.contains("GPU: AMD Radeon 780M (card0)"))
+    assert(with_dmi.contains("Storage: nvme0n1 (476 GB btrfs)"))
+    assert(with_dmi.contains("System: Apple Inc. MacBookPro14,3"))
+    assert(with_dmi.contains("Board: Mac-551B86E5744E2388"))
+    assert(with_dmi.contains("BIOS: 529.140.2.0.0 · 06/23/2024"))
+
+    // VM / container without DMI or compositor + suspended dGPU preserved safely
+    let vm_snap = sample_demo_snapshot()
+    vm_snap.sys_info = SystemInfo {
+        os_name: "Arch Linux"
+        kernel: "6.12.1-arch1-1"
+    }
+    vm_snap.mem.swap_total_kb = 0
+    vm_snap.gpus = [
+        GpuInfo { name: "Intel Graphics (card1)", card_id: "card1", suspended: false },
+        GpuInfo { name: "GPU (card0 · suspended)", card_id: "card0", suspended: true }
+    ]
+    assert(!sys_info_has_dmi(vm_snap.sys_info))
+
+    let no_dmi = format_system_specs(vm_snap)
+    assert(no_dmi.contains("OS: Arch Linux"))
+    assert(no_dmi.contains("Kernel: 6.12.1-arch1-1"))
+    assert(!no_dmi.contains("Compositor:"))
+    assert(no_dmi.contains("Memory: 16.0 GB RAM"))
+    assert(!no_dmi.contains("Swap"))
+    assert(no_dmi.contains("GPU: Intel Graphics (card1) · GPU (card0 · suspended)"))
+    assert(!no_dmi.contains("System:"))
+    assert(!no_dmi.contains("Board:"))
+    assert(!no_dmi.contains("BIOS:"))
+}

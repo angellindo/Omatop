@@ -4,6 +4,7 @@ namespace omatop
 
 @derive(Copy, Eq, Hash, Show)
 pub enum TipId {
+    SystemInfo
     BatteryHeader
     WattageHeader
     SelfMonitor
@@ -98,6 +99,7 @@ pub enum TipId {
 /// Returns the concise plain-English explanation ("what it is") for a title or technical label.
 pub fn tip_text(id: TipId) -> str {
     match id {
+        .SystemInfo => "System Info: view OS, kernel, Wayland compositor, hardware summary, and DMI firmware details read once at startup."
         .BatteryHeader => "Battery & Power: charge level, power source, and estimated runtime. Click to inspect all power sensors."
         .WattageHeader => "Live Power (Watts): electrical power currently drawn by the system or measurable hardware domains."
         .SelfMonitor => "Self-Monitor: shows OmaTop's own CPU share, resident memory (RSS), and telemetry collector cycle time so you can inspect monitoring overhead."

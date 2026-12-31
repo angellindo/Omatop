@@ -42,6 +42,7 @@ pub enum OverlayKind {
     BatteryDrawer
     ProcDrawer
     SensorsDrawer
+    SystemInfoDrawer
     PriorityModal
     ConfirmDialog
     RowMenu
@@ -132,6 +133,7 @@ pub enum Msg {
     RequestAction { kind: ConfirmKind, pid: u64 }
     ConfirmAction
     CopyProcCmd { cmd: str }
+    CopySystemSpecs
     CpuChartEvent { event: hero.ChartEvent }
     HoverTip { tip: TipId, event: hero.HoverEvent }
     DismissTip
@@ -800,6 +802,7 @@ priv fn open_overlay(mut s: Model, kind: OverlayKind, owner: ui.Id, mut cmds: ui
         .BatteryDrawer => root.child("bat_drawer").child("place").child("panel").child("title").child("close").child("action")
         .ProcDrawer => root.child("proc_drawer").child("place").child("panel").child("title").child("close").child("action")
         .SensorsDrawer => root.child("sensors_drawer").child("place").child("panel").child("title").child("close").child("action")
+        .SystemInfoDrawer => root.child("sys_info_drawer").child("place").child("panel").child("title").child("close").child("action")
         .PriorityModal => root.child("prio_modal").child("place").child("panel").child("title").child("close").child("action")
         .Settings => root.child("settings_modal").child("place").child("panel").child("title").child("close").child("action")
         _ => owner
@@ -1251,6 +1254,14 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.pending_effects.push(.CopyClipboard { text: cmd.clone() })
             } else {
                 push_toast_timed(mut s, "Command copied", cmd, .Success, mut cmds)
+            }
+        }
+        .CopySystemSpecs => {
+            let specs = format_system_specs(s.snapshot)
+            if s.host_mode {
+                s.pending_effects.push(.CopyClipboard { text: move specs })
+            } else {
+                push_toast_timed(mut s, "System specs copied", "Copied system summary to clipboard.", .Success, mut cmds)
             }
         }
         .CpuChartEvent { event } => s.cpu_chart_state.apply(event)

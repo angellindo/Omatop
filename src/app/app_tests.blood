@@ -385,3 +385,91 @@ test "HU-2.5 native UI harness renders Self-Monitor OFF and ON across Topbar wid
         }
     }
 }
+
+test "HU-3.2 System Info state transitions: OpenOverlay SystemInfoDrawer and CopySystemSpecs" {
+    let cmds = ui.Cmds.new<Msg>()
+
+    // Demo mode: open drawer and CopySystemSpecs produces confirmation toast without host effects
+    let demo = Model.new_demo()
+    assert(!demo.snapshot.sys_info.os_name.is_empty())
+    assert(sys_info_has_dmi(demo.snapshot.sys_info))
+
+    update_model(mut demo, .OpenOverlay { kind: .SystemInfoDrawer, owner: ui.Id.none() }, mut cmds)
+    assert(demo.overlay == .SystemInfoDrawer)
+
+    update_model(mut demo, .CopySystemSpecs, mut cmds)
+    assert(demo.pending_effects.is_empty())
+    assert(demo.notices.len() == 1)
+    assert(demo.notices[0].title == "System specs copied")
+
+    update_model(mut demo, .CloseOverlay, mut cmds)
+    assert(demo.overlay == .None)
+
+    // Host mode: CopySystemSpecs enqueues PendingHostEffect.CopyClipboard with formatted specs
+    let host_m = Model.from_snapshot(sample_demo_snapshot(), resolve_builtin_theme(.TokyoNight), true)
+    update_model(mut host_m, .OpenOverlay { kind: .SystemInfoDrawer, owner: ui.Id.none() }, mut cmds)
+    assert(host_m.overlay == .SystemInfoDrawer)
+    update_model(mut host_m, .CopySystemSpecs, mut cmds)
+    assert(host_m.pending_effects.len() == 1)
+    if host_m.pending_effects[0] is .CopyClipboard { text } {
+        assert(text.contains("OS: Omarchy (Arch Linux)"))
+        assert(text.contains("Kernel: 6.18.2-arch1-1"))
+        assert(text.contains("Compositor: Hyprland 0.57.2 (Wayland)"))
+        assert(text.contains("CPU: AMD Ryzen 7 7840U (8 threads)"))
+        assert(text.contains("Memory: 16.0 GB RAM · 8.0 GB Swap"))
+        assert(text.contains("System: Lenovo ThinkPad Z13 Gen 2"))
+    } else {
+        assert(false)
+    }
+}
+
+test "HU-3.2 native UI harness renders Topbar host trigger and System Info drawer with and without DMI" {
+    let cmds = ui.Cmds.new<Msg>()
+    let h = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), 1480.0, 880.0, false)
+    h.redraw()
+
+    // Clickable hostname · uptime trigger sits in Topbar without overlapping main_nav
+    let host_r = h.find("root/shell/topbar/host")
+    let nav_r = h.find("root/shell/topbar/main_nav_split")
+    assert(host_r.is_some())
+    if host_r is .Some(hr) {
+        assert(hr.w > 40.0 && hr.h >= 24.0)
+        if nav_r is .Some(nr) {
+            assert(hr.x + hr.w <= nr.x + 0.5)
+        }
+    }
+
+    // Hover tooltip on Topbar host trigger
+    update_model(mut h.model, .HoverTip { tip: .SystemInfo, event: .Enter { rect: ui.Rect.new(110.0, 11.0, 120.0, 26.0) } }, mut cmds)
+    h.redraw()
+    update_model(mut h.model, .HoverTip { tip: .SystemInfo, event: .Leave }, mut cmds)
+
+    // Open System Info drawer with full DMI info -> renders os_box, hw_box, dmi_box, and Copy specs button
+    update_model(mut h.model, .OpenOverlay { kind: .SystemInfoDrawer, owner: ui.Id.none() }, mut cmds)
+    h.redraw()
+    assert(h.model.overlay == .SystemInfoDrawer)
+    assert(h.find("root/sys_info_drawer").is_some())
+    assert(h.find("root/sys_info_drawer/place/panel/sys_actions/copy_specs").is_some())
+    assert(h.find("root/sys_info_drawer/place/panel/sys_info_scroll/os_box").is_some())
+    assert(h.find("root/sys_info_drawer/place/panel/sys_info_scroll/hw_box").is_some())
+    assert(h.find("root/sys_info_drawer/place/panel/sys_info_scroll/dmi_box").is_some())
+
+    // Trigger CopySystemSpecs and verify drawer + toast render cleanly
+    update_model(mut h.model, .CopySystemSpecs, mut cmds)
+    h.redraw()
+    assert(h.model.notices.len() == 1)
+
+    // Simulate VM/container without DMI or compositor -> dmi_box must be hidden cleanly
+    h.model.snapshot.sys_info = SystemInfo {
+        os_name: "Arch Linux"
+        kernel: "6.12.1-arch1-1"
+    }
+    h.redraw()
+    assert(h.find("root/sys_info_drawer/place/panel/sys_info_scroll/os_box").is_some())
+    assert(h.find("root/sys_info_drawer/place/panel/sys_info_scroll/hw_box").is_some())
+    assert(h.find("root/sys_info_drawer/place/panel/sys_info_scroll/dmi_box").is_none())
+
+    update_model(mut h.model, .CloseOverlay, mut cmds)
+    h.redraw()
+    assert(h.model.overlay == .None)
+}

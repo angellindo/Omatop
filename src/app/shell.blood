@@ -2,12 +2,21 @@
 /// responsive 2-pane split (`>=1400pt`) or tabbed single-scroll workspace, and root overlay stack.
 namespace omatop
 
+priv fn energy_pill_icon(s: Model) -> hero.theme.IconName {
+    let pwr = s.snapshot.power
+    if pwr.batteries.is_empty() || pwr.on_ac {
+        .Zap
+    } else {
+        .Battery
+    }
+}
+
 priv fn energy_pill_label(s: Model) -> str {
     let pwr = s.snapshot.power
     if !pwr.batteries.is_empty() {
         let bat = pwr.batteries[0]
         if pwr.on_ac {
-            return "${bat.capacity_pct}% · On AC"
+            return "${bat.capacity_pct}%"
         }
         if pwr.total_watts is .Some(w) {
             if !pwr.partial_watts {
@@ -27,6 +36,7 @@ priv fn draw_self_monitor_pill(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let sm = s.snapshot.self_metrics
     let full = v.width() >= 980.0
+    let show_name = v.width() >= 840.0
     let pill_st = ui.Style {
         bg: .Some(hero.ink(t.surface))
         border: .Some(hero.ink(rgba_with_alpha(t.accent, 0.45)))
@@ -39,15 +49,17 @@ priv fn draw_self_monitor_pill(s: Model, mut v: ui.View<Msg>) {
         ui.Box {
             w: .Hug
             h: .Fixed(28.0)
-            gap: 6.0
+            gap: 5.0
             align: .Center
-            pad: ui.Insets { top: 0.0, bottom: 0.0, left: 9.0, right: 9.0 }
+            pad: ui.Insets { top: 0.0, bottom: 0.0, left: 8.0, right: 8.0 }
             style: v.style(pill_st)
         },
     ) { mut v =>
         swatch_dot(mut v, "dot", t.success, 6.0, true)
-        hero.text(mut v, "lbl", "OmaTop", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
-        hero.text(mut v, "s1", "·", t, sep_spec)
+        if show_name {
+            hero.text(mut v, "lbl", "OmaTop", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+            hero.text(mut v, "s1", "·", t, sep_spec)
+        }
         hero.text(mut v, "cpu", "${fmt_f1(sm.cpu_pct)}%", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
         if full {
             hero.text(mut v, "s2", "·", t, sep_spec)
@@ -63,7 +75,8 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let owner_base = v.scope_id()
     let is_split = v.width() >= 1400.0
-    let show_host = v.width() >= 840.0
+    let show_host = if s.self_monitor { v.width() >= 1120.0 } else { v.width() >= 840.0 }
+    let bar_gap: f32 = if v.width() < 860.0 { 8.0 } else { 10.0 }
     let bar_st = ui.Style {
         bg: .Some(hero.ink(t.surface_secondary))
         border: .Some(hero.ink(t.border))
@@ -75,7 +88,7 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
         ui.Box {
             w: .Fill
             h: .Fixed(48.0)
-            gap: 10.0
+            gap: bar_gap
             align: .Center
             pad: ui.Insets { top: 0.0, left: 14.0, right: 14.0, bottom: 0.0 }
             style: v.style(bar_st)
@@ -126,7 +139,7 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
         draw_self_monitor_pill(s, mut v)
 
         if !s.snapshot.power.batteries.is_empty() || s.snapshot.power.total_watts.is_some() {
-            let icon: hero.theme.IconName = if s.snapshot.power.batteries.is_empty() { .Zap } else { .Battery }
+            let icon = energy_pill_icon(s)
             hero.button(
                 mut v,
                 "energy_btn",

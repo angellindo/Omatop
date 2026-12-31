@@ -339,16 +339,49 @@ test "HU-2.5 native UI harness renders Self-Monitor OFF and ON across Topbar wid
     update_model(mut h_wide.model, .SelectProcTab { nav: hero.Navigation { index: 2, target: ui.Id.none(), from_key: false } }, mut cmds)
     h_wide.redraw()
 
-    // 2. Compact Topbar window (760 <= width < 980): renders compact pill without overflow
-    let m_compact = Model.new_demo()
-    update_model(mut m_compact, .ToggleSelfMonitor, mut cmds)
-    update_model(mut m_compact, .JumpToProcesses, mut cmds)
-    let h_compact = hero.scene.Harness.open<Model, Msg>(move m_compact, 840.0, 720.0, false)
-    h_compact.redraw()
+    // 2. Geometric Topbar verification across all widths (no clipping or overlap, both On AC and Discharging)
+    let widths: [f32; 10] = [640.0, 740.0, 760.0, 800.0, 840.0, 920.0, 980.0, 1080.0, 1200.0, 1480.0]
+    let ac_modes: [bool; 2] = [false, true]
+    for on_ac in ac_modes {
+        for w in widths {
+            let m = Model.new_demo()
+            m.snapshot.hostname = "omarchy-laptop"
+            m.snapshot.power.on_ac = on_ac
+            update_model(mut m, .ToggleSelfMonitor, mut cmds)
+            let h = hero.scene.Harness.open<Model, Msg>(move m, w, 720.0, false)
+            h.redraw()
 
-    // 3. Narrow Topbar window (< 760pt): Self-Monitor pill hides cleanly
-    let m_narrow = Model.new_demo()
-    update_model(mut m_narrow, .ToggleSelfMonitor, mut cmds)
-    let h_narrow = hero.scene.Harness.open<Model, Msg>(move m_narrow, 680.0, 720.0, false)
-    h_narrow.redraw()
+            let nav_path = if w >= 1400.0 { "root/shell/topbar/main_nav_split" } else { "root/shell/topbar/main_nav" }
+            let nav_r = h.find(nav_path)
+            let energy_r = h.find("root/shell/topbar/energy_btn")
+            let settings_r = h.find("root/shell/topbar/settings_btn")
+            let pill_r = h.find("root/shell/topbar/self_mon_pill")
+
+            assert(nav_r.is_some())
+            assert(energy_r.is_some())
+            assert(settings_r.is_some())
+            if settings_r is .Some(sr) {
+                assert(sr.x + sr.w <= w + 0.5)
+            }
+            if energy_r is .Some(er) {
+                if settings_r is .Some(sr) {
+                    assert(er.x + er.w <= sr.x + 0.5)
+                }
+            }
+            if w >= 760.0 {
+                assert(pill_r.is_some())
+                if pill_r is .Some(pr) {
+                    assert(pr.w > 20.0 && pr.h > 10.0)
+                    if nav_r is .Some(nr) {
+                        assert(nr.x + nr.w <= pr.x + 0.5)
+                    }
+                    if energy_r is .Some(er) {
+                        assert(pr.x + pr.w <= er.x + 0.5)
+                    }
+                }
+            } else {
+                assert(pill_r.is_none())
+            }
+        }
+    }
 }

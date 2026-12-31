@@ -17,6 +17,8 @@ pub enum TipId {
     CpuIowait
     CpuNice
     CpuCores
+    CpuPCores
+    CpuECores
     RamTitle
     RamAvailable
     RamApps
@@ -107,6 +109,8 @@ pub fn tip_text(id: TipId) -> str {
         .CpuIowait => "Disk Wait (iowait): CPU time spent idle while waiting for storage reads or writes to finish."
         .CpuNice => "Background (nice): lower-priority tasks that automatically yield CPU to your active apps."
         .CpuCores => "Per-Thread Usage: individual load on each logical CPU thread, showing whether workloads are single- or multi-threaded."
+        .CpuPCores => "Performance Cores (P-Cores): high-speed CPU cores built for foreground applications and heavy compute workloads."
+        .CpuECores => "Efficiency Cores (E-Cores): lower-power CPU cores designed for background services and light tasks to save energy."
         .RamTitle => "Memory (RAM & Swap): fast main memory holding active apps plus Linux's automatic file cache."
         .RamAvailable => "Available RAM: memory ready for new apps, combining completely free RAM and reclaimable file cache."
         .RamApps => "Apps RAM: memory actively occupied by running applications and the desktop environment."

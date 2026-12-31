@@ -36,3 +36,79 @@ test "first CPU tick reports Reading.Unavailable instead of synthetic 0.0%" {
         assert(s2.total_pct > 44.0 && s2.total_pct < 46.0)
     }
 }
+
+test "parse_cpu_list handles ranges, comma lists, newlines, and invalid tokens safely" {
+    let r1 = parse_cpu_list("0-11")
+    assert(r1.len() == 12)
+    assert(r1[0] == 0 && r1[11] == 11)
+
+    let r2 = parse_cpu_list("0,2,4-7")
+    assert(r2.len() == 6)
+    assert(r2[0] == 0 && r2[1] == 2 && r2[2] == 4 && r2[5] == 7)
+
+    let r3 = parse_cpu_list("12-19\n")
+    assert(r3.len() == 8)
+    assert(r3[0] == 12 && r3[7] == 19)
+
+    let r4 = parse_cpu_list("  ")
+    assert(r4.is_empty())
+
+    let r5 = parse_cpu_list("bad,7-3,5,")
+    assert(r5.len() == 1 && r5[0] == 5)
+}
+
+test "classify_cpu_topology: Intel Hybrid, ARM cpu_capacity, max_freq fallback, and symmetric" {
+    let empty: Vec<u64> = []
+
+    // Priority 1: Intel Hybrid (12 P-core threads 0-11 + 8 E-core threads 12-19)
+    let intel = classify_cpu_topology(20, .Some("0-11\n"), .Some("12-19\n"), empty.view_of(), empty.view_of())
+    assert(intel.len() == 20)
+    for i in 0..12 { assert(intel[i] == .Performance) }
+    for i in 12..20 { assert(intel[i] == .Efficiency) }
+
+    // Priority 2: ARM / big.LITTLE cpu_capacity
+    let arm_caps: Vec<u64> = [512, 512, 512, 512, 1024, 1024, 1024, 1024]
+    let arm = classify_cpu_topology(8, .None, .None, arm_caps.view_of(), empty.view_of())
+    assert(arm.len() == 8)
+    for i in 0..4 { assert(arm[i] == .Efficiency) }
+    for i in 4..8 { assert(arm[i] == .Performance) }
+
+    // Priority 3: Heterogeneous max_freq fallback (>= 15% difference)
+    let het_freqs: Vec<u64> = [4800000, 4800000, 3600000, 3600000]
+    let het = classify_cpu_topology(4, .None, .None, empty.view_of(), het_freqs.view_of())
+    assert(het[0] == .Performance && het[1] == .Performance)
+    assert(het[2] == .Efficiency && het[3] == .Efficiency)
+
+    // Priority 3 negative: < 15% frequency spread remains symmetric (.Standard)
+    let close_freqs: Vec<u64> = [5000000, 4600000, 4600000, 4600000]
+    let close = classify_cpu_topology(4, .None, .None, empty.view_of(), close_freqs.view_of())
+    for k in close { assert(k == .Standard) }
+
+    // Symmetric CPU: equal capacities & equal frequencies -> all .Standard
+    let eq_caps: Vec<u64> = [1024, 1024, 1024, 1024]
+    let eq_freqs: Vec<u64> = [4200000, 4200000, 4200000, 4200000]
+    let sym = classify_cpu_topology(4, .None, .None, eq_caps.view_of(), eq_freqs.view_of())
+    for k in sym { assert(k == .Standard) }
+}
+
+test "cpu_topology_averages computes separate P-Core and E-Core means and ignores Unavailable" {
+    let kinds: Vec<CoreKind> = [
+        .Performance, .Performance, .Performance, .Performance,
+        .Efficiency, .Efficiency, .Efficiency, .Efficiency
+    ]
+    let pcts: Vec<Reading<f64>> = [
+        .Measured(64.0), .Measured(52.0), .Measured(38.0), .Measured(42.0),
+        .Measured(18.0), .Measured(12.0), .Measured(10.0), .Unavailable
+    ]
+    let (p_avg, e_avg) = cpu_topology_averages(pcts.view_of(), kinds.view_of())
+    assert(p_avg.is_some())
+    assert(e_avg.is_some())
+    if p_avg is .Some(pa) { assert(pa > 48.9 && pa < 49.1) }
+    if e_avg is .Some(ea) { assert(ea > 13.2 && ea < 13.4) }
+
+    // Symmetric CPU returns (.None, .None)
+    let sym_kinds: Vec<CoreKind> = [.Standard, .Standard]
+    let sym_pcts: Vec<Reading<f64>> = [.Measured(30.0), .Measured(50.0)]
+    let (sp, se) = cpu_topology_averages(sym_pcts.view_of(), sym_kinds.view_of())
+    assert(sp.is_none() && se.is_none())
+}

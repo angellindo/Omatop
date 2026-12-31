@@ -24,15 +24,29 @@ pub fn draw_cpu_card(s: Model, mut v: ui.View<Msg>) {
             v.row("cpu_head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                 hero.hero_icon(mut v, "ico", .Cpu, 15.0, t.accent, "CPU")
                 tip_text_label(s, mut v, "cpu_title", "Processor (CPU)", .CpuTitle, t, true)
+                if cpu.is_hybrid {
+                    hero.chip(
+                        mut v,
+                        "cpu_hybrid_chip",
+                        "${cpu.p_core_count}P + ${cpu.e_core_count}E Hybrid",
+                        t,
+                        hero.Chip { color: .Warning, size: .Sm },
+                    )
+                }
                 v.spacer("sp", .Fill, .Hug)
                 hero.toggle_button(mut v, "mode_live", "Live", !s.history_mode, t, hero.Button { size: .Sm }, .SetHistoryMode { enabled: false })
                 hero.toggle_button(mut v, "mode_hist", "10m History", s.history_mode, t, hero.Button { size: .Sm, icon: .Some(.History) }, .SetHistoryMode { enabled: true })
                 hero.hover_target(mut v, s.active_tip == .Some(.HistoryMode)) { e => .HoverTip { tip: .HistoryMode, event: e } }
             }
+            let model_sub = if cpu.is_hybrid {
+                "${cpu.model_name} · ${cpu.core_count} threads (${cpu.p_core_count}P + ${cpu.e_core_count}E)"
+            } else {
+                "${cpu.model_name} · ${cpu.core_count} threads"
+            }
             hero.text(
                 mut v,
                 "cpu_model",
-                "${cpu.model_name} · ${cpu.core_count} threads",
+                model_sub,
                 t,
                 hero.Text { size: t.font_xs, muted: true },
             )
@@ -143,20 +157,63 @@ priv fn draw_cpu_cores_panel(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme)
     let cpu = s.snapshot.cpu
     v.col("cores_panel", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
         tip_text_label(s, mut v, "cores_lbl", "Per-thread usage", .CpuCores, t, false)
+        if cpu.is_hybrid {
+            let (p_avg, e_avg) = cpu_topology_averages(cpu.core_pcts.view_of(), cpu.core_kinds.view_of())
+            let p_str = match p_avg { .Some(x) => "${(x + 0.5).to_u64()}%", .None => "—" }
+            let e_str = match e_avg { .Some(x) => "${(x + 0.5).to_u64()}%", .None => "—" }
+            v.row("pe_legend", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                swatch_dot(mut v, "sw_p", t.warning, 7.0, false)
+                tip_text_label(s, mut v, "lbl_p", "P-Cores avg", .CpuPCores, t, false)
+                hero.text(mut v, "val_p", p_str, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+                hero.text(mut v, "sep", "·", t, hero.Text { size: t.font_xs, muted: true })
+                swatch_dot(mut v, "sw_e", t.accent, 7.0, false)
+                tip_text_label(s, mut v, "lbl_e", "E-Cores avg", .CpuECores, t, false)
+                hero.text(mut v, "val_e", e_str, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+            }
+        }
         let shown_cores = if cpu.core_pcts.len() > 16 { 16u64 } else { cpu.core_pcts.len() }
         let two_cols: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]
         v.grid("cores_grid", ui.Box { w: .Fill, gap: 8.0 }, two_cols) { mut v =>
+            let p_idx: u64 = 0
+            let e_idx: u64 = 0
             for i in 0..shown_cores {
+                let kind: CoreKind = if cpu.is_hybrid && i < cpu.core_kinds.len() {
+                    cpu.core_kinds[i]
+                } else {
+                    .Standard
+                }
+                let core_lbl = match kind {
+                    .Performance => {
+                        let nm = "P$p_idx"
+                        p_idx += 1
+                        nm
+                    }
+                    .Efficiency => {
+                        let nm = "E$e_idx"
+                        e_idx += 1
+                        nm
+                    }
+                    .Standard => "T$i"
+                }
+                let nm_spec = match kind {
+                    .Performance => hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD, color: .Some(t.warning) }
+                    .Efficiency => hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD, color: .Some(t.accent) }
+                    .Standard => hero.Text { size: t.font_xs, muted: true }
+                }
                 let (val_s, frac, col): (str, f32, hero.core.Color) = match cpu.core_pcts[i] {
                     .Measured(pct) => {
-                        let c: hero.core.Color = if pct > 85.0 { .Danger } else if pct > 60.0 { .Warning } else { .Accent }
+                        let c: hero.core.Color = match kind {
+                            .Performance => if pct > 85.0 { .Danger } else { .Warning }
+                            .Efficiency => if pct > 85.0 { .Danger } else { .Accent }
+                            .Standard => if pct > 85.0 { .Danger } else if pct > 60.0 { .Warning } else { .Accent }
+                        }
                         ("${(pct + 0.5).to_u64()}%", (pct / 100.0).to_f32(), c)
                     }
                     _ => ("—", 0.0, .Default)
                 }
                 v.col_ix(i, ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                     v.row("hd", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                        hero.text(mut v, "nm", "T$i", t, hero.Text { size: t.font_xs, muted: true })
+                        hero.text(mut v, "nm", core_lbl, t, nm_spec)
                         v.spacer("sp", .Fill, .Hug)
                         hero.text(mut v, "vl", val_s, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                     }

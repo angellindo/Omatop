@@ -147,9 +147,36 @@ test "gap-aware telemetry charts insert real NaN gaps on suspend jumps and unmea
 
 test "native UI harness renders responsive split, Processes tab, Tree view, Popovers, and Drawers" {
     let h = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), 1480.0, 880.0, false)
+    // Symmetric CPU default snapshot renders cleanly without hybrid badge/legend
+    assert(!h.model.snapshot.cpu.is_hybrid)
     h.redraw()
     assert(h.model.overlay == .None)
     let cmds = ui.Cmds.new<Msg>()
+
+    // HU-2.3: hybrid 4P + 4E CPU snapshot renders hybrid chip, P/E legend, tooltips, and P0..P3 / E0..E3 bars
+    let hybrid_snap = sample_demo_snapshot()
+    hybrid_snap.sampled_at_ms = hybrid_snap.sampled_at_ms + 2000
+    hybrid_snap.cpu.model_name = "Intel Core Ultra 7 155H"
+    hybrid_snap.cpu.core_count = 8
+    hybrid_snap.cpu.is_hybrid = true
+    hybrid_snap.cpu.p_core_count = 4
+    hybrid_snap.cpu.e_core_count = 4
+    hybrid_snap.cpu.core_kinds = [
+        .Performance, .Performance, .Performance, .Performance,
+        .Efficiency, .Efficiency, .Efficiency, .Efficiency
+    ]
+    hybrid_snap.cpu.core_pcts = [
+        .Measured(64.0), .Measured(52.0), .Measured(38.0), .Measured(88.0),
+        .Measured(18.0), .Measured(12.0), .Measured(9.0), .Measured(14.0)
+    ]
+    apply_snapshot(mut h.model, move hybrid_snap)
+    assert(h.model.snapshot.cpu.is_hybrid)
+    update_model(mut h.model, .HoverTip { tip: .CpuPCores, event: .Enter { rect: ui.Rect.new(420.0, 260.0, 90.0, 16.0) } }, mut cmds)
+    h.redraw()
+    update_model(mut h.model, .HoverTip { tip: .CpuECores, event: .Enter { rect: ui.Rect.new(540.0, 260.0, 90.0, 16.0) } }, mut cmds)
+    h.redraw()
+    update_model(mut h.model, .HoverTip { tip: .CpuECores, event: .Leave }, mut cmds)
+
     // Also verify unmeasured initial snapshot & gap-containing snapshot render cleanly without panicking
     let unmeasured = sample_demo_snapshot()
     unmeasured.sampled_at_ms = unmeasured.sampled_at_ms + 240000

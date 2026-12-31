@@ -45,7 +45,10 @@ pub fn draw_gpu_card(s: Model, mut v: ui.View<Msg>) {
         } else {
             for i in 0..s.snapshot.gpus.len() {
                 let g = s.snapshot.gpus[i]
-                let has_rich = g.vram_used_mb.is_some() || g.temp_c.is_some() || g.watts.is_some() || g.busy_pct.is_some()
+                let has_rich = g.vram_used_mb.is_some()
+                    || reading_is_measured(g.temp_c)
+                    || reading_is_measured(g.watts)
+                    || reading_is_measured(g.busy_pct)
                 if !has_rich {
                     v.row_ix(i, ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 10.0, bottom: 6.0 }, style: v.style(inset_style(t)) }) { mut v =>
                         let note = if g.suspended { "${g.name} · suspended" } else { "${g.name} · integrated" }
@@ -59,8 +62,9 @@ pub fn draw_gpu_card(s: Model, mut v: ui.View<Msg>) {
                             hero.text(mut v, "nm", g.name, t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
                             v.spacer("sp", .Fill, .Hug)
                             let (status_s, tone): (str, hero.core.Color) = match g.busy_pct {
-                                .Some(b) => ("${fmt_f1(b)}%", if b > 80.0 { .Warning } else { .Success })
-                                .None => ("Active", .Success)
+                                .Measured(b) => ("${fmt_f1(b)}%", if b > 80.0 { .Warning } else { .Success })
+                                .Suspended => ("Idle", .Default)
+                                _ => ("Active", .Success)
                             }
                             hero.chip(mut v, "st", status_s, t, hero.Chip { color: tone, size: .Sm })
                         }
@@ -80,13 +84,13 @@ pub fn draw_gpu_card(s: Model, mut v: ui.View<Msg>) {
                         }
 
                         v.row("meta", ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
-                            if g.temp_c is .Some(tc) {
+                            if reading_value(g.temp_c) is .Some(tc) {
                                 v.row("tm", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                                     hero.text(mut v, "l", "Temp", t, hero.Text { size: t.font_xs, muted: true })
                                     hero.text(mut v, "v", "${fmt_f1(tc)}°C", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                                 }
                             }
-                            if g.watts is .Some(w) {
+                            if reading_value(g.watts) is .Some(w) {
                                 v.row("wt", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                                     hero.text(mut v, "l", "Power", t, hero.Text { size: t.font_xs, muted: true })
                                     hero.text(mut v, "v", "${fmt_f1(w)} W", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })

@@ -51,6 +51,7 @@ pub struct ProcSort {
 pub struct ProcEntry {
     pub pid: u64
     pub ppid: u64
+    pub start_time: u64 = 0
     pub name: str
     pub cmdline: str
     pub user: str
@@ -361,6 +362,7 @@ pub fn group_processes_by_app(procs: [ProcEntry]) -> Vec<ProcEntry> {
             if p.pid < cur.pid {
                 cur.pid = p.pid
                 cur.ppid = p.ppid
+                cur.start_time = p.start_time
                 cur.cmdline = p.cmdline.clone()
             }
             out[idx] = move cur
@@ -370,6 +372,7 @@ pub fn group_processes_by_app(procs: [ProcEntry]) -> Vec<ProcEntry> {
             out.push(ProcEntry {
                 pid: p.pid
                 ppid: p.ppid
+                start_time: p.start_time
                 name: key.clone()
                 cmdline: p.cmdline.clone()
                 user: p.user.clone()
@@ -832,7 +835,7 @@ pub fn collect_procs_snapshot(
         }
 
         out.push(ProcEntry {
-            pid, ppid, name: comm, cmdline, user, uid,
+            pid, ppid, start_time, name: comm, cmdline, user, uid,
             is_root: uid == 0
             kthread, kind, cgroup_app, state,
             cpu_pct, res_mb, virt_mb, shr_mb, nice, threads, io_mbs,

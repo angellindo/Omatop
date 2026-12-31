@@ -67,8 +67,8 @@ pub enum RowMenuActionKind {
 }
 
 pub enum PendingHostEffect {
-    SendSignal { pid: u64, name: str, sig: ProcessSignal }
-    SetPriority { pid: u64, name: str, nice: i32 }
+    SendSignal { pid: u64, start_time: u64, name: str, sig: ProcessSignal }
+    SetPriority { pid: u64, start_time: u64, name: str, nice: i32 }
     CopyClipboard { text: str }
     SaveConfig { toml_text: str }
 }
@@ -149,22 +149,23 @@ pub struct Model {
     pub show_inactive_nets: bool = false
 
     pub snapshot: SystemSnapshot
-    pub cpu_history: Vec<CpuSample>
+    pub cpu_history: Vec<TimedCpuSample>
     pub cpu_chart_data: hero.ChartData
     pub cpu_chart_state: hero.ChartState
-    pub watt_history: Vec<f64>
+    pub cpu_chart_has_gap: bool = false
+    pub watt_history: Vec<TimedValue>
     pub watt_spark_data: hero.ChartData
-    pub disk_history: Vec<f64>
+    pub disk_history: Vec<TimedValue>
     pub disk_spark_data: hero.ChartData
-    pub disk_rw_history: Vec<(f64, f64)>
+    pub disk_rw_history: Vec<TimedPair>
     pub disk_rw_chart_data: hero.ChartData
     pub disk_rw_chart_state: hero.ChartState
-    pub net_history: Vec<f64>
+    pub net_history: Vec<TimedValue>
     pub net_spark_data: hero.ChartData
-    pub net_rw_history: Vec<(f64, f64)>
+    pub net_rw_history: Vec<TimedPair>
     pub net_rw_chart_data: hero.ChartData
     pub net_rw_chart_state: hero.ChartState
-    pub proc_cpu_hist: Map<u64, Vec<f64>>
+    pub proc_cpu_hist: Map<u64, Vec<TimedValue>>
     pub proc_spark_data: hero.ChartData
     pub proc_spark_samples: u64 = 0
 
@@ -207,10 +208,12 @@ pub struct Model {
 
     pub confirm_kind: ConfirmKind = .Close
     pub confirm_pid: u64 = 0
+    pub confirm_start_time: u64 = 0
     pub confirm_name: str = ""
     pub confirm_critical: bool = false
 
     pub prio_pid: u64 = 0
+    pub prio_start_time: u64 = 0
     pub prio_name: str = ""
     pub prio_orig: i32 = 0
     pub prio_draft: f32 = 0.0
@@ -258,71 +261,136 @@ priv fn fmt_history_tick(secs_ago: u64) -> str {
     if s == 0 { "-${m}m" } else { "-${m}m${s}s" }
 }
 
-priv fn build_cpu_chart_data(
-    hist: [CpuSample],
-    step_secs: u64,
+priv fn sample_secs_ago(latest_ts_ms: u64, sample_ts_ms: u64, fallback_idx_ago: u64, step_secs: u64) -> u64 {
+    if latest_ts_ms > 0 && sample_ts_ms > 0 && latest_ts_ms >= sample_ts_ms {
+        (latest_ts_ms - sample_ts_ms) / 1000
+    } else {
+        fallback_idx_ago * step_secs
+    }
+}
+
+pub struct CpuSeriesBuild {
+    pub cats: Vec<str>
+    pub user_vals: Vec<f64>
+    pub sys_vals: Vec<f64>
+    pub io_vals: Vec<f64>
+    pub nice_vals: Vec<f64>
+    pub has_nice: bool
+    pub has_gap: bool
+}
+
+/// Build gap-aware CPU chart series from timestamped samples.
+/// Inserts explicit `NaN` gap markers when `dt > 2.5x refresh_ms` or when a sample is unmeasured.
+pub fn build_cpu_series_with_gaps(
+    hist: [TimedCpuSample],
+    refresh_ms: u64,
     history_mode: bool,
     rewind_min: f32,
-    t: hero.theme.Theme,
-) -> hero.ChartData {
+) -> CpuSeriesBuild {
     let cats: Vec<str> = []
     let user_vals: Vec<f64> = []
     let sys_vals: Vec<f64> = []
     let io_vals: Vec<f64> = []
     let nice_vals: Vec<f64> = []
     let has_nice = false
+    let has_gap = false
     let total = hist.len()
-    let step = if step_secs == 0 { 2u64 } else { step_secs }
+    let step_ms = if refresh_ms < 200 { 2000u64 } else { refresh_ms }
+    let step_secs = if step_ms < 1000 { 1u64 } else { step_ms / 1000 }
     let shift_samples: u64 = if history_mode && rewind_min < -0.1 {
-        ((-rewind_min).to_u64() * 60) / step
+        ((-rewind_min).to_u64() * 60) / step_secs
     } else {
         0
     }
     let end = if total > shift_samples { total - shift_samples } else { if total > 0 { 1 } else { 0 } }
     let window: u64 = if history_mode && shift_samples == 0 { 300 } else { 60 }
     let start = if end > window { end - window } else { 0 }
+    let latest_ts: u64 = if total > 0 { hist[total - 1].ts_ms } else { 0 }
+    let prev_ts: u64 = 0
 
     for i in start..end {
-        let s = hist[i]
-        let ago = (total - 1 - i) * step
+        let entry = hist[i]
+        if prev_ts > 0 && is_sample_gap(prev_ts, entry.ts_ms, step_ms) {
+            has_gap = true
+            cats.push("gap")
+            user_vals.push(std.f64.NAN)
+            sys_vals.push(std.f64.NAN)
+            io_vals.push(std.f64.NAN)
+            nice_vals.push(std.f64.NAN)
+        }
+        prev_ts = entry.ts_ms
+        let ago = sample_secs_ago(latest_ts, entry.ts_ms, total - 1 - i, step_secs)
         cats.push(fmt_history_tick(ago))
-        user_vals.push(s.user_pct)
-        sys_vals.push(s.sys_pct)
-        io_vals.push(s.iowait_pct)
-        nice_vals.push(s.nice_pct)
-        if s.nice_pct >= 0.1 { has_nice = true }
+        match entry.sample {
+            .Some(s) => {
+                user_vals.push(s.user_pct)
+                sys_vals.push(s.sys_pct)
+                io_vals.push(s.iowait_pct)
+                nice_vals.push(s.nice_pct)
+                if s.nice_pct >= 0.1 { has_nice = true }
+            }
+            .None => {
+                has_gap = true
+                user_vals.push(std.f64.NAN)
+                sys_vals.push(std.f64.NAN)
+                io_vals.push(std.f64.NAN)
+                nice_vals.push(std.f64.NAN)
+            }
+        }
     }
     if cats.is_empty() {
         cats.push("Now")
-        user_vals.push(0.0)
-        sys_vals.push(0.0)
-        io_vals.push(0.0)
-        nice_vals.push(0.0)
+        user_vals.push(std.f64.NAN)
+        sys_vals.push(std.f64.NAN)
+        io_vals.push(std.f64.NAN)
+        nice_vals.push(std.f64.NAN)
+        has_gap = true
     }
 
+    CpuSeriesBuild {
+        cats: move cats
+        user_vals: move user_vals
+        sys_vals: move sys_vals
+        io_vals: move io_vals
+        nice_vals: move nice_vals
+        has_nice
+        has_gap
+    }
+}
+
+priv fn build_cpu_chart_data(
+    hist: [TimedCpuSample],
+    refresh_ms: u64,
+    history_mode: bool,
+    rewind_min: f32,
+    t: hero.theme.Theme,
+) -> (hero.ChartData, bool) {
+    let built = build_cpu_series_with_gaps(hist, refresh_ms, history_mode, rewind_min)
+    let has_gap = built.has_gap
     let series: Vec<hero.ChartSeries> = [
-        hero.ChartSeries { label: "Apps (user)", values: move user_vals },
-        hero.ChartSeries { label: "System (sys)", values: move sys_vals },
-        hero.ChartSeries { label: "Disk (iowait)", values: move io_vals }
+        hero.ChartSeries { label: "Apps (user)", values: move built.user_vals },
+        hero.ChartSeries { label: "System (sys)", values: move built.sys_vals },
+        hero.ChartSeries { label: "Disk (iowait)", values: move built.io_vals }
     ]
     let colors: Vec<Option<hero.core.RgbaColor>> = [
         .Some(t.accent),
         .Some(t.success),
         .Some(t.warning)
     ]
-    if has_nice {
-        series.push(hero.ChartSeries { label: "Background (nice)", values: move nice_vals })
+    if built.has_nice {
+        series.push(hero.ChartSeries { label: "Background (nice)", values: move built.nice_vals })
         colors.push(.Some(t.muted))
     }
-    hero.ChartData.new(move cats, move series, .Fixed { places: 0 })
+    let data = hero.ChartData.new(move built.cats, move series, .Fixed { places: 0 })
         .with_unit("", "%")
         .with_range(.Some(0.0), .Some(100.0))
         .with_colors(move colors)
+    (move data, has_gap)
 }
 
 priv fn build_rw_chart_data(
-    hist: [(f64, f64)],
-    step_secs: u64,
+    hist: [TimedPair],
+    refresh_ms: u64,
     lbl_a: str,
     col_a: hero.core.RgbaColor,
     lbl_b: str,
@@ -332,21 +400,40 @@ priv fn build_rw_chart_data(
     let va: Vec<f64> = []
     let vb: Vec<f64> = []
     let total = hist.len()
-    let step = if step_secs == 0 { 2u64 } else { step_secs }
+    let step_ms = if refresh_ms < 200 { 2000u64 } else { refresh_ms }
+    let step_secs = if step_ms < 1000 { 1u64 } else { step_ms / 1000 }
+    let latest_ts: u64 = if total > 0 { hist[total - 1].ts_ms } else { 0 }
+    let prev_ts: u64 = 0
     let max_v = 1.0
     for i in 0..total {
-        let (a, b) = hist[i]
-        let ago = (total - 1 - i) * step
+        let entry = hist[i]
+        if prev_ts > 0 && is_sample_gap(prev_ts, entry.ts_ms, step_ms) {
+            cats.push("gap")
+            va.push(std.f64.NAN)
+            vb.push(std.f64.NAN)
+        }
+        prev_ts = entry.ts_ms
+        let ago = sample_secs_ago(latest_ts, entry.ts_ms, total - 1 - i, step_secs)
         cats.push(fmt_history_tick(ago))
-        va.push(a)
-        vb.push(b)
-        if a > max_v { max_v = a }
-        if b > max_v { max_v = b }
+        match entry.a {
+            .Some(a) => {
+                va.push(a)
+                if a > max_v { max_v = a }
+            }
+            .None => va.push(std.f64.NAN)
+        }
+        match entry.b {
+            .Some(b) => {
+                vb.push(b)
+                if b > max_v { max_v = b }
+            }
+            .None => vb.push(std.f64.NAN)
+        }
     }
     if cats.is_empty() {
         cats.push("Now")
-        va.push(0.0)
-        vb.push(0.0)
+        va.push(std.f64.NAN)
+        vb.push(std.f64.NAN)
     }
     let series: Vec<hero.ChartSeries> = [
         hero.ChartSeries { label: lbl_a.clone(), values: move va },
@@ -359,21 +446,37 @@ priv fn build_rw_chart_data(
         .with_colors(move colors)
 }
 
-priv fn build_spark_data(label: str, values: [f64], unit: str) -> hero.ChartData {
+priv fn build_spark_data(label: str, values: [TimedValue], refresh_ms: u64, unit: str) -> hero.ChartData {
     let cats: Vec<str> = []
     let pts: Vec<f64> = []
+    let step_ms = if refresh_ms < 200 { 2000u64 } else { refresh_ms }
+    let prev_ts: u64 = 0
     let lo = 1000000.0
     let hi = -1000000.0
+    let has_finite = false
     for i in 0..values.len() {
-        let val = values[i]
+        let entry = values[i]
+        if prev_ts > 0 && is_sample_gap(prev_ts, entry.ts_ms, step_ms) {
+            cats.push("gap")
+            pts.push(std.f64.NAN)
+        }
+        prev_ts = entry.ts_ms
         cats.push("$i")
-        pts.push(val)
-        if val < lo { lo = val }
-        if val > hi { hi = val }
+        match entry.value {
+            .Some(val) => {
+                pts.push(val)
+                if val < lo { lo = val }
+                if val > hi { hi = val }
+                has_finite = true
+            }
+            .None => pts.push(std.f64.NAN)
+        }
     }
     if cats.is_empty() {
         cats.push("0")
-        pts.push(0.0)
+        pts.push(std.f64.NAN)
+    }
+    if !has_finite {
         lo = 0.0
         hi = 1.0
     }
@@ -430,15 +533,15 @@ priv fn push_toast_timed(
     }
 }
 
-priv fn record_proc_history(mut s: Model, procs: [ProcEntry]) {
-    let next_map: Map<u64, Vec<f64>> = Map.new()
+priv fn record_proc_history(mut s: Model, procs: [ProcEntry], ts_ms: u64) {
+    let next_map: Map<u64, Vec<TimedValue>> = Map.new()
     for p in procs {
-        let prev_opt: Option<Vec<f64>> = try s.proc_cpu_hist.get(p.pid)
-        let series: Vec<f64> = match prev_opt {
+        let prev_opt: Option<Vec<TimedValue>> = try s.proc_cpu_hist.get(p.pid)
+        let series: Vec<TimedValue> = match prev_opt {
             .Some(prev) => prev.clone()
             .None => []
         }
-        series.push(p.cpu_pct)
+        series.push(TimedValue { ts_ms, value: .Some(p.cpu_pct) })
         if series.len() > 24 {
             series = series.slice(series.len() - 24, series.len())
         }
@@ -448,15 +551,15 @@ priv fn record_proc_history(mut s: Model, procs: [ProcEntry]) {
 }
 
 pub fn update_proc_spark(mut s: Model, pid: u64) {
-    let pts_opt: Option<Vec<f64>> = try s.proc_cpu_hist.get(pid)
+    let pts_opt: Option<Vec<TimedValue>> = try s.proc_cpu_hist.get(pid)
     match pts_opt {
         .Some(pts) => {
             s.proc_spark_samples = pts.len()
-            s.proc_spark_data = build_spark_data("Process CPU", pts.view_of(), "%")
+            s.proc_spark_data = build_spark_data("Process CPU", pts.view_of(), s.refresh_ms, "%")
         }
         .None => {
             s.proc_spark_samples = 0
-            s.proc_spark_data = build_spark_data("Process CPU", [0.0], "%")
+            s.proc_spark_data = build_spark_data("Process CPU", [], s.refresh_ms, "%")
         }
     }
 }
@@ -494,77 +597,94 @@ priv fn net_rxtx_totals(snap: SystemSnapshot) -> (f64, f64) {
 }
 
 priv fn rebuild_all_charts(mut s: Model) {
-    let step = s.refresh_ms / 1000
-    s.cpu_chart_data = build_cpu_chart_data(s.cpu_history.view_of(), step, s.history_mode, s.rewind_min, s.theme)
-    s.disk_rw_chart_data = build_rw_chart_data(s.disk_rw_history.view_of(), step, "Read", s.theme.accent, "Write", s.theme.warning)
-    s.net_rw_chart_data = build_rw_chart_data(s.net_rw_history.view_of(), step, "Download (RX)", s.theme.success, "Upload (TX)", s.theme.accent)
+    let (cpu_data, cpu_gap) = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms, s.history_mode, s.rewind_min, s.theme)
+    s.cpu_chart_data = move cpu_data
+    s.cpu_chart_has_gap = cpu_gap
+    s.disk_rw_chart_data = build_rw_chart_data(s.disk_rw_history.view_of(), s.refresh_ms, "Read", s.theme.accent, "Write", s.theme.warning)
+    s.net_rw_chart_data = build_rw_chart_data(s.net_rw_history.view_of(), s.refresh_ms, "Download (RX)", s.theme.success, "Upload (TX)", s.theme.accent)
+    s.watt_spark_data = build_spark_data("Power", s.watt_history.view_of(), s.refresh_ms, " W")
+    s.disk_spark_data = build_spark_data("Disk", s.disk_history.view_of(), s.refresh_ms, " MB/s")
+    s.net_spark_data = build_spark_data("Network", s.net_history.view_of(), s.refresh_ms, " MB/s")
 }
 
 pub fn apply_snapshot(mut s: Model, move snap: SystemSnapshot) {
-    s.cpu_history.push(snap.cpu.usage)
+    let ts_ms = snap.sampled_at_ms
+    if reading_value(snap.cpu.usage) is .Some(u) {
+        s.cpu_history.push(TimedCpuSample { ts_ms, sample: .Some(u) })
+    } else if s.cpu_history.is_empty() {
+        s.cpu_history.push(TimedCpuSample { ts_ms, sample: .None })
+    }
     if s.cpu_history.len() > 300 {
         s.cpu_history = s.cpu_history.slice(s.cpu_history.len() - 300, s.cpu_history.len())
     }
     if !s.history_mode || s.rewind_min >= -0.1 {
-        s.cpu_chart_data = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms / 1000, s.history_mode, s.rewind_min, s.theme)
+        let (cpu_data, cpu_gap) = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms, s.history_mode, s.rewind_min, s.theme)
+        s.cpu_chart_data = move cpu_data
+        s.cpu_chart_has_gap = cpu_gap
     }
     if snap.power.total_watts is .Some(w) {
-        s.watt_history.push(w)
+        s.watt_history.push(TimedValue { ts_ms, value: .Some(w) })
         if s.watt_history.len() > 30 {
             s.watt_history = s.watt_history.slice(s.watt_history.len() - 30, s.watt_history.len())
         }
-        s.watt_spark_data = build_spark_data("Power", s.watt_history.view_of(), " W")
+        s.watt_spark_data = build_spark_data("Power", s.watt_history.view_of(), s.refresh_ms, " W")
     }
 
     let (dr, dw) = disk_rw_totals(snap)
-    s.disk_history.push(dr + dw)
+    s.disk_history.push(TimedValue { ts_ms, value: .Some(dr + dw) })
     if s.disk_history.len() > 24 {
         s.disk_history = s.disk_history.slice(s.disk_history.len() - 24, s.disk_history.len())
     }
-    s.disk_spark_data = build_spark_data("Disk", s.disk_history.view_of(), " MB/s")
-    s.disk_rw_history.push((dr, dw))
+    s.disk_spark_data = build_spark_data("Disk", s.disk_history.view_of(), s.refresh_ms, " MB/s")
+    s.disk_rw_history.push(TimedPair { ts_ms, a: .Some(dr), b: .Some(dw) })
     if s.disk_rw_history.len() > 30 {
         s.disk_rw_history = s.disk_rw_history.slice(s.disk_rw_history.len() - 30, s.disk_rw_history.len())
     }
-    s.disk_rw_chart_data = build_rw_chart_data(s.disk_rw_history.view_of(), s.refresh_ms / 1000, "Read", s.theme.accent, "Write", s.theme.warning)
+    s.disk_rw_chart_data = build_rw_chart_data(s.disk_rw_history.view_of(), s.refresh_ms, "Read", s.theme.accent, "Write", s.theme.warning)
 
     let (nrx, ntx) = net_rxtx_totals(snap)
-    s.net_history.push(nrx + ntx)
+    s.net_history.push(TimedValue { ts_ms, value: .Some(nrx + ntx) })
     if s.net_history.len() > 24 {
         s.net_history = s.net_history.slice(s.net_history.len() - 24, s.net_history.len())
     }
-    s.net_spark_data = build_spark_data("Network", s.net_history.view_of(), " MB/s")
-    s.net_rw_history.push((nrx, ntx))
+    s.net_spark_data = build_spark_data("Network", s.net_history.view_of(), s.refresh_ms, " MB/s")
+    s.net_rw_history.push(TimedPair { ts_ms, a: .Some(nrx), b: .Some(ntx) })
     if s.net_rw_history.len() > 30 {
         s.net_rw_history = s.net_rw_history.slice(s.net_rw_history.len() - 30, s.net_rw_history.len())
     }
-    s.net_rw_chart_data = build_rw_chart_data(s.net_rw_history.view_of(), s.refresh_ms / 1000, "Download (RX)", s.theme.success, "Upload (TX)", s.theme.accent)
+    s.net_rw_chart_data = build_rw_chart_data(s.net_rw_history.view_of(), s.refresh_ms, "Download (RX)", s.theme.success, "Upload (TX)", s.theme.accent)
 
-    record_proc_history(mut s, snap.procs.view_of())
+    record_proc_history(mut s, snap.procs.view_of(), ts_ms)
     s.snapshot = move snap
     if s.selected_pid > 0 { update_proc_spark(mut s, s.selected_pid) }
 }
 
 pub fn Model.from_snapshot(move snap: SystemSnapshot, move resolved: ThemeResolution, host_mode: bool) -> Model {
-    let cpu_hist: Vec<CpuSample> = [snap.cpu.usage]
-    let w_now = snap.power.total_watts ?? 0.0
-    let watt_hist: Vec<f64> = [w_now]
+    let ts_ms = snap.sampled_at_ms
+    let cpu_hist: Vec<TimedCpuSample> = match reading_value(snap.cpu.usage) {
+        .Some(u) => [TimedCpuSample { ts_ms, sample: .Some(u) }]
+        .None => []
+    }
+    let watt_hist: Vec<TimedValue> = match snap.power.total_watts {
+        .Some(w) => [TimedValue { ts_ms, value: .Some(w) }]
+        .None => []
+    }
     let (dr, dw) = disk_rw_totals(snap)
-    let disk_hist: Vec<f64> = [dr + dw]
-    let disk_rw_hist: Vec<(f64, f64)> = [(dr, dw)]
+    let disk_hist: Vec<TimedValue> = [TimedValue { ts_ms, value: .Some(dr + dw) }]
+    let disk_rw_hist: Vec<TimedPair> = [TimedPair { ts_ms, a: .Some(dr), b: .Some(dw) }]
     let (nrx, ntx) = net_rxtx_totals(snap)
-    let net_hist: Vec<f64> = [nrx + ntx]
-    let net_rw_hist: Vec<(f64, f64)> = [(nrx, ntx)]
-    let cpu_chart = build_cpu_chart_data(cpu_hist.view_of(), 2, false, 0.0, resolved.theme)
-    let watt_spark = build_spark_data("Power", watt_hist.view_of(), " W")
-    let disk_spark = build_spark_data("Disk", disk_hist.view_of(), " MB/s")
-    let disk_rw_chart = build_rw_chart_data(disk_rw_hist.view_of(), 2, "Read", resolved.theme.accent, "Write", resolved.theme.warning)
-    let net_spark = build_spark_data("Network", net_hist.view_of(), " MB/s")
-    let net_rw_chart = build_rw_chart_data(net_rw_hist.view_of(), 2, "Download (RX)", resolved.theme.success, "Upload (TX)", resolved.theme.accent)
-    let proc_spark = build_spark_data("Process CPU", [0.0], "%")
-    let proc_hist: Map<u64, Vec<f64>> = Map.new()
+    let net_hist: Vec<TimedValue> = [TimedValue { ts_ms, value: .Some(nrx + ntx) }]
+    let net_rw_hist: Vec<TimedPair> = [TimedPair { ts_ms, a: .Some(nrx), b: .Some(ntx) }]
+    let (cpu_chart, cpu_gap) = build_cpu_chart_data(cpu_hist.view_of(), 2000, false, 0.0, resolved.theme)
+    let watt_spark = build_spark_data("Power", watt_hist.view_of(), 2000, " W")
+    let disk_spark = build_spark_data("Disk", disk_hist.view_of(), 2000, " MB/s")
+    let disk_rw_chart = build_rw_chart_data(disk_rw_hist.view_of(), 2000, "Read", resolved.theme.accent, "Write", resolved.theme.warning)
+    let net_spark = build_spark_data("Network", net_hist.view_of(), 2000, " MB/s")
+    let net_rw_chart = build_rw_chart_data(net_rw_hist.view_of(), 2000, "Download (RX)", resolved.theme.success, "Upload (TX)", resolved.theme.accent)
+    let proc_spark = build_spark_data("Process CPU", [], 2000, "%")
+    let proc_hist: Map<u64, Vec<TimedValue>> = Map.new()
     for p in snap.procs {
-        let _ = proc_hist.insert(p.pid, [p.cpu_pct])
+        let _ = proc_hist.insert(p.pid, [TimedValue { ts_ms, value: .Some(p.cpu_pct) }])
     }
     let initial_collapsed: Set<u64> = Set.new()
     let _ = initial_collapsed.insert(2)
@@ -576,6 +696,7 @@ pub fn Model.from_snapshot(move snap: SystemSnapshot, move resolved: ThemeResolu
         cpu_history: move cpu_hist
         cpu_chart_data: move cpu_chart
         cpu_chart_state: hero.ChartState.new()
+        cpu_chart_has_gap: cpu_gap
         watt_history: move watt_hist
         watt_spark_data: move watt_spark
         disk_history: move disk_hist
@@ -599,23 +720,52 @@ pub fn Model.from_snapshot(move snap: SystemSnapshot, move resolved: ThemeResolu
 pub fn Model.new_demo() -> Model {
     let resolved = resolve_builtin_theme(.TokyoNight)
     let m = Model.from_snapshot(sample_demo_snapshot(), move resolved, false)
-    let demo_cpu: Vec<CpuSample> = [
-        CpuSample { total_pct: 19.0, user_pct: 15.0, sys_pct: 3.0, iowait_pct: 1.0, nice_pct: 0.0 },
-        CpuSample { total_pct: 21.0, user_pct: 16.0, sys_pct: 4.0, iowait_pct: 1.0, nice_pct: 0.0 },
-        CpuSample { total_pct: 26.0, user_pct: 20.0, sys_pct: 4.0, iowait_pct: 2.0, nice_pct: 0.0 },
-        CpuSample { total_pct: 22.0, user_pct: 17.0, sys_pct: 4.0, iowait_pct: 1.0, nice_pct: 0.0 },
-        CpuSample { total_pct: 25.0, user_pct: 20.0, sys_pct: 4.0, iowait_pct: 1.0, nice_pct: 0.0 },
-        m.snapshot.cpu.usage
+    let now_ts = m.snapshot.sampled_at_ms
+    let cur_cpu = reading_value(m.snapshot.cpu.usage)
+    let demo_cpu: Vec<TimedCpuSample> = [
+        TimedCpuSample { ts_ms: now_ts - 10000, sample: .Some(CpuSample { total_pct: 19.0, user_pct: 15.0, sys_pct: 3.0, iowait_pct: 1.0, nice_pct: 0.0 }) },
+        TimedCpuSample { ts_ms: now_ts - 8000, sample: .Some(CpuSample { total_pct: 21.0, user_pct: 16.0, sys_pct: 4.0, iowait_pct: 1.0, nice_pct: 0.0 }) },
+        TimedCpuSample { ts_ms: now_ts - 6000, sample: .Some(CpuSample { total_pct: 26.0, user_pct: 20.0, sys_pct: 4.0, iowait_pct: 2.0, nice_pct: 0.0 }) },
+        TimedCpuSample { ts_ms: now_ts - 4000, sample: .Some(CpuSample { total_pct: 22.0, user_pct: 17.0, sys_pct: 4.0, iowait_pct: 1.0, nice_pct: 0.0 }) },
+        TimedCpuSample { ts_ms: now_ts - 2000, sample: .Some(CpuSample { total_pct: 25.0, user_pct: 20.0, sys_pct: 4.0, iowait_pct: 1.0, nice_pct: 0.0 }) },
+        TimedCpuSample { ts_ms: now_ts, sample: cur_cpu }
     ]
     m.cpu_history = move demo_cpu
-    m.disk_history = [18.0, 24.0, 32.0, 29.0, 40.0]
-    m.disk_spark_data = build_spark_data("Disk", m.disk_history.view_of(), " MB/s")
-    m.disk_rw_history = [(12.0, 6.0), (18.0, 8.0), (24.0, 10.0), (21.0, 9.0), (28.0, 12.0)]
-    m.net_history = [1.8, 3.1, 4.4, 3.9, 4.8]
-    m.net_spark_data = build_spark_data("Network", m.net_history.view_of(), " MB/s")
-    m.net_rw_history = [(1.4, 0.3), (2.5, 0.5), (3.8, 0.6), (3.2, 0.5), (4.2, 0.6)]
-    m.watt_history = [13.9, 14.4, 15.2, 14.6, 14.8]
-    m.watt_spark_data = build_spark_data("Power", m.watt_history.view_of(), " W")
+    m.disk_history = [
+        TimedValue { ts_ms: now_ts - 8000, value: .Some(18.0) },
+        TimedValue { ts_ms: now_ts - 6000, value: .Some(24.0) },
+        TimedValue { ts_ms: now_ts - 4000, value: .Some(32.0) },
+        TimedValue { ts_ms: now_ts - 2000, value: .Some(29.0) },
+        TimedValue { ts_ms: now_ts, value: .Some(40.0) }
+    ]
+    m.disk_rw_history = [
+        TimedPair { ts_ms: now_ts - 8000, a: .Some(12.0), b: .Some(6.0) },
+        TimedPair { ts_ms: now_ts - 6000, a: .Some(18.0), b: .Some(8.0) },
+        TimedPair { ts_ms: now_ts - 4000, a: .Some(24.0), b: .Some(10.0) },
+        TimedPair { ts_ms: now_ts - 2000, a: .Some(21.0), b: .Some(9.0) },
+        TimedPair { ts_ms: now_ts, a: .Some(28.0), b: .Some(12.0) }
+    ]
+    m.net_history = [
+        TimedValue { ts_ms: now_ts - 8000, value: .Some(1.8) },
+        TimedValue { ts_ms: now_ts - 6000, value: .Some(3.1) },
+        TimedValue { ts_ms: now_ts - 4000, value: .Some(4.4) },
+        TimedValue { ts_ms: now_ts - 2000, value: .Some(3.9) },
+        TimedValue { ts_ms: now_ts, value: .Some(4.8) }
+    ]
+    m.net_rw_history = [
+        TimedPair { ts_ms: now_ts - 8000, a: .Some(1.4), b: .Some(0.3) },
+        TimedPair { ts_ms: now_ts - 6000, a: .Some(2.5), b: .Some(0.5) },
+        TimedPair { ts_ms: now_ts - 4000, a: .Some(3.8), b: .Some(0.6) },
+        TimedPair { ts_ms: now_ts - 2000, a: .Some(3.2), b: .Some(0.5) },
+        TimedPair { ts_ms: now_ts, a: .Some(4.2), b: .Some(0.6) }
+    ]
+    m.watt_history = [
+        TimedValue { ts_ms: now_ts - 8000, value: .Some(13.9) },
+        TimedValue { ts_ms: now_ts - 6000, value: .Some(14.4) },
+        TimedValue { ts_ms: now_ts - 4000, value: .Some(15.2) },
+        TimedValue { ts_ms: now_ts - 2000, value: .Some(14.6) },
+        TimedValue { ts_ms: now_ts, value: .Some(14.8) }
+    ]
     rebuild_all_charts(mut m)
     m
 }
@@ -661,6 +811,7 @@ priv fn close_overlay(mut s: Model, mut cmds: ui.Cmds<Msg>) {
 priv fn begin_priority_modal(mut s: Model, pid: u64, owner: ui.Id, mut cmds: ui.Cmds<Msg>) {
     if find_proc_by_pid(s.snapshot, pid) is .Some(p) {
         s.prio_pid = p.pid
+        s.prio_start_time = p.start_time
         s.prio_name = p.name.clone()
         s.prio_orig = p.nice
         s.prio_draft = p.nice.to_f32()
@@ -672,6 +823,7 @@ priv fn begin_confirm_dialog(mut s: Model, kind: ConfirmKind, pid: u64, owner: u
     if find_proc_by_pid(s.snapshot, pid) is .Some(p) {
         s.confirm_kind = kind
         s.confirm_pid = p.pid
+        s.confirm_start_time = p.start_time
         s.confirm_name = p.name.clone()
         s.confirm_critical = is_system_critical(p.pid, p.user, p.name)
         open_overlay(mut s, .ConfirmDialog, owner, mut cmds)
@@ -730,11 +882,15 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetHistoryMode { enabled } => {
             s.history_mode = enabled
             if !enabled { s.rewind_min = 0.0 }
-            s.cpu_chart_data = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms / 1000, s.history_mode, s.rewind_min, s.theme)
+            let (cpu_data, cpu_gap) = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms, s.history_mode, s.rewind_min, s.theme)
+            s.cpu_chart_data = move cpu_data
+            s.cpu_chart_has_gap = cpu_gap
         }
         .SetRewindMin { minutes } => {
             s.rewind_min = minutes
-            s.cpu_chart_data = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms / 1000, s.history_mode, s.rewind_min, s.theme)
+            let (cpu_data, cpu_gap) = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms, s.history_mode, s.rewind_min, s.theme)
+            s.cpu_chart_data = move cpu_data
+            s.cpu_chart_has_gap = cpu_gap
         }
         .ToggleInactiveNets => s.show_inactive_nets = !s.show_inactive_nets
         .OpenOverlay { kind, owner } => {
@@ -773,6 +929,7 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .SetRefreshMs { ms } => {
             s.refresh_ms = ms
+            rebuild_all_charts(mut s)
             enqueue_save_config(mut s)
         }
         .SelectSettingsTab { nav } => {
@@ -1007,17 +1164,28 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ApplyPriority => {
             let ni = clamp_nice(s.prio_draft.to_i32())
             let pid = s.prio_pid
+            let start_time = s.prio_start_time
             let name = s.prio_name.clone()
-            for i in 0..s.snapshot.procs.len() {
-                if s.snapshot.procs[i].pid == pid { s.snapshot.procs[i].nice = ni }
-            }
-            for i in 0..s.snapshot.apps.len() {
-                if s.snapshot.apps[i].pid == pid { s.snapshot.apps[i].nice = ni }
-            }
             if s.host_mode {
-                s.pending_effects.push(.SetPriority { pid, name: name.clone(), nice: ni })
+                s.pending_effects.push(.SetPriority { pid, start_time, name: name.clone(), nice: ni })
             } else {
-                push_toast_timed(mut s, "Priority updated: $name", "PID $pid -> ${nice_description(ni)}", .Success, mut cmds)
+                let matched = false
+                for i in 0..s.snapshot.procs.len() {
+                    if s.snapshot.procs[i].pid == pid && (start_time == 0 || s.snapshot.procs[i].start_time == start_time) {
+                        s.snapshot.procs[i].nice = ni
+                        matched = true
+                    }
+                }
+                for i in 0..s.snapshot.apps.len() {
+                    if s.snapshot.apps[i].pid == pid && (start_time == 0 || s.snapshot.apps[i].start_time == start_time) {
+                        s.snapshot.apps[i].nice = ni
+                    }
+                }
+                if matched {
+                    push_toast_timed(mut s, "Priority updated: $name", "PID $pid -> ${nice_description(ni)}", .Success, mut cmds)
+                } else {
+                    push_toast_timed(mut s, "PID recycled — action aborted", "PID $pid no longer matches start_time $start_time.", .Danger, mut cmds)
+                }
             }
             close_overlay(mut s, mut cmds)
         }
@@ -1027,6 +1195,7 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .ConfirmAction => {
             let pid = s.confirm_pid
+            let start_time = s.confirm_start_time
             let name = s.confirm_name.clone()
             let sig = match s.confirm_kind {
                 .Close => ProcessSignal.Terminate
@@ -1035,27 +1204,35 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 .Force => ProcessSignal.Kill
             }
             if s.host_mode {
-                s.pending_effects.push(.SendSignal { pid, name: name.clone(), sig })
+                s.pending_effects.push(.SendSignal { pid, start_time, name: name.clone(), sig })
             } else {
-                match s.confirm_kind {
-                    .Pause => {
-                        for i in 0..s.snapshot.procs.len() {
-                            if s.snapshot.procs[i].pid == pid { s.snapshot.procs[i].state = "T" }
+                let id_ok = match find_proc_by_pid(s.snapshot, pid) {
+                    .Some(p) => start_time == 0 || p.start_time == start_time
+                    .None => false
+                }
+                if !id_ok {
+                    push_toast_timed(mut s, "PID recycled — action aborted", "PID $pid no longer matches start_time $start_time.", .Danger, mut cmds)
+                } else {
+                    match s.confirm_kind {
+                        .Pause => {
+                            for i in 0..s.snapshot.procs.len() {
+                                if s.snapshot.procs[i].pid == pid { s.snapshot.procs[i].state = "T" }
+                            }
+                            s.snapshot.apps = group_processes_by_app(s.snapshot.procs.view_of())
+                            push_toast_timed(mut s, "Paused: $name", "PID $pid (SIGSTOP)", .Warning, mut cmds)
                         }
-                        s.snapshot.apps = group_processes_by_app(s.snapshot.procs.view_of())
-                        push_toast_timed(mut s, "Paused: $name", "PID $pid (SIGSTOP)", .Warning, mut cmds)
-                    }
-                    .Resume => {
-                        for i in 0..s.snapshot.procs.len() {
-                            if s.snapshot.procs[i].pid == pid { s.snapshot.procs[i].state = "S" }
+                        .Resume => {
+                            for i in 0..s.snapshot.procs.len() {
+                                if s.snapshot.procs[i].pid == pid { s.snapshot.procs[i].state = "S" }
+                            }
+                            s.snapshot.apps = group_processes_by_app(s.snapshot.procs.view_of())
+                            push_toast_timed(mut s, "Resumed: $name", "PID $pid (SIGCONT)", .Success, mut cmds)
                         }
-                        s.snapshot.apps = group_processes_by_app(s.snapshot.procs.view_of())
-                        push_toast_timed(mut s, "Resumed: $name", "PID $pid (SIGCONT)", .Success, mut cmds)
-                    }
-                    .Close | .Force => {
-                        s.snapshot.procs.retain { p => p.pid != pid }
-                        s.snapshot.apps = group_processes_by_app(s.snapshot.procs.view_of())
-                        push_toast_timed(mut s, if s.confirm_kind == .Force { "Force killed: $name" } else { "Closed: $name" }, "PID $pid", .Accent, mut cmds)
+                        .Close | .Force => {
+                            s.snapshot.procs.retain { p => p.pid != pid }
+                            s.snapshot.apps = group_processes_by_app(s.snapshot.procs.view_of())
+                            push_toast_timed(mut s, if s.confirm_kind == .Force { "Force killed: $name" } else { "Closed: $name" }, "PID $pid", .Accent, mut cmds)
+                        }
                     }
                 }
             }

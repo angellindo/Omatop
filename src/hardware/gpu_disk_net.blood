@@ -5,9 +5,9 @@ pub struct GpuInfo {
     pub name: str
     pub card_id: str
     pub suspended: bool = false
-    pub busy_pct: Option<f64> = .None
-    pub temp_c: Option<f64> = .None
-    pub watts: Option<f64> = .None
+    pub busy_pct: Reading<f64> = .Unavailable
+    pub temp_c: Reading<f64> = .Unavailable
+    pub watts: Reading<f64> = .Unavailable
     pub vram_used_mb: Option<u64> = .None
     pub vram_total_mb: Option<u64> = .None
     pub gtt_used_mb: Option<u64> = .None
@@ -71,7 +71,14 @@ pub fn collect_gpus() -> Vec<GpuInfo> needs { std.sys.Fs } {
         if !dev_exists { continue }
         let rt_status = read_file_trimmed("$dev/power/runtime_status") ?? "active"
         if rt_status == "suspended" {
-            out.push(GpuInfo { name: "GPU ($name · suspended)", card_id: name.clone(), suspended: true })
+            out.push(GpuInfo {
+                name: "GPU ($name · suspended)"
+                card_id: name.clone()
+                suspended: true
+                busy_pct: .Suspended
+                temp_c: .Suspended
+                watts: .Suspended
+            })
             continue
         }
         let vendor = read_file_trimmed("$dev/vendor") ?? ""
@@ -84,9 +91,9 @@ pub fn collect_gpus() -> Vec<GpuInfo> needs { std.sys.Fs } {
         } else {
             "GPU ($name)"
         }
-        let busy: Option<f64> = match read_u64_file("$dev/gpu_busy_percent") {
-            .Some(v) => .Some(v.to_f64())
-            .None => .None
+        let busy: Reading<f64> = match read_u64_file("$dev/gpu_busy_percent") {
+            .Some(v) => .Measured(v.to_f64())
+            .None => .Unavailable
         }
         let vram_used: Option<u64> = match read_u64_file("$dev/mem_info_vram_used") {
             .Some(b) => .Some(b / 1048576)
@@ -100,22 +107,22 @@ pub fn collect_gpus() -> Vec<GpuInfo> needs { std.sys.Fs } {
             .Some(b) => .Some(b / 1048576)
             .None => .None
         }
-        let temp_c: Option<f64> = .None
-        let watts: Option<f64> = .None
+        let temp_c: Reading<f64> = .Unavailable
+        let watts: Reading<f64> = .Unavailable
         let hw_res = try std.sys.Fs.list("$dev/hwmon")
         if hw_res is .Ok(hw) {
             for h in hw {
                 let hdir = "$dev/hwmon/${h.name}"
-                if temp_c.is_none() {
+                if !reading_is_measured(temp_c) {
                     if read_i64_file("$hdir/temp1_input") is .Some(t) {
-                        temp_c = .Some(t.to_f64() / 1000.0)
+                        temp_c = .Measured(t.to_f64() / 1000.0)
                     }
                 }
-                if watts.is_none() {
+                if !reading_is_measured(watts) {
                     if read_u64_file("$hdir/power1_average") is .Some(p) {
-                        watts = .Some(p.to_f64() / 1000000.0)
+                        watts = .Measured(p.to_f64() / 1000000.0)
                     } else if read_u64_file("$hdir/power1_input") is .Some(p) {
-                        watts = .Some(p.to_f64() / 1000000.0)
+                        watts = .Measured(p.to_f64() / 1000000.0)
                     }
                 }
             }

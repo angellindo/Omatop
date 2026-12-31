@@ -79,7 +79,7 @@ test "cgroup app grouping, column sorting, and hierarchical tree view with roll-
     assert(snap.procs[searched[3].proc_index].pid == 4188)
 }
 
-test "process priority clamping and system-critical safety detection" {
+test "process priority clamping, system-critical safety, and (pid, start_time) recycle guard" {
     assert(clamp_nice(-99) == -20)
     assert(clamp_nice(99) == 19)
     assert(clamp_nice(0) == 0)
@@ -87,6 +87,29 @@ test "process priority clamping and system-critical safety detection" {
     assert(is_system_critical(1084, "angel", "Hyprland"))
     assert(is_system_critical(1200, "angel", "quickshell"))
     assert(!is_system_critical(4120, "angel", "zen-bin"))
+
+    let orig_stat = "4120 (zen-bin) R 1084 4120 4120 0 -1 4194304 10 0 0 0 150 45 0 0 20 0 42 0 9100"
+    let recycled_stat = "4120 (other-app) S 1084 4120 4120 0 -1 4194304 10 0 0 0 10 5 0 0 20 0 1 0 9988"
+
+    // Exact match passes verification
+    let ok_chk = verify_pid_stat_identity(.Some(orig_stat), 9100)
+    assert(ok_chk == .Match)
+    assert(pid_identity_abort_result(4120, 9100, "zen-bin", ok_chk).is_none())
+
+    // Recycled PID with a different start_time MUST be blocked before signaling/renicing
+    let rec_chk = verify_pid_stat_identity(.Some(recycled_stat), 9100)
+    assert(rec_chk == .Recycled { actual_start_time: 9988 })
+    let rec_abort = pid_identity_abort_result(4120, 9100, "zen-bin", rec_chk)
+    assert(rec_abort.is_some())
+    if rec_abort is .Some(res) {
+        assert(!res.ok)
+        assert(res.title.contains("recycled"))
+    }
+
+    // Vanished PID (/proc/<pid>/stat missing) MUST abort cleanly
+    let dead_chk = verify_pid_stat_identity(.None, 9100)
+    assert(dead_chk == .Exited)
+    assert(pid_identity_abort_result(4120, 9100, "zen-bin", dead_chk).is_some())
 }
 
 test "per-process /proc/<pid>/io, real user@1000 cgroup names, per-socket ss parsing, and Disk/Net sorting" {

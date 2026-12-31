@@ -58,7 +58,7 @@ All `.blood` files under `src/` share `namespace omatop` without child `package.
     ├── hardware/               # Suspend-safe DRM GPUs, Disks, Network, HWMON fans & thermal sensors + views
     ├── battery/                # ALL power_supply, powercap RAPL, platform_profile, UPower + Battery `hero.drawer` + battery_tests
     ├── processes/              # /proc/<pid>/*, net_io (`ss`), cgroup grouper, tree, control, table, disk_view, net_view, overlays + processes_tests
-    └── shared/                 # Used by 3+ slices only: format, fs_helpers, theme (+ theme_tests), tooltips
+    └── shared/                 # Used by 3+ slices only: format, fs_helpers, reading (+ reading_tests), table_config (+ config_tests), theme (+ theme_tests), tooltips, widgets
 ```
 
 ---
@@ -85,9 +85,10 @@ All `.blood` files under `src/` share `namespace omatop` without child `package.
 1. **Tooltips ONLY on titles and technical labels:** Explain **what the concept is** in 1–2 concise English sentences. Never repeat live numeric values or add "when to worry" blocks; numeric values stay self-explanatory.
 2. **All available measurements:** Discover fans, thermal sensors, GPUs, disks, network interfaces, batteries, RAPL domains, and UPower peripherals dynamically — never hardcode fixed counts; hide only metrics the hardware does not expose.
 3. **Never wake suspended discrete GPUs:** Always inspect `/sys/class/drm/card*/device/power/runtime_status` before reading GPU telemetry.
-4. **Safe process control:** `Close` (`SIGTERM`), `Pause`/`Resume` (`SIGSTOP`/`SIGCONT`), and `Force kill` (`SIGKILL`) live inside each row's action menu (`⋯`) + process drawer and MUST pass through `hero.alert_dialog` confirmation (with a critical-process warning for `root`, PID `<= 2`, `Hyprland`, `systemd`, `omarchy-shell`). Priority (`Nice`) opens its dedicated `hero.modal`.
+4. **Safe process control:** `Close` (`SIGTERM`), `Pause`/`Resume` (`SIGSTOP`/`SIGCONT`), and `Force kill` (`SIGKILL`) live inside each row's action menu (`⋯`) + process drawer and MUST pass through `hero.alert_dialog` confirmation (with a critical-process warning for `root`, PID `<= 2`, `Hyprland`, `systemd`, `omarchy-shell`). Priority (`Nice`) opens its dedicated `hero.modal`. Every signal/renice MUST verify `(pid, start_time)` against `/proc/<pid>/stat` immediately before acting so recycled PIDs are never affected.
 5. **Omarchy theme parity:** Read `~/.local/state/omarchy/current/theme/colors.toml` (4.0 Quattro) first, then `~/.config/omarchy/current/theme/colors.toml` (3.x). Keep UI clean and avoid heavy blur backdrops.
 6. **Zero permanent vertical clutter above the process table:** Process details belong exclusively in the right slide-over `hero.drawer`.
+7. **Zero outbound traffic (100% local):** OmaTop must never open outbound network sockets, emit telemetry, perform DNS lookups, or check for updates. All hardware/process telemetry and endpoint labeling stay strictly local (verifiable live in `Network → Connections`).
 
 ---
 

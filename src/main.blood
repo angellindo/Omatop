@@ -52,13 +52,13 @@ priv fn drain_host_work(mut s: Model, mut collector: TelemetryCollector) -> bool
                 .SaveConfig { toml_text } => {
                     let _ = save_app_config_text(toml_text)
                 }
-                .SendSignal { pid, name, sig } => {
-                    let res = send_process_signal(pid, name, sig)
+                .SendSignal { pid, start_time, name, sig } => {
+                    let res = send_process_signal(pid, start_time, name, sig)
                     push_toast(mut s, res.title, res.detail, if res.ok { .Success } else { .Danger })
                     had_proc_effect = true
                 }
-                .SetPriority { pid, name, nice } => {
-                    let res = set_process_priority(pid, name, nice)
+                .SetPriority { pid, start_time, name, nice } => {
+                    let res = set_process_priority(pid, start_time, name, nice)
                     push_toast(mut s, res.title, res.detail, if res.ok { .Success } else { .Danger })
                     had_proc_effect = true
                 }

@@ -5,12 +5,18 @@ namespace omatop
 pub fn draw_cpu_card(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let cpu = s.snapshot.cpu
-    let pct_tone: hero.core.Color = if cpu.usage.total_pct > 85.0 {
-        .Danger
-    } else if cpu.usage.total_pct > 60.0 {
-        .Warning
-    } else {
-        .Success
+    let (pct_lbl, pct_tone): (str, hero.core.Color) = match cpu.usage {
+        .Measured(u) => {
+            let tone: hero.core.Color = if u.total_pct > 85.0 {
+                .Danger
+            } else if u.total_pct > 60.0 {
+                .Warning
+            } else {
+                .Success
+            }
+            ("${fmt_f1(u.total_pct)}%", tone)
+        }
+        _ => ("—", .Default)
     }
 
     hero.card(mut v, "cpu_card", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
@@ -52,10 +58,10 @@ pub fn draw_cpu_card(s: Model, mut v: ui.View<Msg>) {
         }
 
         let tile_count: u64 = 2
-            + (if cpu.temp_c.is_some() { 1u64 } else { 0u64 })
-            + (if cpu.watts.is_some() { 1u64 } else { 0u64 })
+            + (if reading_is_measured(cpu.temp_c) { 1u64 } else { 0u64 })
+            + (if reading_is_measured(cpu.watts) { 1u64 } else { 0u64 })
         hero.columns(mut v, "cpu_strip", hero.Columns { min_width: 145.0, gap: 8.0, most: tile_count }) { mut v =>
-            if cpu.temp_c is .Some(tc) {
+            if reading_value(cpu.temp_c) is .Some(tc) {
                 let tc_col: Option<hero.core.RgbaColor> = if tc >= 85.0 {
                     .Some(t.danger)
                 } else if tc >= 70.0 {
@@ -68,16 +74,15 @@ pub fn draw_cpu_card(s: Model, mut v: ui.View<Msg>) {
             v.col("chip_freq", ui.Box { w: .Fill, gap: 3.0, pad: ui.Insets { top: 7.0, left: 10.0, right: 10.0, bottom: 7.0 }, style: v.style(inset_style(t)) }) { mut v =>
                 tip_text_label(s, mut v, "lbl", "Frequency & Usage", .CpuFreq, t, false)
                 v.row("fv", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                    if cpu.freq_ghz > 0.0 {
-                        hero.text(mut v, "ghz", "${fmt_f2(cpu.freq_ghz)} GHz", t, hero.Text { size: t.font_sm, face: ui.FACE_TABULAR_MONO })
-                    } else {
-                        hero.text(mut v, "ghz", "Total usage", t, hero.Text { size: t.font_xs, muted: true })
+                    match cpu.freq_ghz {
+                        .Measured(ghz) => hero.text(mut v, "ghz", "${fmt_f2(ghz)} GHz", t, hero.Text { size: t.font_sm, face: ui.FACE_TABULAR_MONO })
+                        _ => hero.text(mut v, "ghz", "—", t, hero.Text { size: t.font_sm, face: ui.FACE_TABULAR_MONO, muted: true })
                     }
                     v.spacer("sp", .Fill, .Hug)
-                    hero.chip(mut v, "cpu_pct", "${fmt_f1(cpu.usage.total_pct)}%", t, hero.Chip { color: pct_tone, size: .Sm })
+                    hero.chip(mut v, "cpu_pct", pct_lbl, t, hero.Chip { color: pct_tone, size: .Sm })
                 }
             }
-            if cpu.watts is .Some(w) {
+            if reading_value(cpu.watts) is .Some(w) {
                 metric_tile(s, mut v, "chip_watts", "CPU Power", "${fmt_f1(w)} W", .CpuWatts, .None, t)
             }
             metric_tile(
@@ -120,7 +125,7 @@ priv fn draw_cpu_chart_panel(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme)
             hero.Chart {
                 stretch: true
                 height: 136.0
-                stack: .Sum
+                stack: if s.cpu_chart_has_gap { .Off } else { .Sum }
                 legend: true
                 axes: true
                 grid: true
@@ -142,15 +147,20 @@ priv fn draw_cpu_cores_panel(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme)
         let two_cols: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]
         v.grid("cores_grid", ui.Box { w: .Fill, gap: 8.0 }, two_cols) { mut v =>
             for i in 0..shown_cores {
-                let pct = cpu.core_pcts[i]
-                let col: hero.core.Color = if pct > 85.0 { .Danger } else if pct > 60.0 { .Warning } else { .Accent }
+                let (val_s, frac, col): (str, f32, hero.core.Color) = match cpu.core_pcts[i] {
+                    .Measured(pct) => {
+                        let c: hero.core.Color = if pct > 85.0 { .Danger } else if pct > 60.0 { .Warning } else { .Accent }
+                        ("${(pct + 0.5).to_u64()}%", (pct / 100.0).to_f32(), c)
+                    }
+                    _ => ("—", 0.0, .Default)
+                }
                 v.col_ix(i, ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                     v.row("hd", ui.Box { w: .Fill, align: .Center }) { mut v =>
                         hero.text(mut v, "nm", "T$i", t, hero.Text { size: t.font_xs, muted: true })
                         v.spacer("sp", .Fill, .Hug)
-                        hero.text(mut v, "vl", "${(pct + 0.5).to_u64()}%", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+                        hero.text(mut v, "vl", val_s, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
                     }
-                    fluid_bar(mut v, "bar", (pct / 100.0).to_f32(), 6.0, col, t)
+                    fluid_bar(mut v, "bar", frac, 6.0, col, t)
                 }
             }
         }

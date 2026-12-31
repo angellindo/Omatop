@@ -15,3 +15,24 @@ test "cpu proc/stat parser and delta calculation" {
         }
     }
 }
+
+test "first CPU tick reports Reading.Unavailable instead of synthetic 0.0%" {
+    let tr = CpuTracker {}
+    let stat1 = "cpu  1000 100 300 8000 600 0 0 0 0 0\ncpu0 500 50 150 4000 300 0 0 0 0 0\ncpu1 500 50 150 4000 300 0 0 0 0 0\n"
+    let (u1, c1, cnt1, _) = ingest_proc_stat_sample(mut tr, stat1)
+    assert(cnt1 == 2)
+    assert(!reading_is_measured(u1))
+    assert(c1.len() == 2)
+    assert(!reading_is_measured(c1[0]))
+    assert(!reading_is_measured(c1[1]))
+
+    let stat2 = "cpu  1200 120 350 8230 700 0 0 0 0 0\ncpu0 620 60 180 4100 340 0 0 0 0 0\ncpu1 580 60 170 4130 360 0 0 0 0 0\n"
+    let (u2, c2, cnt2, _) = ingest_proc_stat_sample(mut tr, stat2)
+    assert(cnt2 == 2)
+    assert(reading_is_measured(u2))
+    assert(reading_is_measured(c2[0]))
+    assert(reading_is_measured(c2[1]))
+    if reading_value(u2) is .Some(s2) {
+        assert(s2.total_pct > 44.0 && s2.total_pct < 46.0)
+    }
+}

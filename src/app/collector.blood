@@ -4,6 +4,7 @@ namespace omatop
 pub struct SystemSnapshot {
     pub hostname: str = "omarchy"
     pub uptime_secs: u64 = 0
+    pub sampled_at_ms: u64 = 0
     pub cpu: CpuSnapshot = CpuSnapshot {}
     pub mem: MemorySnapshot = MemorySnapshot {}
     pub gpus: Vec<GpuInfo> = []
@@ -24,7 +25,7 @@ pub struct TelemetryCollector {
     priv power: PowerTracker = PowerTracker {}
     priv procs: ProcTracker = ProcTracker {}
     priv hostname_cache: str = ""
-    priv last_poll_ns: u64 = 0
+    priv last_poll_ms: u64 = 0
 }
 
 pub fn TelemetryCollector.new() -> TelemetryCollector {
@@ -33,22 +34,24 @@ pub fn TelemetryCollector.new() -> TelemetryCollector {
 
 /// Collect a complete live Linux snapshot across every hardware and process slice.
 pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot needs { std.sys.Fs, std.sys.Process } {
-    let now_ns = std.perf.now_ns()
-    let dt_sec = if tc.last_poll_ns > 0 && now_ns > tc.last_poll_ns {
-        (now_ns - tc.last_poll_ns).to_f64() / 1000000000.0
+    let uptime_raw = read_file_trimmed("/proc/uptime")
+    let fallback_ms = std.perf.now_ns() / 1000000
+    let sampled_at_ms = match uptime_raw {
+        .Some(up) => parse_uptime_ms(up) ?? fallback_ms
+        .None => fallback_ms
+    }
+    let dt_sec = if tc.last_poll_ms > 0 && sampled_at_ms > tc.last_poll_ms {
+        (sampled_at_ms - tc.last_poll_ms).to_f64() / 1000.0
     } else {
         1.0
     }
-    tc.last_poll_ns = now_ns
+    tc.last_poll_ms = sampled_at_ms
 
     if tc.hostname_cache.is_empty() {
         tc.hostname_cache = read_file_trimmed("/etc/hostname") ?? "omarchy"
     }
 
-    let uptime_secs: u64 = if read_file_trimmed("/proc/uptime") is .Some(up) {
-        let p = split_ws(up)
-        if p.len() > 0 { (parse_f64_opt(p[0]) ?? 0.0).to_u64() } else { 0 }
-    } else { 0 }
+    let uptime_secs: u64 = sampled_at_ms / 1000
 
     let (cpu, total_jiffies) = collect_cpu_snapshot(mut tc.cpu)
     let mem = collect_memory_snapshot()
@@ -60,14 +63,14 @@ pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot n
 
     for t in temps {
         let low = t.name
-        if cpu.temp_c.is_none() && (low.contains("Tctl") || low.contains("Package") || low.contains("CPU") || t.chip == "coretemp" || t.chip == "k10temp") {
-            cpu.temp_c = .Some(t.temp_c)
+        if !reading_is_measured(cpu.temp_c) && (low.contains("Tctl") || low.contains("Package") || low.contains("CPU") || t.chip == "coretemp" || t.chip == "k10temp") {
+            cpu.temp_c = .Measured(t.temp_c)
         }
     }
     for d in power.domains {
         let is_gpu_src = d.source == "amdgpu" || d.source == "radeon" || d.source == "nvidia"
-        if !is_gpu_src && cpu.watts.is_none() && (d.name.contains("package") || d.name.contains("CPU") || d.name.contains("PPT")) {
-            cpu.watts = .Some(d.watts)
+        if !is_gpu_src && !reading_is_measured(cpu.watts) && (d.name.contains("package") || d.name.contains("CPU") || d.name.contains("PPT")) {
+            cpu.watts = .Measured(d.watts)
         }
     }
 
@@ -79,6 +82,7 @@ pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot n
     SystemSnapshot {
         hostname: tc.hostname_cache.clone()
         uptime_secs
+        sampled_at_ms
         cpu
         mem
         gpus

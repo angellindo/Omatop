@@ -97,6 +97,44 @@ test "app state transitions: views, drawers, priority modal, confirmation dialog
     assert(col_custom_width(get_table_pref(m.table_configs, .Connections), "type").is_none())
     update_model(mut m, .ResetAllTables, mut cmds)
     assert(col_is_visible(get_table_pref(m.table_configs, .Connections), "local"))
+
+    // Verify PID recycling blocks ConfirmAction when start_time changed before confirmation
+    update_model(mut m, .RequestAction { kind: .Close, pid: 4120 }, mut cmds)
+    assert(m.confirm_pid == 4120 && m.confirm_start_time == 9100)
+    for i in 0..m.snapshot.procs.len() {
+        if m.snapshot.procs[i].pid == 4120 { m.snapshot.procs[i].start_time = 99999 }
+    }
+    update_model(mut m, .ConfirmAction, mut cmds)
+    assert(find_proc_by_pid(m.snapshot, 4120).is_some())
+}
+
+test "gap-aware telemetry charts insert real NaN gaps on suspend jumps and unmeasured initial tick" {
+    let s1 = CpuSample { total_pct: 20.0, user_pct: 15.0, sys_pct: 4.0, iowait_pct: 1.0, nice_pct: 0.0 }
+    let s2 = CpuSample { total_pct: 45.0, user_pct: 35.0, sys_pct: 8.0, iowait_pct: 2.0, nice_pct: 0.0 }
+    // 4-minute suspend jump (240,000ms > 2.5 * 2000ms)
+    let hist: Vec<TimedCpuSample> = [
+        TimedCpuSample { ts_ms: 10000, sample: .Some(s1) },
+        TimedCpuSample { ts_ms: 12000, sample: .Some(s1) },
+        TimedCpuSample { ts_ms: 252000, sample: .Some(s2) }
+    ]
+    let built = build_cpu_series_with_gaps(hist.view_of(), 2000, false, 0.0)
+    assert(built.has_gap)
+    assert(built.cats.len() == 4)
+    assert(built.cats[2] == "gap")
+    assert(std.f64.is_nan(built.user_vals[2]))
+    assert(std.f64.is_nan(built.sys_vals[2]))
+    assert(std.f64.is_nan(built.io_vals[2]))
+    assert(!std.f64.is_nan(built.user_vals[1]))
+    assert(!std.f64.is_nan(built.user_vals[3]))
+
+    // Continuous samples (no jump) produce zero gaps
+    let cont: Vec<TimedCpuSample> = [
+        TimedCpuSample { ts_ms: 10000, sample: .Some(s1) },
+        TimedCpuSample { ts_ms: 12000, sample: .Some(s2) }
+    ]
+    let built_cont = build_cpu_series_with_gaps(cont.view_of(), 2000, false, 0.0)
+    assert(!built_cont.has_gap)
+    assert(built_cont.cats.len() == 2)
 }
 
 test "native UI harness renders responsive split, Processes tab, Tree view, Popovers, and Drawers" {
@@ -104,6 +142,18 @@ test "native UI harness renders responsive split, Processes tab, Tree view, Popo
     h.redraw()
     assert(h.model.overlay == .None)
     let cmds = ui.Cmds.new<Msg>()
+    // Also verify unmeasured initial snapshot & gap-containing snapshot render cleanly without panicking
+    let unmeasured = sample_demo_snapshot()
+    unmeasured.sampled_at_ms = unmeasured.sampled_at_ms + 240000
+    unmeasured.cpu.usage = .Unavailable
+    unmeasured.cpu.freq_ghz = .Unavailable
+    apply_snapshot(mut h.model, move unmeasured)
+    h.redraw()
+    let resumed = sample_demo_snapshot()
+    resumed.sampled_at_ms = resumed.sampled_at_ms + 242000
+    apply_snapshot(mut h.model, move resumed)
+    assert(h.model.cpu_chart_has_gap)
+    h.redraw()
     update_model(mut h.model, .ToggleTreeTab, mut cmds)
     h.redraw()
     assert(h.model.proc_tab == .Tree)

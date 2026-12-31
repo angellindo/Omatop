@@ -3,10 +3,10 @@ namespace omatop
 
 pub fn sample_demo_snapshot() -> SystemSnapshot {
     let procs: Vec<ProcEntry> = [
-        ProcEntry { pid: 1, ppid: 0, start_time: 10, name: "systemd", cmdline: "/sbin/init splash", user: "root", uid: 0, is_root: true, kind: .System, cgroup_app: "systemd", state: "S", cpu_pct: 0.2, res_mb: 18.0, virt_mb: 170.0, shr_mb: 11.0, nice: 0, threads: 1, io_mbs: 0.0, disk_readable: false, cpu_ticks: 100, proc_count: 1 },
-        ProcEntry { pid: 2, ppid: 0, start_time: 20, name: "kthreadd", cmdline: "[kthreadd]", user: "root", uid: 0, is_root: true, kthread: true, kind: .System, cgroup_app: "kthreadd", state: "S", cpu_pct: 0.1, res_mb: 0.0, virt_mb: 0.0, shr_mb: 0.0, nice: 0, threads: 1, io_mbs: 0.0, disk_readable: false, cpu_ticks: 10, proc_count: 1 },
-        ProcEntry { pid: 640, ppid: 1, start_time: 1400, name: "NetworkManager", cmdline: "/usr/bin/NetworkManager --no-daemon", user: "root", uid: 0, is_root: true, kind: .SystemService, cgroup_app: "NetworkManager", state: "S", cpu_pct: 0.3, res_mb: 24.0, virt_mb: 310.0, shr_mb: 14.0, nice: 0, threads: 4, io_mbs: 0.0, disk_readable: false, net_readable: false, net_conns: 2, net_proto: "UDP :68", cpu_ticks: 120, proc_count: 1 },
-        ProcEntry { pid: 1084, ppid: 1, start_time: 2800, name: "Hyprland", cmdline: "/usr/bin/Hyprland", user: "angel", uid: 1000, kind: .UserService, cgroup_app: "Hyprland", state: "S", cpu_pct: 1.9, res_mb: 315.0, virt_mb: 2450.0, shr_mb: 112.0, nice: -5, threads: 8, io_mbs: 0.3, disk_readable: true, disk_read_mbs: 0.21, disk_write_mbs: 0.09, disk_total_mb: 31.0, disk_syscalls: 4, cpu_ticks: 400, proc_count: 1 },
+        ProcEntry { pid: 1, ppid: 0, start_time: 10, name: "systemd", cmdline: "/sbin/init splash", user: "root", uid: 0, is_root: true, kind: .System, cgroup_app: "systemd", state: "S", cpu_pct: 0.2, res_mb: 18.0, virt_mb: 170.0, shr_mb: 11.0, nice: 0, threads: 1, io_mbs: 0.0, disk_readable: false, ctxt_switches_s: 40.0, energy_impact: compute_energy_impact(0.2, 40.0, 0.0), energy_readable: true, cpu_ticks: 100, proc_count: 1 },
+        ProcEntry { pid: 2, ppid: 0, start_time: 20, name: "kthreadd", cmdline: "[kthreadd]", user: "root", uid: 0, is_root: true, kthread: true, kind: .System, cgroup_app: "kthreadd", state: "S", cpu_pct: 0.1, res_mb: 0.0, virt_mb: 0.0, shr_mb: 0.0, nice: 0, threads: 1, io_mbs: 0.0, disk_readable: false, ctxt_switches_s: 20.0, energy_impact: compute_energy_impact(0.1, 20.0, 0.0), energy_readable: true, cpu_ticks: 10, proc_count: 1 },
+        ProcEntry { pid: 640, ppid: 1, start_time: 1400, name: "NetworkManager", cmdline: "/usr/bin/NetworkManager --no-daemon", user: "root", uid: 0, is_root: true, kind: .SystemService, cgroup_app: "NetworkManager", state: "S", cpu_pct: 0.3, res_mb: 24.0, virt_mb: 310.0, shr_mb: 14.0, nice: 0, threads: 4, io_mbs: 0.0, disk_readable: false, net_readable: false, net_conns: 2, net_proto: "UDP :68", ctxt_switches_s: 80.0, energy_impact: compute_energy_impact(0.3, 80.0, 0.0), energy_readable: true, cpu_ticks: 120, proc_count: 1 },
+        ProcEntry { pid: 1084, ppid: 1, start_time: 2800, name: "Hyprland", cmdline: "/usr/bin/Hyprland", user: "angel", uid: 1000, kind: .UserService, cgroup_app: "Hyprland", state: "S", cpu_pct: 1.9, res_mb: 315.0, virt_mb: 2450.0, shr_mb: 112.0, nice: -5, threads: 8, io_mbs: 0.3, disk_readable: true, disk_read_mbs: 0.21, disk_write_mbs: 0.09, disk_total_mb: 31.0, disk_syscalls: 4, ctxt_switches_s: 460.0, energy_impact: compute_energy_impact(1.9, 460.0, 0.3), energy_readable: true, cpu_ticks: 400, proc_count: 1 },
         ProcEntry {
             pid: 4120, ppid: 1084, start_time: 9100, name: "zen-bin", cmdline: "/usr/lib/zen-browser/zen-bin --enable-wayland-ime", user: "angel", uid: 1000, kind: .App, cgroup_app: "Zen Browser", state: "R", cpu_pct: 11.4, res_mb: 1966.0, virt_mb: 18400.0, shr_mb: 310.0, nice: 0, threads: 42, io_mbs: 14.2,
             disk_readable: true, disk_read_mbs: 9.8, disk_write_mbs: 4.4, disk_total_mb: 980.0, disk_syscalls: 162,
@@ -15,12 +15,14 @@ pub fn sample_demo_snapshot() -> SystemSnapshot {
                 ProcSocket { proto: "TCP", peer: "142.250.190.46:443", state: "ESTAB", rx_mb: 512.0, tx_mb: 24.0 },
                 ProcSocket { proto: "UDP", peer: "104.18.32.7:443", state: "UNCONN", rx_mb: 0.0, tx_mb: 0.0 }
             ],
+            ctxt_switches_s: 1500.0, energy_impact: compute_energy_impact(11.4, 1500.0, 14.2), energy_readable: true,
             cpu_ticks: 1200, proc_count: 1
         },
         ProcEntry {
             pid: 4188, ppid: 4120, start_time: 9120, name: "Web Content", cmdline: "/usr/lib/zen-browser/zen-bin -contentproc -tab", user: "angel", uid: 1000, kind: .App, cgroup_app: "Zen Browser", state: "R", cpu_pct: 7.1, res_mb: 1120.0, virt_mb: 11200.0, shr_mb: 180.0, nice: 0, threads: 18, io_mbs: 6.8,
             disk_readable: true, disk_read_mbs: 4.4, disk_write_mbs: 2.4, disk_total_mb: 440.0, disk_syscalls: 83,
             net_readable: true, net_rx_mbs: 0.47, net_tx_mbs: 0.06, net_total_mb: 244.0, net_conns: 4, net_proto: "TCP :443",
+            ctxt_switches_s: 900.0, energy_impact: compute_energy_impact(7.1, 900.0, 6.8), energy_readable: true,
             cpu_ticks: 820, proc_count: 1
         },
         ProcEntry {
@@ -30,6 +32,7 @@ pub fn sample_demo_snapshot() -> SystemSnapshot {
             net_sockets: [
                 ProcSocket { proto: "TCP", peer: "172.64.155.209:443", state: "ESTAB", rx_mb: 210.0, tx_mb: 102.0 }
             ],
+            ctxt_switches_s: 1150.0, energy_impact: compute_energy_impact(6.2, 1150.0, 15.7), energy_readable: true,
             cpu_ticks: 700, proc_count: 1
         },
         ProcEntry {
@@ -39,6 +42,7 @@ pub fn sample_demo_snapshot() -> SystemSnapshot {
             net_sockets: [
                 ProcSocket { proto: "TCP", peer: "100.84.12.9:22", state: "ESTAB", rx_mb: 72.0, tx_mb: 24.0 }
             ],
+            ctxt_switches_s: 570.0, energy_impact: compute_energy_impact(2.1, 570.0, 0.6), energy_readable: true,
             cpu_ticks: 310, proc_count: 1
         },
         ProcEntry {
@@ -48,6 +52,7 @@ pub fn sample_demo_snapshot() -> SystemSnapshot {
             net_sockets: [
                 ProcSocket { proto: "TCP", peer: "35.186.224.25:4070", state: "ESTAB", rx_mb: 214.0, tx_mb: 4.0 }
             ],
+            ctxt_switches_s: 740.0, energy_impact: compute_energy_impact(1.8, 740.0, 1.82), energy_readable: true,
             cpu_ticks: 290, proc_count: 1
         },
         ProcEntry {
@@ -57,9 +62,10 @@ pub fn sample_demo_snapshot() -> SystemSnapshot {
             net_sockets: [
                 ProcSocket { proto: "TCP", peer: "127.0.0.1:5432", state: "LISTEN", rx_mb: 34.0, tx_mb: 30.0 }
             ],
+            ctxt_switches_s: 240.0, energy_impact: compute_energy_impact(1.2, 240.0, 1.46), energy_readable: true,
             cpu_ticks: 210, proc_count: 1
         },
-        ProcEntry { pid: 7821, ppid: 1, start_time: 18900, name: "updater-helper", cmdline: "[updater-helper] <defunct>", user: "angel", uid: 1000, kind: .App, cgroup_app: "updater-helper", state: "Z", cpu_pct: 0.0, res_mb: 0.0, virt_mb: 0.0, shr_mb: 0.0, nice: 10, threads: 1, io_mbs: 0.0, disk_readable: true, cpu_ticks: 0, proc_count: 1 }
+        ProcEntry { pid: 7821, ppid: 1, start_time: 18900, name: "updater-helper", cmdline: "[updater-helper] <defunct>", user: "angel", uid: 1000, kind: .App, cgroup_app: "updater-helper", state: "Z", cpu_pct: 0.0, res_mb: 0.0, virt_mb: 0.0, shr_mb: 0.0, nice: 10, threads: 1, io_mbs: 0.0, disk_readable: true, ctxt_switches_s: 0.0, energy_impact: 0.0, energy_readable: true, cpu_ticks: 0, proc_count: 1 }
     ]
     let apps = group_processes_by_app(procs.view_of())
     SystemSnapshot {

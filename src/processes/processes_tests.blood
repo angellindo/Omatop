@@ -232,3 +232,49 @@ test "per-process /proc/<pid>/io, real user@1000 cgroup names, per-socket ss par
     sort_net_conns(mut by_proto_asc, ConnSort { key: .Proto, desc: false })
     assert(by_proto_asc[0].proto == "MPTCP")
 }
+
+test "status parser extracts context switches, wakeup delta guards PID reuse, and energy impact aggregates by app" {
+    let status_sample = """
+Name:\tzen-bin
+Uid:\t1000\t1000\t1000\t1000
+VmSize:\t204800 kB
+VmRSS:\t102400 kB
+RssFile:\t20480 kB
+Kthread:\t0
+voluntary_ctxt_switches:\t12500
+nonvoluntary_ctxt_switches:\t1500
+"""
+    let st = parse_proc_status_text(status_sample)
+    assert(st.uid == .Some(1000))
+    assert(!st.kthread)
+    assert(st.res_mb > 99.9 && st.res_mb < 100.1)
+    assert(st.has_ctxt_switches)
+    assert(st.voluntary_ctxt_switches == 12500)
+    assert(st.nonvoluntary_ctxt_switches == 1500)
+
+    // Same process over 2.0s: +2000 switches -> 1000 wakeups/s
+    let total = st.voluntary_ctxt_switches + st.nonvoluntary_ctxt_switches
+    let rate_ok = compute_ctxt_switches_rate(total, .Some(12000), true, 2.0)
+    assert(rate_ok > 999.9 && rate_ok < 1000.1)
+
+    // Recycled PID (same_proc = false) or counter regression must NEVER produce a spike
+    assert(compute_ctxt_switches_rate(total, .Some(100), false, 2.0) == 0.0)
+    assert(compute_ctxt_switches_rate(1000, .Some(5000), true, 2.0) == 0.0)
+    assert(compute_ctxt_switches_rate(total, .None, true, 2.0) == 0.0)
+
+    // Formula: cpu_pct + wakeups_per_s * 0.015 + disk_mbs * 0.6
+    let imp = compute_energy_impact(10.0, 1000.0, 5.0)
+    assert(imp > 27.99 && imp < 28.01)
+
+    // App grouping sums energy_impact and propagates energy_readable
+    let snap = sample_demo_snapshot()
+    let zen_ok = for a in snap.apps {
+        if a.name == "Zen Browser" {
+            assert(a.energy_readable)
+            assert(a.energy_impact > 67.0 && a.energy_impact < 67.2)
+            assert(a.ctxt_switches_s > 2399.0 && a.ctxt_switches_s < 2401.0)
+            break true
+        }
+    } else { false }
+    assert(zen_ok)
+}

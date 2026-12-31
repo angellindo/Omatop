@@ -83,6 +83,7 @@ pub enum TipId {
     BatTempIc
     BatAcAdapter
     BatPeripherals
+    BatTopConsumers
     PwrCpu
     PwrGpu
     PwrDram
@@ -171,6 +172,7 @@ pub fn tip_text(id: TipId) -> str {
         .BatTempIc => "Charger IC Temperature: temperature of the USB-C PD / charging controller circuit."
         .BatAcAdapter => "AC / USB-C PD: connected power adapter status and negotiated wattage/voltage."
         .BatPeripherals => "Chargers & Peripherals: power adapters and wireless device batteries from sysfs and UPower."
+        .BatTopConsumers => "Top Energy Consumers: ranks apps by estimated energy impact combining CPU time, thread wakeups, and physical disk I/O. Values are proportional estimates, not direct per-PID wattmeters."
         .PwrCpu => "CPU / SoC Power: processor power draw read from powercap RAPL or SMU sensors."
         .PwrGpu => "GPU Power: graphics card power draw read from hwmon."
         .PwrDram => "DRAM Power: memory power draw when exposed by RAPL."

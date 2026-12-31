@@ -81,6 +81,9 @@ pub struct ProcEntry {
     pub net_listen_conns: u64 = 0
     pub net_proto: str = ""
     pub net_sockets: Vec<ProcSocket> = []
+    pub ctxt_switches_s: f64 = 0.0
+    pub energy_impact: f64 = 0.0
+    pub energy_readable: bool = false
     pub cpu_ticks: u64
     pub proc_count: u64 = 1
 }
@@ -88,6 +91,7 @@ pub struct ProcEntry {
 pub struct ProcTracker {
     pub prev_ticks: Map<u64, u64> = Map.new()
     pub prev_start_time: Map<u64, u64> = Map.new()
+    pub prev_ctxt_switches: Map<u64, u64> = Map.new()
     pub prev_disk_r: Map<u64, u64> = Map.new()
     pub prev_disk_w: Map<u64, u64> = Map.new()
     pub prev_disk_ops: Map<u64, u64> = Map.new()
@@ -320,6 +324,189 @@ pub fn parse_proc_pid_stat(stat_text: str) -> Option<(str, str, u64, u64, i32, u
     .Some((comm, state, ppid, utime + stime, nice_raw.to_i32(), threads, start_time))
 }
 
+@derive(Copy)
+pub struct ProcStatusInfo {
+    pub res_mb: f64 = 0.0
+    pub virt_mb: f64 = 0.0
+    pub shr_mb: f64 = 0.0
+    pub uid: Option<u64> = .None
+    pub kthread: bool = false
+    pub voluntary_ctxt_switches: u64 = 0
+    pub nonvoluntary_ctxt_switches: u64 = 0
+    pub has_ctxt_switches: bool = false
+}
+
+/// Pure single-pass parser for Linux `/proc/<pid>/status` extracting memory, UID, kthread flag,
+/// and voluntary/nonvoluntary context switches without extra syscalls.
+pub fn parse_proc_status_text(text: str) -> ProcStatusInfo {
+    let info = ProcStatusInfo {}
+    for line in text.lines() {
+        let parts = split_ws(line)
+        if parts.len() < 2 { continue }
+        match parts[0] {
+            "VmRSS:" => info.res_mb = (parse_u64_opt(parts[1]) ?? 0).to_f64() / 1024.0
+            "VmSize:" => info.virt_mb = (parse_u64_opt(parts[1]) ?? 0).to_f64() / 1024.0
+            "RssFile:" => info.shr_mb = (parse_u64_opt(parts[1]) ?? 0).to_f64() / 1024.0
+            "Kthread:" => info.kthread = parts[1] == "1"
+            "Uid:" => info.uid = parse_u64_opt(parts[1])
+            "voluntary_ctxt_switches:" => {
+                if parse_u64_opt(parts[1]) is .Some(v) {
+                    info.voluntary_ctxt_switches = v
+                    info.has_ctxt_switches = true
+                }
+            }
+            "nonvoluntary_ctxt_switches:" => {
+                if parse_u64_opt(parts[1]) is .Some(v) {
+                    info.nonvoluntary_ctxt_switches = v
+                    info.has_ctxt_switches = true
+                }
+            }
+            _ => ()
+        }
+    }
+    info
+}
+
+/// Compute thread wakeups/sec from cumulative context switches, respecting `same_proc` (`start_time`)
+/// so recycled PIDs never produce bogus wakeup spikes.
+pub fn compute_ctxt_switches_rate(
+    cur_total: u64,
+    prev_total: Option<u64>,
+    same_proc: bool,
+    dt_sec: f64,
+) -> f64 {
+    if !same_proc || dt_sec <= 0.05 { return 0.0 }
+    match prev_total {
+        .Some(prev) => if cur_total >= prev { (cur_total - prev).to_f64() / dt_sec } else { 0.0 }
+        .None => 0.0
+    }
+}
+
+/// Transparent relative energy impact score combining CPU utilization, thread wakeups/s,
+/// and physical disk I/O (MB/s).
+pub fn compute_energy_impact(cpu_pct: f64, wakeups_per_s: f64, disk_mbs: f64) -> f64 {
+    let c = if cpu_pct > 0.0 { cpu_pct } else { 0.0 }
+    let w = if wakeups_per_s > 0.0 { wakeups_per_s } else { 0.0 }
+    let d = if disk_mbs > 0.0 { disk_mbs } else { 0.0 }
+    c + (w * 0.015) + (d * 0.6)
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum EnergyTier {
+    Low
+    Med
+    High
+}
+
+pub struct EnergyConsumer {
+    pub pid: u64
+    pub name: str
+    pub cgroup_app: str
+    pub impact: f64
+    pub est_watts: Option<f64> = .None
+    pub bar_frac: f32 = 0.0
+    pub tier: EnergyTier = .Low
+}
+
+pub fn classify_energy_tier(impact: f64) -> EnergyTier {
+    if impact >= 45.0 { .High }
+    else if impact >= 20.0 { .Med }
+    else { .Low }
+}
+
+pub fn energy_tier_label(tier: EnergyTier) -> str {
+    match tier {
+        .High => "High"
+        .Med => "Med"
+        .Low => "Low"
+    }
+}
+
+pub fn energy_tier_color(tier: EnergyTier) -> hero.core.Color {
+    match tier {
+        .High => .Danger
+        .Med => .Warning
+        .Low => .Success
+    }
+}
+
+pub fn format_energy_consumer_value(c: EnergyConsumer) -> str {
+    match c.est_watts {
+        .Some(w) => "~${fmt_f1(w)} W"
+        .None => "Idx ${(c.impact + 0.5).to_u64()}"
+    }
+}
+
+/// Rank top applications by estimated `energy_impact` descending, excluding unreadable or near-zero
+/// entries (`< 0.1`). When `total_watts` is measured (`Some(w)` with `w > 0.0`), estimates proportional
+/// watts across all measurable apps; otherwise leaves `est_watts` as `None` (never inventing watts).
+pub fn rank_top_energy_consumers(
+    apps: [ProcEntry],
+    total_watts: Option<f64>,
+    limit: u64,
+) -> Vec<EnergyConsumer> {
+    let measurable: Vec<ProcEntry> = []
+    let total_impact = 0.0
+    for a in apps {
+        if a.energy_readable && a.energy_impact >= 0.1 {
+            total_impact += a.energy_impact
+            measurable.push(a.clone())
+        }
+    }
+    if measurable.is_empty() || limit == 0 {
+        return []
+    }
+    let n = measurable.len()
+    let i: u64 = 1
+    while i < n {
+        let key = measurable[i].clone()
+        let j = i
+        while j > 0 {
+            let prev = measurable[j - 1]
+            let before = if key.energy_impact > prev.energy_impact + 0.0001 {
+                true
+            } else if prev.energy_impact > key.energy_impact + 0.0001 {
+                false
+            } else {
+                key.pid < prev.pid
+            }
+            if !before { break }
+            measurable[j] = prev.clone()
+            j -= 1
+        }
+        measurable[j] = move key
+        i += 1
+    }
+
+    let max_impact = measurable[0].energy_impact
+    let bar_denom = std.f64.max(max_impact, 80.0)
+    let measured_w: Option<f64> = match total_watts {
+        .Some(w) => if w > 0.0 && total_impact > 0.0 { .Some(w) } else { .None }
+        .None => .None
+    }
+
+    let take_n = std.num.min(n, limit)
+    let out: Vec<EnergyConsumer> = []
+    for idx in 0..take_n {
+        let a = measurable[idx]
+        let est_w: Option<f64> = match measured_w {
+            .Some(w) => .Some(w * (a.energy_impact / total_impact))
+            .None => .None
+        }
+        let frac = std.f32.clamp((a.energy_impact / bar_denom).to_f32(), 0.04, 1.0)
+        out.push(EnergyConsumer {
+            pid: a.pid
+            name: a.name.clone()
+            cgroup_app: a.cgroup_app.clone()
+            impact: a.energy_impact
+            est_watts: est_w
+            bar_frac: frac
+            tier: classify_energy_tier(a.energy_impact)
+        })
+    }
+    out
+}
+
 /// Group flat processes by their systemd cgroup application name, keeping stable lowest PID and
 /// aggregating CPU, RAM, Disk I/O, and Network cleanly without double-counting.
 pub fn group_processes_by_app(procs: [ProcEntry]) -> Vec<ProcEntry> {
@@ -353,6 +540,9 @@ pub fn group_processes_by_app(procs: [ProcEntry]) -> Vec<ProcEntry> {
                 if cur.net_sockets.len() >= 6 { break }
                 cur.net_sockets.push(sk.clone())
             }
+            cur.ctxt_switches_s += p.ctxt_switches_s
+            if p.energy_readable { cur.energy_readable = true }
+            cur.energy_impact += p.energy_impact
             cur.proc_count += 1
             if p.is_root { cur.is_root = true }
             if p.state == "R" || (p.state == "D" && cur.state != "R") {
@@ -402,6 +592,9 @@ pub fn group_processes_by_app(procs: [ProcEntry]) -> Vec<ProcEntry> {
                 net_listen_conns: p.net_listen_conns
                 net_proto: p.net_proto.clone()
                 net_sockets: p.net_sockets.clone()
+                ctxt_switches_s: p.ctxt_switches_s
+                energy_impact: p.energy_impact
+                energy_readable: p.energy_readable
                 cpu_ticks: p.cpu_ticks
                 proc_count: 1
             })
@@ -687,6 +880,7 @@ pub fn collect_procs_snapshot(
 
     let next_ticks: Map<u64, u64> = Map.new()
     let next_start: Map<u64, u64> = Map.new()
+    let next_ctxt_switches: Map<u64, u64> = Map.new()
     let next_disk_r: Map<u64, u64> = Map.new()
     let next_disk_w: Map<u64, u64> = Map.new()
     let next_disk_ops: Map<u64, u64> = Map.new()
@@ -722,23 +916,28 @@ pub fn collect_procs_snapshot(
         let user = "user"
         let uid: u64 = 1000
         let kthread = false
+        let ctxt_switches_s = 0.0
+        let status_has_ctxt = false
         if read_file_trimmed("$pdir/status") is .Some(st) {
-            for line in st.lines() {
-                let parts = split_ws(line)
-                if parts.len() < 2 { continue }
-                match parts[0] {
-                    "VmRSS:" => res_mb = (parse_u64_opt(parts[1]) ?? 0).to_f64() / 1024.0
-                    "VmSize:" => virt_mb = (parse_u64_opt(parts[1]) ?? 0).to_f64() / 1024.0
-                    "RssFile:" => shr_mb = (parse_u64_opt(parts[1]) ?? 0).to_f64() / 1024.0
-                    "Kthread:" => kthread = parts[1] == "1"
-                    "Uid:" => {
-                        if parse_u64_opt(parts[1]) is .Some(u) {
-                            uid = u
-                            user = tr.uid_cache.lookup(u) ?? "$u"
-                        }
-                    }
-                    _ => ()
-                }
+            let info = parse_proc_status_text(st)
+            res_mb = info.res_mb
+            virt_mb = info.virt_mb
+            shr_mb = info.shr_mb
+            kthread = info.kthread
+            if info.uid is .Some(u) {
+                uid = u
+                user = tr.uid_cache.lookup(u) ?? "$u"
+            }
+            if info.has_ctxt_switches {
+                status_has_ctxt = true
+                let ctxt_total = info.voluntary_ctxt_switches + info.nonvoluntary_ctxt_switches
+                ctxt_switches_s = compute_ctxt_switches_rate(
+                    ctxt_total,
+                    tr.prev_ctxt_switches.lookup(pid),
+                    same_proc,
+                    dt_sec,
+                )
+                let _ = next_ctxt_switches.insert(pid, ctxt_total)
             }
         }
 
@@ -797,6 +996,12 @@ pub fn collect_procs_snapshot(
             let _ = next_disk_ops.insert(pid, ops)
         }
         let io_mbs = disk_read_mbs + disk_write_mbs
+        let energy_readable = same_proc && (djiffies > 0 || status_has_ctxt || disk_readable)
+        let energy_impact = if energy_readable {
+            compute_energy_impact(cpu_pct, ctxt_switches_s, io_mbs)
+        } else {
+            0.0
+        }
 
         // Per-process Network telemetry (monotonic session total + per-socket rate deltas)
         let net_readable = false
@@ -841,6 +1046,7 @@ pub fn collect_procs_snapshot(
             cpu_pct, res_mb, virt_mb, shr_mb, nice, threads, io_mbs,
             disk_readable, disk_read_mbs, disk_write_mbs, disk_total_mb, disk_syscalls,
             net_readable, net_rx_mbs, net_tx_mbs, net_total_mb, net_conns, net_listen_conns, net_proto, net_sockets,
+            ctxt_switches_s, energy_impact, energy_readable,
             cpu_ticks: ticks, proc_count: 1
         })
     }
@@ -856,6 +1062,7 @@ pub fn collect_procs_snapshot(
 
     tr.prev_ticks = move next_ticks
     tr.prev_start_time = move next_start
+    tr.prev_ctxt_switches = move next_ctxt_switches
     tr.prev_disk_r = move next_disk_r
     tr.prev_disk_w = move next_disk_w
     tr.prev_disk_ops = move next_disk_ops

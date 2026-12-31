@@ -173,6 +173,9 @@ test "native UI harness renders responsive split, Processes tab, Tree view, Popo
     update_model(mut h.model, .OpenOverlay { kind: .BatteryDrawer, owner: ui.Id.none() }, mut cmds)
     h.redraw()
     assert(h.model.overlay == .BatteryDrawer)
+    // Also verify BatteryDrawer renders cleanly without a total_watts sensor (Idx fallback)
+    h.model.snapshot.power.total_watts = .None
+    h.redraw()
     update_model(mut h.model, .OpenOverlay { kind: .SensorsDrawer, owner: ui.Id.none() }, mut cmds)
     h.redraw()
     assert(h.model.overlay == .SensorsDrawer)

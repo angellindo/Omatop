@@ -158,6 +158,116 @@ pub fn draw_battery_drawer(s: Model, mut v: ui.View<Msg>) {
                 }
             }
 
+            v.col("top_energy_box", ui.Box { w: .Fill, gap: 7.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
+                let has_watts = match s.snapshot.power.total_watts { .Some(w) => w > 0.0, .None => false }
+                let sub_text = match s.snapshot.power.total_watts {
+                    .Some(w) => if w > 0.0 { "Est. share of ${fmt_f1(w)} W" } else { "Relative impact score" }
+                    .None => "Relative impact score"
+                }
+                v.row("energy_hd", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    tip_text_label(s, mut v, "l", "Top Energy Consumers", .BatTopConsumers, t, true)
+                    v.spacer("sp", .Fill, .Hug)
+                    hero.text(
+                        mut v,
+                        "sub",
+                        sub_text,
+                        t,
+                        hero.Text {
+                            size: t.font_xs
+                            face: ui.FACE_TABULAR_MONO
+                            muted: !has_watts
+                            color: if has_watts { .Some(t.warning) } else { .None }
+                        },
+                    )
+                }
+
+                let consumers = rank_top_energy_consumers(s.snapshot.apps.view_of(), s.snapshot.power.total_watts, 5)
+                if consumers.is_empty() {
+                    hero.text(mut v, "empty", "No measurable energy activity yet.", t, hero.Text { size: t.font_xs, muted: true })
+                } else {
+                    let row_tracks: [ui.GridTrack; 4] = [
+                        ui.GridTrack.Fixed { pt: 104.0 },
+                        ui.GridTrack.Fr { n: 1.0 },
+                        ui.GridTrack.Fixed { pt: 58.0 },
+                        ui.GridTrack.Fixed { pt: 34.0 }
+                    ]
+                    let row_st = ui.Style {
+                        bg: .Some(ui.Color.clear())
+                        hover_bg: .Some(hero.ink(t.fill_hover))
+                        pressed_bg: .Some(hero.ink(t.segment))
+                        radius: 5.0
+                    }
+                    let clip_st = ui.Style { clip_children: true }
+
+                    for i in 0..consumers.len() {
+                        let c = consumers[i]
+                        let app_key = if c.cgroup_app.is_empty() { c.name.clone() } else { c.cgroup_app.clone() }
+                        let pid = c.pid
+                        let val_txt = format_energy_consumer_value(c)
+                        let tier_txt = energy_tier_label(c.tier)
+                        let tier_col: Option<hero.core.RgbaColor> = match c.tier {
+                            .High => .Some(t.danger)
+                            .Med => .Some(t.warning)
+                            .Low => .None
+                        }
+                        v.col_ix(500 + i, ui.Box { w: .Fill }) { mut v =>
+                            v.grid(
+                                "erow",
+                                ui.Box {
+                                    w: .Fill
+                                    h: .Fixed(28.0)
+                                    gap: 7.0
+                                    align: .Center
+                                    pad: ui.Insets { left: 6.0, right: 6.0, top: 0.0, bottom: 0.0 }
+                                    style: v.style(row_st)
+                                },
+                                row_tracks,
+                            ) { mut v =>
+                                v.row("nm_box", ui.Box { w: .Fill, h: .Fill, align: .Center, style: v.style(clip_st) }) { mut v =>
+                                    hero.text(mut v, "nm", c.name, t, hero.Text { size: t.font_xs, face: ui.FACE_MEDIUM })
+                                }
+                                fluid_bar(mut v, "bar", c.bar_frac, 6.0, energy_tier_color(c.tier), t)
+                                hero.text(
+                                    mut v,
+                                    "val",
+                                    val_txt,
+                                    t,
+                                    hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, width: .Fill, align: .Right },
+                                )
+                                hero.text(
+                                    mut v,
+                                    "tier",
+                                    tier_txt,
+                                    t,
+                                    hero.Text {
+                                        size: t.font_xs
+                                        face: ui.FACE_TABULAR_MONO
+                                        muted: tier_col.is_none()
+                                        color: tier_col
+                                        width: .Fill
+                                        align: .Right
+                                    },
+                                )
+                            }
+                            v.on_input { move e =>
+                                match e.kind {
+                                    .Down { button: .Left, .. } => .Send(.InspectApp { pid, app: app_key.clone() })
+                                    _ => .Pass
+                                }
+                            }
+                        }
+                    }
+
+                    hero.text(
+                        mut v,
+                        "hint",
+                        "Click any app to open its Process Detail drawer (Pause, Nice, Close).",
+                        t,
+                        hero.Text { size: t.font_xs, muted: true },
+                    )
+                }
+            }
+
             if !s.snapshot.power.sources.is_empty() {
                 v.col("src_box", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
                     tip_text_label(s, mut v, "src_t", "Chargers & peripherals", .BatPeripherals, t, true)

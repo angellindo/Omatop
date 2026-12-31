@@ -561,16 +561,14 @@ priv fn service_comes_before(a: ServiceEntry, b: ServiceEntry) -> bool {
 }
 
 priv fn sort_services(mut items: Vec<ServiceEntry>) {
-    let n = items.len()
-    if n < 2 { return }
-    for i in 1..n {
-        let key = items[i].clone()
-        let j = i
-        while j > 0 && service_comes_before(key, items[j - 1]) {
-            items[j] = items[j - 1].clone()
-            j -= 1
+    items.sort_by { a, b =>
+        if service_comes_before(a, b) {
+            .Less
+        } else if service_comes_before(b, a) {
+            .Greater
+        } else {
+            .Equal
         }
-        items[j] = move key
     }
 }
 

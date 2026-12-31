@@ -4,7 +4,7 @@ Type=Application
 Name=OmaTop
 GenericName=System Monitor
 Comment=Modernized visual btop for Omarchy with educational tooltips
-Exec=env WGPU_POWER_PREFERENCE=low DRI_PRIME=0 omatop
+Exec=omatop
 Icon=utilities-system-monitor
 Terminal=false
 Categories=System;Monitor;

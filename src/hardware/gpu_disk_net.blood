@@ -186,6 +186,15 @@ pub fn select_igpu_vk_icd_files(cards: [DrmCardProbe], icd_files: [str]) -> Opti
     .Some(move joined)
 }
 
+/// Pure gate: suppress Mesa's unused EGL/Gallium/LLVM backend during `wgpuCreateInstance`
+/// only when at least one Vulkan ICD manifest is installed on the host.
+pub fn should_suppress_egl(icd_files: [str]) -> bool {
+    for path in icd_files {
+        if path.lower().ends_with(".json") { return true }
+    }
+    false
+}
+
 /// List available system Vulkan ICD manifest paths under `/usr/share/vulkan/icd.d`.
 pub fn list_vulkan_icd_files() -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []

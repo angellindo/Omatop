@@ -18,6 +18,17 @@ pub struct ThemeResolution {
     pub source_path: str
 }
 
+@derive(Eq)
+pub struct ThemeFileStamp {
+    pub path: str = ""
+    pub inode: u64 = 0
+    pub len: u64 = 0
+    pub modified_ns: i64 = 0
+    pub changed_ns: i64 = 0
+    pub name_modified_ns: i64 = 0
+    pub name_len: u64 = 0
+}
+
 /// Convert one 8-bit sRGB channel (0..255) to straight linear sRGB (0.0..1.0).
 pub fn srgb_channel_to_linear(channel: u8) -> f32 {
     let s = channel.to_f64() / 255.0
@@ -300,6 +311,42 @@ pub fn resolve_builtin_theme(choice: ThemeChoice) -> ThemeResolution {
     let fallback = hero.theme.Theme.skin(.Dark, .BloodRed)
     fallback.cursor_policy = .Pointer
     ThemeResolution { theme: move fallback, label: theme_choice_label(choice), source_path: "fallback" }
+}
+
+/// Cheap `lstat` fingerprint of the active Omarchy theme (`colors.toml` + `theme.name`).
+/// Avoids reading and TOML-parsing theme files on every 2 s poll while still detecting
+/// both theme switches and in-place edits to `colors.toml`.
+pub fn probe_omarchy_theme_stamp() -> Option<ThemeFileStamp> needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var("HOME") ?? return .None
+    let paths = [
+        "$home/.local/state/omarchy/current/theme/colors.toml",
+        "$home/.config/omarchy/current/theme/colors.toml"
+    ]
+    for path in paths {
+        let st_res = try std.sys.Fs.lstat(path)
+        if st_res is .Ok(st) {
+            let name_path = if path.contains(".local/state") {
+                "$home/.local/state/omarchy/current/theme.name"
+            } else {
+                "$home/.config/omarchy/current/theme.name"
+            }
+            let nst_res = try std.sys.Fs.lstat(name_path)
+            let (nm, nl): (i64, u64) = match nst_res {
+                .Ok(ns) => (ns.modified.ns, ns.len)
+                .Err(_) => (0, 0)
+            }
+            return .Some(ThemeFileStamp {
+                path: path.clone()
+                inode: st.inode
+                len: st.len
+                modified_ns: st.modified.ns
+                changed_ns: st.changed.ns
+                name_modified_ns: nm
+                name_len: nl
+            })
+        }
+    }
+    .None
 }
 
 /// Load the active Omarchy theme from disk (4.0 Quattro first, then 3.x fallback),

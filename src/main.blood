@@ -27,18 +27,29 @@ priv extern service StartupEnvSys {
     fn setenv(name: std.ffi.CStr, value: std.ffi.CStr, overwrite: i32) -> i32 = "setenv"
 }
 
-/// Prefer the active integrated GPU before Vulkan/wgpu initializes so hybrid laptops
-/// never wake a suspended discrete GPU when opening OmaTop. Respects all user overrides.
+/// Prefer the active integrated GPU and suppress unused EGL/Gallium/LLVM probing before
+/// Vulkan/wgpu initializes so hybrid laptops stay low-RSS and never wake a suspended dGPU.
+/// Strictly respects all explicit user environment overrides.
 priv fn apply_igpu_first_env_hints() needs { std.sys.Env, std.sys.Fs, StartupEnvSys } {
-    if std.sys.Env.var_non_empty("WGPU_POWER_PREFERENCE").is_none() {
-        let _ = StartupEnvSys.setenv(c"WGPU_POWER_PREFERENCE", c"low", 0)
-    }
-    if std.sys.Env.var_non_empty("DRI_PRIME").is_none() {
-        let _ = StartupEnvSys.setenv(c"DRI_PRIME", c"0", 0)
-    }
     let need_vk_sel = std.sys.Env.var_non_empty("MESA_VK_DEVICE_SELECT").is_none()
     let need_vk_icd = std.sys.Env.var_non_empty("VK_DRIVER_FILES").is_none()
         && std.sys.Env.var_non_empty("VK_ICD_FILENAMES").is_none()
+    let need_egl_suppress = std.sys.Env.var_non_empty("__EGL_VENDOR_LIBRARY_FILENAMES").is_none()
+    if !need_vk_sel && !need_vk_icd && !need_egl_suppress { return }
+
+    let icds: Vec<str> = if need_vk_icd || need_egl_suppress {
+        list_vulkan_icd_files()
+    } else {
+        []
+    }
+
+    // Blood's Linux UI renderer requests WGPUBackendType_Vulkan exclusively, but `wgpuCreateInstance`
+    // probes GL/EGL by default, loading libEGL_mesa + libgallium + libLLVM (~42 MB RSS + 7-9 threads)
+    // and touching discrete GPU render nodes. Block EGL only when a Vulkan ICD is present.
+    if need_egl_suppress && should_suppress_egl(icds.view_of()) {
+        let _ = StartupEnvSys.setenv(c"__EGL_VENDOR_LIBRARY_FILENAMES", c"/dev/null", 0)
+    }
+
     if need_vk_sel || need_vk_icd {
         let cards = probe_drm_cards()
         if need_vk_sel {
@@ -52,7 +63,6 @@ priv fn apply_igpu_first_env_hints() needs { std.sys.Env, std.sys.Fs, StartupEnv
             }
         }
         if need_vk_icd {
-            let icds = list_vulkan_icd_files()
             if select_igpu_vk_icd_files(cards.view_of(), icds.view_of()) is .Some(driver_files) {
                 provide { std.mem.Arena } {
                     let c_val = try std.ffi.CStr.from_str(driver_files)
@@ -76,7 +86,11 @@ priv fn copy_to_wayland_clipboard(text: str) -> ControlResult needs { std.sys.Pr
     }
 }
 
-priv fn drain_host_work(mut s: Model, mut collector: TelemetryCollector) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+priv fn drain_host_work(
+    mut s: Model,
+    mut collector: TelemetryCollector,
+    mut theme_stamp: Option<ThemeFileStamp>,
+) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let changed = false
 
     if s.needs_theme_reload {
@@ -84,6 +98,8 @@ priv fn drain_host_work(mut s: Model, mut collector: TelemetryCollector) -> bool
         let res = load_theme(s.theme_choice)
         s.theme = res.theme
         s.theme_label = res.label
+        theme_stamp = if s.theme_choice == .OmarchySync { probe_omarchy_theme_stamp() } else { .None }
+        rebuild_all_charts(mut s)
         changed = true
     }
 
@@ -91,6 +107,7 @@ priv fn drain_host_work(mut s: Model, mut collector: TelemetryCollector) -> bool
         let queue = std.mem.take(mut s.pending_effects)
         let had_proc_effect = false
         let had_svc_effect = false
+        let had_ui_effect = false
         for eff in queue {
             match eff {
                 .SaveConfig { toml_text } => {
@@ -100,27 +117,32 @@ priv fn drain_host_work(mut s: Model, mut collector: TelemetryCollector) -> bool
                     let res = send_process_signal(pid, start_time, name, sig)
                     push_toast(mut s, res.title, res.detail, if res.ok { .Success } else { .Danger })
                     had_proc_effect = true
+                    had_ui_effect = true
                 }
                 .SetPriority { pid, start_time, name, nice } => {
                     let res = set_process_priority(pid, start_time, name, nice)
                     push_toast(mut s, res.title, res.detail, if res.ok { .Success } else { .Danger })
                     had_proc_effect = true
+                    had_ui_effect = true
                 }
                 .CopyClipboard { text } => {
                     let res = copy_to_wayland_clipboard(text)
                     push_toast(mut s, res.title, res.detail, if res.ok { .Success } else { .Danger })
+                    had_ui_effect = true
                 }
                 .LoadServiceLogs { unit, scope } => {
                     let logs = collect_service_logs(unit, scope)
                     if s.selected_service_unit == unit && s.selected_service_scope == scope {
                         s.service_logs = move logs
                         s.service_logs_loading = false
+                        had_ui_effect = true
                     }
                 }
                 .RunUserServiceAction { unit, action } => {
                     let res = run_user_service_action(unit, action)
                     push_toast(mut s, res.title, res.detail, if res.ok { .Success } else { .Danger })
                     had_svc_effect = true
+                    had_ui_effect = true
                     if s.selected_service_unit == unit && s.selected_service_scope == .User {
                         s.service_logs = collect_service_logs(unit, .User)
                         s.service_logs_loading = false
@@ -130,7 +152,7 @@ priv fn drain_host_work(mut s: Model, mut collector: TelemetryCollector) -> bool
         }
         if had_proc_effect { s.needs_poll = true }
         if had_svc_effect { s.needs_services_poll = true }
-        changed = true
+        if had_ui_effect { changed = true }
     }
 
     if s.needs_poll {
@@ -140,12 +162,15 @@ priv fn drain_host_work(mut s: Model, mut collector: TelemetryCollector) -> bool
         let scope = compute_poll_scope(s.main_view, s.overlay, force_upower)
         let snap = collector.sample(scope)
         apply_snapshot(mut s, move snap)
-        // Re-check Omarchy theme file on each poll if in Auto mode
+        // Cheap `lstat` check for Omarchy theme switches or in-place `colors.toml` edits
         if s.theme_choice == .OmarchySync {
-            let res = load_theme(.OmarchySync)
-            if res.label != s.theme_label {
+            let next_stamp = probe_omarchy_theme_stamp()
+            if next_stamp != theme_stamp {
+                theme_stamp = move next_stamp
+                let res = load_theme(.OmarchySync)
                 s.theme = res.theme
                 s.theme_label = res.label
+                rebuild_all_charts(mut s)
             }
         }
         changed = true
@@ -165,13 +190,20 @@ priv fn drain_host_work(mut s: Model, mut collector: TelemetryCollector) -> bool
     changed
 }
 
-priv fn sync_window_cursor(mut r: ui.app.Runner<ui.app.Main, Msg>, t: hero.theme.Theme) needs { ui.WindowHost } {
+priv fn sync_window_cursor(
+    mut r: ui.app.Runner<ui.app.Main, Msg>,
+    t: hero.theme.Theme,
+    mut last_cursor: Option<ui.PointerCursor>,
+) needs { ui.WindowHost } {
     if r.find_slot(ui.app.MAIN) is .Some(slot) {
         let leased = r.take_slot(slot)
         if move leased is .Some(lw) {
             defer r.restore_slot(slot, move lw)
             let cursor = hero.resolve_cursor(lw.session.scene, t)
-            let _ = lw.sh.set_cursor(cursor)
+            if last_cursor != .Some(cursor) {
+                last_cursor = .Some(cursor)
+                let _ = lw.sh.set_cursor(cursor)
+            }
         }
     }
 }
@@ -196,6 +228,13 @@ pub fn main() -> u8 {
             apply_loaded_config(mut m, move cfg)
             m
         }
+
+        let theme_stamp: Option<ThemeFileStamp> = if !demo && s.theme_choice == .OmarchySync {
+            probe_omarchy_theme_stamp()
+        } else {
+            .None
+        }
+        let last_cursor: Option<ui.PointerCursor> = .None
 
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
@@ -222,7 +261,7 @@ pub fn main() -> u8 {
                 match move pump {
                     .Done => {
                         if r.is_post_route() {
-                            sync_window_cursor(mut r, s.theme)
+                            sync_window_cursor(mut r, s.theme, mut last_cursor)
                             break
                         }
                         if r.check_quit_after_step() { clean = true; return 0u8 }
@@ -231,7 +270,7 @@ pub fn main() -> u8 {
                             pump = move qp
                             continue
                         }
-                        sync_window_cursor(mut r, s.theme)
+                        sync_window_cursor(mut r, s.theme, mut last_cursor)
                         r.reconcile_wakes()
                         r.begin_post_route()
                         pump = r.poll_and_begin_route()
@@ -240,6 +279,7 @@ pub fn main() -> u8 {
                         let leased = r.take_slot(slot)
                         if move leased is .Some(lw) {
                             defer r.restore_slot(slot, move lw)
+                            lw.session.set_motion(.Reduced)
                             Model.draw(s, mut lw.session.scene.draft)
                         }
                         pump = r.after_draw()
@@ -248,7 +288,7 @@ pub fn main() -> u8 {
                         let sink = r.begin_on_any(slot)
                         update_model(mut s, move msg, mut sink)
                         pump = r.end_on_any(slot, move sink)
-                        if drain_host_work(mut s, mut collector) {
+                        if drain_host_work(mut s, mut collector, mut theme_stamp) {
                             r.invalidate(ui.app.MAIN)
                         }
                     }

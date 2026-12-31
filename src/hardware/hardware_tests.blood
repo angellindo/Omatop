@@ -143,4 +143,25 @@ test "HU-4.2 select_preferred_igpu_pci selects active iGPU on hybrid laptops and
     assert(select_preferred_igpu_pci(dual_amd.view_of()) == .Some("1002:15bf!"))
     assert(select_igpu_vk_icd_files(dual_amd.view_of(), icds.view_of()).is_none())
     assert(select_igpu_vk_icd_files(single.view_of(), icds.view_of()).is_none())
+
+    // EGL suppression gate: active only when at least one Vulkan ICD manifest exists
+    assert(should_suppress_egl(icds.view_of()))
+    let no_icds: Vec<str> = []
+    assert(!should_suppress_egl(no_icds.view_of()))
+    let non_json: Vec<str> = ["/usr/share/vulkan/icd.d/README.txt"]
+    assert(!should_suppress_egl(non_json.view_of()))
+}
+
+test "hwmon suspend-safety and lossless SMC cadence helpers" {
+    assert(is_hwmon_chip_suspended(.Some("suspended")))
+    assert(!is_hwmon_chip_suspended(.Some("active")))
+    assert(!is_hwmon_chip_suspended(.None))
+
+    // Slow SMC temps refresh on startup (0), every 4 ticks (4, 8), or immediately when SensorsDrawer is open
+    assert(should_refresh_slow_smc_temps(0, false))
+    assert(!should_refresh_slow_smc_temps(1, false))
+    assert(!should_refresh_slow_smc_temps(2, false))
+    assert(!should_refresh_slow_smc_temps(3, false))
+    assert(should_refresh_slow_smc_temps(4, false))
+    assert(should_refresh_slow_smc_temps(2, true))
 }

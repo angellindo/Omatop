@@ -35,6 +35,7 @@ pub struct SystemSnapshot {
 pub struct TelemetryCollector {
     priv cpu: CpuTracker = CpuTracker {}
     priv hw: HardwareTracker = HardwareTracker {}
+    priv hwmon: HwmonTracker = HwmonTracker {}
     priv power: PowerTracker = PowerTracker {}
     priv procs: ProcTracker = ProcTracker {}
     priv hostname_cache: str = ""
@@ -42,6 +43,7 @@ pub struct TelemetryCollector {
     priv sys_info_cache: SystemInfo = SystemInfo {}
     priv last_poll_ms: u64 = 0
     priv self_pid: u64 = 0
+    priv self_uid: Option<u64> = .None
 }
 
 /// Extract OmaTop's own PID from Linux `/proc/self/stat` (first whitespace-separated token).
@@ -58,14 +60,17 @@ pub fn parse_self_pid_from_stat(stat_text: str) -> Option<u64> {
 pub struct PollScope {
     pub include_net_sockets: bool = false
     pub force_upower_refresh: bool = false
+    pub include_all_sensors: bool = false
 }
 
 /// Pure lazy-polling scope: runs `ss` only while viewing `Network` or inspecting `ProcDrawer`,
-/// and forces an immediate `upower -d` refresh only when explicitly requested (opening `BatteryDrawer`).
+/// forces an immediate `upower -d` refresh when opening `BatteryDrawer`, and refreshes all slow
+/// SMC sensors immediately when `SensorsDrawer` is open.
 pub fn compute_poll_scope(main_view: MainView, overlay: OverlayKind, force_upower: bool) -> PollScope {
     PollScope {
         include_net_sockets: main_view == .Network || overlay == .ProcDrawer
         force_upower_refresh: force_upower
+        include_all_sensors: overlay == .SensorsDrawer
     }
 }
 
@@ -103,12 +108,17 @@ pub fn TelemetryCollector.sample(mut tc: TelemetryCollector, scope: PollScope) -
             }
         }
     }
+    if tc.self_uid.is_none() {
+        if read_file_trimmed("/proc/self/status") is .Some(self_st) {
+            tc.self_uid = parse_proc_status_text(self_st).uid
+        }
+    }
 
     let uptime_secs: u64 = sampled_at_ms / 1000
 
     let (cpu, total_jiffies) = collect_cpu_snapshot(mut tc.cpu)
     let mem = collect_memory_snapshot()
-    let (fans, temps, hwmon_powers) = collect_hwmon()
+    let (fans, temps, hwmon_powers) = collect_hwmon(mut tc.hwmon, scope.include_all_sensors)
     let gpus = collect_gpus()
     let disks = collect_disks(mut tc.hw, dt_sec)
     let mounts = collect_mounts(tc.hw)
@@ -134,6 +144,7 @@ pub fn TelemetryCollector.sample(mut tc: TelemetryCollector, scope: PollScope) -
         cpu.core_count,
         dt_sec,
         scope.include_net_sockets,
+        tc.self_uid,
     )
     sort_procs_by_usage(mut procs)
     let apps = group_processes_by_app(procs.view_of())

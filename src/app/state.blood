@@ -169,6 +169,7 @@ pub struct Model {
     pub show_inactive_nets: bool = false
 
     pub snapshot: SystemSnapshot
+    pub summary_temps: Vec<TempSensor> = []
     pub cpu_history: Vec<TimedCpuSample>
     pub cpu_chart_data: hero.ChartData
     pub cpu_chart_state: hero.ChartState
@@ -217,6 +218,7 @@ pub struct Model {
     pub service_confirm_action: ServiceActionKind = .Restart
     pub services_loaded: bool = false
     pub needs_services_poll: bool = false
+    pub services_tick_counter: u64 = 0
     pub collapsed_tree: Set<u64>
     pub search_query: str = ""
     pub selected_pid: u64 = 0
@@ -629,7 +631,7 @@ priv fn net_rxtx_totals(snap: SystemSnapshot) -> (f64, f64) {
     (rx, tx)
 }
 
-priv fn rebuild_all_charts(mut s: Model) {
+pub fn rebuild_all_charts(mut s: Model) {
     let (cpu_data, cpu_gap) = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms, s.history_mode, s.rewind_min, s.theme)
     s.cpu_chart_data = move cpu_data
     s.cpu_chart_has_gap = cpu_gap
@@ -638,6 +640,22 @@ priv fn rebuild_all_charts(mut s: Model) {
     s.watt_spark_data = build_spark_data("Power", s.watt_history.view_of(), s.refresh_ms, " W")
     s.disk_spark_data = build_spark_data("Disk", s.disk_history.view_of(), s.refresh_ms, " MB/s")
     s.net_spark_data = build_spark_data("Network", s.net_history.view_of(), s.refresh_ms, " MB/s")
+}
+
+priv fn rebuild_summary_charts(mut s: Model) {
+    if !s.history_mode || s.rewind_min >= -0.1 {
+        let (cpu_data, cpu_gap) = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms, s.history_mode, s.rewind_min, s.theme)
+        s.cpu_chart_data = move cpu_data
+        s.cpu_chart_has_gap = cpu_gap
+    }
+    s.disk_spark_data = build_spark_data("Disk", s.disk_history.view_of(), s.refresh_ms, " MB/s")
+    s.net_spark_data = build_spark_data("Network", s.net_history.view_of(), s.refresh_ms, " MB/s")
+}
+
+priv fn build_sorted_summary_temps(temps: [TempSensor]) -> Vec<TempSensor> {
+    let summary = summarize_temps(temps)
+    sort_temps_desc(mut summary)
+    summary
 }
 
 pub fn apply_snapshot(mut s: Model, move snap: SystemSnapshot) {
@@ -650,7 +668,7 @@ pub fn apply_snapshot(mut s: Model, move snap: SystemSnapshot) {
     if s.cpu_history.len() > 300 {
         s.cpu_history = s.cpu_history.slice(s.cpu_history.len() - 300, s.cpu_history.len())
     }
-    if !s.history_mode || s.rewind_min >= -0.1 {
+    if s.main_view == .Summary && (!s.history_mode || s.rewind_min >= -0.1) {
         let (cpu_data, cpu_gap) = build_cpu_chart_data(s.cpu_history.view_of(), s.refresh_ms, s.history_mode, s.rewind_min, s.theme)
         s.cpu_chart_data = move cpu_data
         s.cpu_chart_has_gap = cpu_gap
@@ -660,7 +678,9 @@ pub fn apply_snapshot(mut s: Model, move snap: SystemSnapshot) {
         if s.watt_history.len() > 30 {
             s.watt_history = s.watt_history.slice(s.watt_history.len() - 30, s.watt_history.len())
         }
-        s.watt_spark_data = build_spark_data("Power", s.watt_history.view_of(), s.refresh_ms, " W")
+        if s.overlay == .BatteryDrawer {
+            s.watt_spark_data = build_spark_data("Power", s.watt_history.view_of(), s.refresh_ms, " W")
+        }
     }
 
     let (dr, dw) = disk_rw_totals(snap)
@@ -668,24 +688,32 @@ pub fn apply_snapshot(mut s: Model, move snap: SystemSnapshot) {
     if s.disk_history.len() > 24 {
         s.disk_history = s.disk_history.slice(s.disk_history.len() - 24, s.disk_history.len())
     }
-    s.disk_spark_data = build_spark_data("Disk", s.disk_history.view_of(), s.refresh_ms, " MB/s")
+    if s.main_view == .Summary {
+        s.disk_spark_data = build_spark_data("Disk", s.disk_history.view_of(), s.refresh_ms, " MB/s")
+    }
     s.disk_rw_history.push(TimedPair { ts_ms, a: .Some(dr), b: .Some(dw) })
     if s.disk_rw_history.len() > 30 {
         s.disk_rw_history = s.disk_rw_history.slice(s.disk_rw_history.len() - 30, s.disk_rw_history.len())
     }
-    s.disk_rw_chart_data = build_rw_chart_data(s.disk_rw_history.view_of(), s.refresh_ms, "Read", s.theme.accent, "Write", s.theme.warning)
+    if s.main_view == .Disk {
+        s.disk_rw_chart_data = build_rw_chart_data(s.disk_rw_history.view_of(), s.refresh_ms, "Read", s.theme.accent, "Write", s.theme.warning)
+    }
 
     let (nrx, ntx) = net_rxtx_totals(snap)
     s.net_history.push(TimedValue { ts_ms, value: .Some(nrx + ntx) })
     if s.net_history.len() > 24 {
         s.net_history = s.net_history.slice(s.net_history.len() - 24, s.net_history.len())
     }
-    s.net_spark_data = build_spark_data("Network", s.net_history.view_of(), s.refresh_ms, " MB/s")
+    if s.main_view == .Summary {
+        s.net_spark_data = build_spark_data("Network", s.net_history.view_of(), s.refresh_ms, " MB/s")
+    }
     s.net_rw_history.push(TimedPair { ts_ms, a: .Some(nrx), b: .Some(ntx) })
     if s.net_rw_history.len() > 30 {
         s.net_rw_history = s.net_rw_history.slice(s.net_rw_history.len() - 30, s.net_rw_history.len())
     }
-    s.net_rw_chart_data = build_rw_chart_data(s.net_rw_history.view_of(), s.refresh_ms, "Download (RX)", s.theme.success, "Upload (TX)", s.theme.accent)
+    if s.main_view == .Network {
+        s.net_rw_chart_data = build_rw_chart_data(s.net_rw_history.view_of(), s.refresh_ms, "Download (RX)", s.theme.success, "Upload (TX)", s.theme.accent)
+    }
 
     record_proc_history(mut s, snap.procs.view_of(), ts_ms)
     let prev_services = std.mem.take(mut s.snapshot.services)
@@ -696,6 +724,7 @@ pub fn apply_snapshot(mut s: Model, move snap: SystemSnapshot) {
     if snap.startup_apps.is_empty() && !prev_startup.is_empty() {
         snap.startup_apps = move prev_startup
     }
+    s.summary_temps = build_sorted_summary_temps(snap.temps.view_of())
     s.snapshot = move snap
     if s.selected_pid > 0 { update_proc_spark(mut s, s.selected_pid) }
 }
@@ -729,11 +758,13 @@ pub fn Model.from_snapshot(move snap: SystemSnapshot, move resolved: ThemeResolu
     }
     let initial_collapsed: Set<u64> = Set.new()
     let _ = initial_collapsed.insert(2)
+    let summary_temps = build_sorted_summary_temps(snap.temps.view_of())
     Model {
         theme: resolved.theme
         theme_choice: .OmarchySync
         theme_label: resolved.label
         snapshot: move snap
+        summary_temps: move summary_temps
         cpu_history: move cpu_hist
         cpu_chart_data: move cpu_chart
         cpu_chart_state: hero.ChartState.new()
@@ -838,8 +869,13 @@ priv fn open_overlay(mut s: Model, kind: OverlayKind, owner: ui.Id, mut cmds: ui
         if s.host_mode && s.main_view != .Network {
             s.needs_poll = true
         }
-    } else if kind == .BatteryDrawer && s.host_mode {
-        s.needs_upower_refresh = true
+    } else if kind == .BatteryDrawer {
+        s.watt_spark_data = build_spark_data("Power", s.watt_history.view_of(), s.refresh_ms, " W")
+        if s.host_mode {
+            s.needs_upower_refresh = true
+            s.needs_poll = true
+        }
+    } else if kind == .SensorsDrawer && s.host_mode {
         s.needs_poll = true
     }
     let root = ui.key("root")
@@ -913,7 +949,12 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.host_mode {
                 s.needs_poll = true
                 if s.main_view == .Services {
-                    s.needs_services_poll = true
+                    s.services_tick_counter += 1
+                    // Refresh systemd units every 5 ticks (~10 s) while Services stays open;
+                    // tab entry and User service actions always refresh immediately.
+                    if (s.services_tick_counter % 5) == 0 {
+                        s.needs_services_poll = true
+                    }
                 }
                 cmds.after(std.time.Duration { ns: s.refresh_ms.to_i64() * 1000000 }, .Tick)
             }
@@ -925,11 +966,17 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             } else {
                 match nav.index { 1 => .Processes, 2 => .Disk, 3 => .Network, 4 => .Services, _ => .Summary }
             }
-            if s.main_view == .Network && prev_view != .Network && s.host_mode {
-                s.needs_poll = true
+            if s.main_view == .Summary && prev_view != .Summary {
+                rebuild_summary_charts(mut s)
+            } else if s.main_view == .Disk && prev_view != .Disk {
+                s.disk_rw_chart_data = build_rw_chart_data(s.disk_rw_history.view_of(), s.refresh_ms, "Read", s.theme.accent, "Write", s.theme.warning)
+            } else if s.main_view == .Network && prev_view != .Network {
+                s.net_rw_chart_data = build_rw_chart_data(s.net_rw_history.view_of(), s.refresh_ms, "Download (RX)", s.theme.success, "Upload (TX)", s.theme.accent)
+                if s.host_mode { s.needs_poll = true }
             }
             if s.main_view == .Services {
                 s.services_scroll = 0.0
+                s.services_tick_counter = 0
                 if s.host_mode {
                     s.needs_services_poll = true
                 }
@@ -940,11 +987,13 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .JumpToDisk => {
             s.main_view = .Disk
             s.disk_scroll = 0.0
+            s.disk_rw_chart_data = build_rw_chart_data(s.disk_rw_history.view_of(), s.refresh_ms, "Read", s.theme.accent, "Write", s.theme.warning)
         }
         .JumpToNetwork => {
             let prev_view = s.main_view
             s.main_view = .Network
             s.net_scroll = 0.0
+            s.net_rw_chart_data = build_rw_chart_data(s.net_rw_history.view_of(), s.refresh_ms, "Download (RX)", s.theme.success, "Upload (TX)", s.theme.accent)
             if prev_view != .Network && s.host_mode {
                 s.needs_poll = true
             }
@@ -952,6 +1001,7 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .JumpToServices => {
             s.main_view = .Services
             s.services_scroll = 0.0
+            s.services_tick_counter = 0
             if s.host_mode {
                 s.needs_services_poll = true
             }

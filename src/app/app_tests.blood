@@ -566,7 +566,13 @@ test "HU-3.3 Services & Startup state transitions, strict lazy polling, and safe
     assert(host_m.needs_services_poll)
     host_m.needs_services_poll = false
 
-    // Tick while in Services triggers services poll
+    // Tick while in Services throttles systemd subprocess polls to every 5 ticks (~10 s)
+    update_model(mut host_m, .Tick, mut cmds)
+    assert(!host_m.needs_services_poll)
+    update_model(mut host_m, .Tick, mut cmds)
+    update_model(mut host_m, .Tick, mut cmds)
+    update_model(mut host_m, .Tick, mut cmds)
+    assert(!host_m.needs_services_poll)
     update_model(mut host_m, .Tick, mut cmds)
     assert(host_m.needs_services_poll)
     host_m.needs_services_poll = false
@@ -780,4 +786,19 @@ test "HU-4.1 lazy polling scope skips ss off Network/ProcDrawer and triggers imm
     assert(host_m.overlay == .BatteryDrawer)
     assert(host_m.needs_upower_refresh)
     assert(host_m.needs_poll)
+    host_m.needs_poll = false
+
+    // Opening SensorsDrawer triggers immediate poll with include_all_sensors = true
+    update_model(mut host_m, .OpenOverlay { kind: .SensorsDrawer, owner: ui.Id.none() }, mut cmds)
+    assert(host_m.overlay == .SensorsDrawer)
+    assert(host_m.needs_poll)
+    assert(compute_poll_scope(.Summary, .SensorsDrawer, false).include_all_sensors)
+    assert(!compute_poll_scope(.Summary, .None, false).include_all_sensors)
+
+    // Lossless /proc/<pid>/io permission gate: skips guaranteed-EACCES opens for non-root while preserving root + own UID
+    assert(should_attempt_proc_io(.Some(1000), 1000, false))
+    assert(!should_attempt_proc_io(.Some(1000), 0, false))
+    assert(!should_attempt_proc_io(.Some(1000), 1000, true))
+    assert(should_attempt_proc_io(.Some(0), 0, true))
+    assert(should_attempt_proc_io(.Some(0), 1000, false))
 }

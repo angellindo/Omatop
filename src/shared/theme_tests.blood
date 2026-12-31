@@ -32,7 +32,7 @@ accent = "#205ea6"
     }
 }
 
-test "tooltips catalog provides concise Spanish definitions" {
+test "tooltips catalog provides concise English definitions" {
     assert(!tip_text(.CpuTitle).is_empty())
     assert(!tip_text(.LoadAvg).is_empty())
     assert(!tip_text(.RamCache).is_empty())

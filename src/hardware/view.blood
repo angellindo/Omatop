@@ -12,19 +12,16 @@ pub fn translate_net_state(st: str, iface: str) -> str {
     "Virtual"
 }
 
-priv fn sort_temps_desc(mut list: Vec<TempSensor>) {
-    let n = list.len()
-    let i: u64 = 1
-    while i < n {
-        let key = list[i].clone()
-        let j = i
-        while j > 0 {
-            if key.temp_c <= list[j - 1].temp_c { break }
-            list[j] = list[j - 1].clone()
-            j -= 1
+/// Sort thermal sensors hottest-first in place without cloning elements.
+pub fn sort_temps_desc(mut list: Vec<TempSensor>) {
+    list.sort_by { a, b =>
+        if a.temp_c > b.temp_c {
+            .Less
+        } else if a.temp_c < b.temp_c {
+            .Greater
+        } else {
+            .Equal
         }
-        list[j] = move key
-        i += 1
     }
 }
 
@@ -256,8 +253,7 @@ pub fn draw_network_card(s: Model, mut v: ui.View<Msg>) {
 /// Compact Fans & Curated Thermal Sensors card (sorted hottest-first; `View all` opens a drawer).
 pub fn draw_sensors_card(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
-    let summary = summarize_temps(s.snapshot.temps.view_of())
-    sort_temps_desc(mut summary)
+    let summary = s.summary_temps.view_of()
     let has_more = s.snapshot.temps.len() > summary.len()
     let owner = v.scope_id().child("all_temps_btn").child("action")
 
@@ -290,12 +286,12 @@ pub fn draw_sensors_card(s: Model, mut v: ui.View<Msg>) {
             let tracks: [ui.GridTrack; 2] = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.65 }]
             v.grid("sens_grid", ui.Box { w: .Fill, gap: 10.0 }, tracks) { mut v =>
                 draw_fans_panel(s, mut v, t)
-                draw_temps_panel(s, mut v, t, summary.view_of())
+                draw_temps_panel(s, mut v, t, summary)
             }
         } else {
             v.col("sens_col", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
                 draw_fans_panel(s, mut v, t)
-                draw_temps_panel(s, mut v, t, summary.view_of())
+                draw_temps_panel(s, mut v, t, summary)
             }
         }
     }

@@ -109,16 +109,15 @@ priv fn conn_comes_before(a: NetConnEntry, b: NetConnEntry, sort: ConnSort) -> b
     conn_default_before(a, b)
 }
 
-/// Sort live network connections in-place by any `ConnSort` column and direction.
+/// Sort live network connections in-place without cloning `NetConnEntry` structs.
 pub fn sort_net_conns(mut list: Vec<NetConnEntry>, sort: ConnSort) {
-    let n = list.len()
-    for i in 1..n {
-        let j = i
-        while j > 0 && conn_comes_before(list[j], list[j - 1], sort) {
-            let tmp = list[j - 1].clone()
-            list[j - 1] = list[j].clone()
-            list[j] = tmp
-            j -= 1
+    list.sort_by { a, b =>
+        if conn_comes_before(a, b, sort) {
+            .Less
+        } else if conn_comes_before(b, a, sort) {
+            .Greater
+        } else {
+            .Equal
         }
     }
 }

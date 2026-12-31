@@ -5,9 +5,9 @@ pub struct GpuInfo {
     pub name: str
     pub card_id: str
     pub suspended: bool = false
-    pub busy_pct: Option<f64> = .None
-    pub temp_c: Option<f64> = .None
-    pub watts: Option<f64> = .None
+    pub busy_pct: Reading<f64> = .Unavailable
+    pub temp_c: Reading<f64> = .Unavailable
+    pub watts: Reading<f64> = .Unavailable
     pub vram_used_mb: Option<u64> = .None
     pub vram_total_mb: Option<u64> = .None
     pub gtt_used_mb: Option<u64> = .None
@@ -21,6 +21,17 @@ pub struct DiskInfo {
     pub active_pct: f64 = 0.0
     pub used_gb: Option<f64> = .None
     pub total_gb: Option<f64> = .None
+}
+
+pub struct MountInfo {
+    pub source: str
+    pub fs_type: str
+    pub mountpoint: str
+    pub used_gb: f64 = 0.0
+    pub avail_gb: f64 = 0.0
+    pub total_gb: f64 = 0.0
+    pub used_pct: f64 = 0.0
+    pub extra_subvols: Vec<str> = []
 }
 
 pub struct NetInfo {
@@ -53,7 +64,179 @@ pub struct HardwareTracker {
     pub prev_nets: Map<str, NetRaw> = Map.new()
     pub root_used_gb: Option<f64> = .None
     pub root_total_gb: Option<f64> = .None
+    pub mounts_cache: Vec<MountInfo> = []
     pub df_polls: u64 = 0
+}
+
+pub struct DrmCardProbe {
+    pub card_id: str
+    pub vendor: str
+    pub device: str
+    pub boot_vga: bool = false
+    pub runtime_status: str = "active"
+}
+
+/// Normalize a Linux sysfs PCI hex ID (`"0x8086"` -> `"8086"`) for `MESA_VK_DEVICE_SELECT`.
+pub fn normalize_pci_hex(raw: str) -> str {
+    let t = raw.trim().lower()
+    if t.starts_with("0x") && t.len() > 2 {
+        t[2..t.len()].clone()
+    } else {
+        t
+    }
+}
+
+priv fn card_pci_select(c: DrmCardProbe) -> Option<str> {
+    let v = normalize_pci_hex(c.vendor)
+    let d = normalize_pci_hex(c.device)
+    if v.is_empty() || d.is_empty() { return .None }
+    .Some("$v:$d!")
+}
+
+/// Pure iGPU-first selector for hybrid dual-GPU Linux laptops.
+/// Returns `.Some("<vendor>:<device>!")` for `MESA_VK_DEVICE_SELECT` only when >= 2 DRM cards exist
+/// and an active integrated/boot GPU can be identified unambiguously so Vulkan never wakes a suspended dGPU.
+pub fn select_preferred_igpu_pci(cards: [DrmCardProbe]) -> Option<str> {
+    if cards.len() < 2 { return .None }
+
+    let has_suspended = false
+    let has_nvidia = false
+    for c in cards {
+        if c.runtime_status == "suspended" { has_suspended = true }
+        if normalize_pci_hex(c.vendor) == "10de" { has_nvidia = true }
+    }
+
+    // 1. Active boot_vga Intel (8086) or AMD (1002) iGPU
+    for c in cards {
+        if c.runtime_status == "suspended" || !c.boot_vga { continue }
+        let v = normalize_pci_hex(c.vendor)
+        if v == "8086" || v == "1002" {
+            if card_pci_select(c) is .Some(sel) { return .Some(sel) }
+        }
+    }
+    // 2. Any active boot_vga card
+    for c in cards {
+        if c.runtime_status == "suspended" || !c.boot_vga { continue }
+        if card_pci_select(c) is .Some(sel) { return .Some(sel) }
+    }
+    // 3. Active Intel GPU (always integrated on hybrid Intel+AMD / Intel+NVIDIA laptops)
+    for c in cards {
+        if c.runtime_status == "suspended" { continue }
+        if normalize_pci_hex(c.vendor) == "8086" {
+            if card_pci_select(c) is .Some(sel) { return .Some(sel) }
+        }
+    }
+    // 4. Active AMD iGPU paired with an NVIDIA or suspended dGPU
+    if has_nvidia || has_suspended {
+        for c in cards {
+            if c.runtime_status == "suspended" { continue }
+            if normalize_pci_hex(c.vendor) == "1002" {
+                if card_pci_select(c) is .Some(sel) { return .Some(sel) }
+            }
+        }
+    }
+    // 5. Fallback: if at least one dGPU is suspended, pick the first active GPU
+    if has_suspended {
+        for c in cards {
+            if c.runtime_status == "suspended" { continue }
+            if card_pci_select(c) is .Some(sel) { return .Some(sel) }
+        }
+    }
+    .None
+}
+
+/// Pure helper: when a hybrid laptop has an active iGPU and a different-vendor dGPU
+/// (e.g. Intel iGPU + AMD/NVIDIA dGPU, or AMD iGPU + NVIDIA dGPU), build a colon-separated
+/// `VK_DRIVER_FILES` list restricted to the iGPU vendor's ICD JSONs so the Vulkan loader
+/// never loads the discrete GPU's ICD or wakes a suspended dGPU during device enumeration.
+pub fn select_igpu_vk_icd_files(cards: [DrmCardProbe], icd_files: [str]) -> Option<str> {
+    let sel = match select_preferred_igpu_pci(cards) {
+        .Some(s) => s
+        .None => return .None
+    }
+    let colon = try sel.find(":")
+    let .Ok(cp) = colon else { return .None }
+    let igpu_vendor = sel[0..cp].clone()
+    if igpu_vendor != "8086" && igpu_vendor != "1002" { return .None }
+
+    // Only filter ICDs by vendor when a different-vendor dGPU is present.
+    let has_other_vendor = for c in cards {
+        let v = normalize_pci_hex(c.vendor)
+        if !v.is_empty() && v != igpu_vendor { break true }
+    } else { false }
+    if !has_other_vendor { return .None }
+
+    let matched: Vec<str> = []
+    for path in icd_files {
+        let low = path.lower()
+        if !low.ends_with(".json") { continue }
+        let keep = if igpu_vendor == "8086" {
+            low.contains("intel")
+        } else {
+            low.contains("radeon") || low.contains("amd")
+        }
+        if keep { matched.push(path.clone()) }
+    }
+    if matched.is_empty() { return .None }
+
+    let joined = matched[0].clone()
+    for i in 1..matched.len() {
+        joined = "$joined:${matched[i]}"
+    }
+    .Some(move joined)
+}
+
+/// Pure gate: suppress Mesa's unused EGL/Gallium/LLVM backend during `wgpuCreateInstance`
+/// only when at least one Vulkan ICD manifest is installed on the host.
+pub fn should_suppress_egl(icd_files: [str]) -> bool {
+    for path in icd_files {
+        if path.lower().ends_with(".json") { return true }
+    }
+    false
+}
+
+/// List available system Vulkan ICD manifest paths under `/usr/share/vulkan/icd.d`.
+pub fn list_vulkan_icd_files() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let entries = match try std.sys.Fs.list("/usr/share/vulkan/icd.d") {
+        .Ok(e) => e
+        .Err(_) => return out
+    }
+    for entry in entries {
+        if entry.name.ends_with(".json") {
+            out.push("/usr/share/vulkan/icd.d/${entry.name}")
+        }
+    }
+    out
+}
+
+/// Strictly passive DRM card discovery run before Vulkan initialization.
+/// Reads only PCI cache + power/runtime_status files so suspended discrete GPUs never wake.
+pub fn probe_drm_cards() -> Vec<DrmCardProbe> needs { std.sys.Fs } {
+    let out: Vec<DrmCardProbe> = []
+    let entries = match try std.sys.Fs.list("/sys/class/drm") {
+        .Ok(e) => e
+        .Err(_) => return out
+    }
+    for entry in entries {
+        let name = entry.name
+        if !name.starts_with("card") || name.contains("-") { continue }
+        let dev = "/sys/class/drm/$name/device"
+        let dev_exists = std.sys.Fs.exists(dev) ?? false
+        if !dev_exists { continue }
+        let rt_status = read_file_trimmed("$dev/power/runtime_status") ?? "active"
+        let vendor = read_file_trimmed("$dev/vendor") ?? ""
+        let device = read_file_trimmed("$dev/device") ?? ""
+        let boot_vga = (read_file_trimmed("$dev/boot_vga") ?? "0") == "1"
+        out.push(DrmCardProbe {
+            card_id: name.clone()
+            vendor
+            device
+            boot_vga
+            runtime_status: rt_status
+        })
+    }
+    out
 }
 
 /// Laptop-safe GPU discovery: never wakes suspended discrete GPUs.
@@ -71,7 +254,14 @@ pub fn collect_gpus() -> Vec<GpuInfo> needs { std.sys.Fs } {
         if !dev_exists { continue }
         let rt_status = read_file_trimmed("$dev/power/runtime_status") ?? "active"
         if rt_status == "suspended" {
-            out.push(GpuInfo { name: "GPU ($name · suspended)", card_id: name.clone(), suspended: true })
+            out.push(GpuInfo {
+                name: "GPU ($name · suspended)"
+                card_id: name.clone()
+                suspended: true
+                busy_pct: .Suspended
+                temp_c: .Suspended
+                watts: .Suspended
+            })
             continue
         }
         let vendor = read_file_trimmed("$dev/vendor") ?? ""
@@ -84,9 +274,9 @@ pub fn collect_gpus() -> Vec<GpuInfo> needs { std.sys.Fs } {
         } else {
             "GPU ($name)"
         }
-        let busy: Option<f64> = match read_u64_file("$dev/gpu_busy_percent") {
-            .Some(v) => .Some(v.to_f64())
-            .None => .None
+        let busy: Reading<f64> = match read_u64_file("$dev/gpu_busy_percent") {
+            .Some(v) => .Measured(v.to_f64())
+            .None => .Unavailable
         }
         let vram_used: Option<u64> = match read_u64_file("$dev/mem_info_vram_used") {
             .Some(b) => .Some(b / 1048576)
@@ -100,22 +290,22 @@ pub fn collect_gpus() -> Vec<GpuInfo> needs { std.sys.Fs } {
             .Some(b) => .Some(b / 1048576)
             .None => .None
         }
-        let temp_c: Option<f64> = .None
-        let watts: Option<f64> = .None
+        let temp_c: Reading<f64> = .Unavailable
+        let watts: Reading<f64> = .Unavailable
         let hw_res = try std.sys.Fs.list("$dev/hwmon")
         if hw_res is .Ok(hw) {
             for h in hw {
                 let hdir = "$dev/hwmon/${h.name}"
-                if temp_c.is_none() {
+                if !reading_is_measured(temp_c) {
                     if read_i64_file("$hdir/temp1_input") is .Some(t) {
-                        temp_c = .Some(t.to_f64() / 1000.0)
+                        temp_c = .Measured(t.to_f64() / 1000.0)
                     }
                 }
-                if watts.is_none() {
+                if !reading_is_measured(watts) {
                     if read_u64_file("$hdir/power1_average") is .Some(p) {
-                        watts = .Some(p.to_f64() / 1000000.0)
+                        watts = .Measured(p.to_f64() / 1000000.0)
                     } else if read_u64_file("$hdir/power1_input") is .Some(p) {
-                        watts = .Some(p.to_f64() / 1000000.0)
+                        watts = .Measured(p.to_f64() / 1000000.0)
                     }
                 }
             }
@@ -135,37 +325,169 @@ pub fn collect_gpus() -> Vec<GpuInfo> needs { std.sys.Fs } {
     out
 }
 
-priv fn refresh_root_fs_capacity(mut hw: HardwareTracker) needs { std.sys.Process } {
+priv fn is_pseudo_mount(source: str, fs_type: str, mountpoint: str) -> bool {
+    if fs_type == "tmpfs"
+        || fs_type == "devtmpfs"
+        || fs_type == "efivarfs"
+        || fs_type == "squashfs"
+        || fs_type == "overlay"
+        || fs_type == "proc"
+        || fs_type == "sysfs"
+        || fs_type == "cgroup"
+        || fs_type == "cgroup2"
+        || fs_type == "ramfs"
+        || fs_type == "debugfs"
+        || fs_type == "tracefs"
+        || fs_type == "securityfs"
+        || fs_type == "pstore"
+        || fs_type == "mqueue"
+        || fs_type == "hugetlbfs"
+        || fs_type == "autofs"
+        || fs_type == "fusectl"
+        || fs_type == "configfs"
+        || fs_type == "binfmt_misc"
+        || fs_type == "devpts"
+        || fs_type == "bpf"
+        || fs_type == "nsfs"
+        || fs_type == "rpc_pipefs"
+    {
+        return true
+    }
+    if fs_type.contains("AppImage") || source.contains("AppImage") { return true }
+    if mountpoint.starts_with("/tmp/.mount_")
+        || mountpoint.starts_with("/run/user/")
+        || mountpoint.starts_with("/snap/")
+        || mountpoint.starts_with("/var/lib/docker/")
+        || mountpoint.starts_with("/var/lib/containers/")
+    {
+        return true
+    }
+    false
+}
+
+priv fn mount_sort_rank(mnt: str) -> u64 {
+    if mnt == "/" { return 0 }
+    if mnt == "/home" { return 1 }
+    if mnt == "/boot" || mnt == "/boot/efi" { return 2 }
+    if mnt.starts_with("/mnt/") || mnt.starts_with("/run/media/") || mnt.starts_with("/media/") { return 3 }
+    4
+}
+
+priv fn sort_mounts(mut list: Vec<MountInfo>) {
+    let n = list.len()
+    let i: u64 = 1
+    while i < n {
+        let key = list[i].clone()
+        let kr = mount_sort_rank(key.mountpoint)
+        let j = i
+        while j > 0 {
+            let pr = mount_sort_rank(list[j - 1].mountpoint)
+            let before = if kr != pr { kr < pr } else { key.mountpoint < list[j - 1].mountpoint }
+            if !before { break }
+            list[j] = list[j - 1].clone()
+            j -= 1
+        }
+        list[j] = move key
+        i += 1
+    }
+}
+
+/// Pure parser for POSIX `df -kPT` output.
+/// Filters pseudo/ephemeral mounts (tmpfs, efivarfs, AppImage, overlay) and deduplicates shared
+/// block devices (e.g. Omarchy Btrfs subvolumes on `/dev/mapper/root`) under their primary mount.
+pub fn parse_df_mounts(df_output: str) -> Vec<MountInfo> {
+    let out: Vec<MountInfo> = []
+    let by_source: Map<str, u64> = Map.new()
+    let line_no: u64 = 0
+
+    for line in df_output.lines() {
+        line_no += 1
+        if line_no == 1 { continue }
+        let cols = split_ws(line)
+        if cols.len() < 7 { continue }
+
+        let source = cols[0]
+        let fs_type = cols[1]
+        let tot_kb = parse_u64_opt(cols[2]) ?? 0
+        let used_kb = parse_u64_opt(cols[3]) ?? 0
+        let avail_kb = parse_u64_opt(cols[4]) ?? 0
+        if tot_kb == 0 { continue }
+
+        // Reconstruct mountpoint in case it contains spaces (columns 6..len)
+        let mnt = cols[6].clone()
+        for ci in 7..cols.len() {
+            mnt = "$mnt ${cols[ci]}"
+        }
+
+        if is_pseudo_mount(source, fs_type, mnt) { continue }
+
+        let total_gb = tot_kb.to_f64() / 1048576.0
+        let used_gb = used_kb.to_f64() / 1048576.0
+        let avail_gb = avail_kb.to_f64() / 1048576.0
+        let used_pct = clamp_pct((used_kb.to_f64() / tot_kb.to_f64()) * 100.0)
+
+        let dedup_key = if source.starts_with("/") { source.clone() } else { "$source|$mnt" }
+        if by_source.lookup(dedup_key) is .Some(idx) {
+            let cur = out[idx].clone()
+            if mnt == "/" && cur.mountpoint != "/" {
+                let prev_mnt = cur.mountpoint.clone()
+                cur.mountpoint = "/"
+                cur.extra_subvols.push(prev_mnt)
+            } else if mnt != cur.mountpoint {
+                cur.extra_subvols.push(mnt)
+            }
+            out[idx] = move cur
+        } else {
+            let idx = out.len()
+            let _ = by_source.insert(dedup_key, idx)
+            out.push(MountInfo {
+                source: source.clone()
+                fs_type: fs_type.clone()
+                mountpoint: mnt
+                used_gb
+                avail_gb
+                total_gb
+                used_pct
+                extra_subvols: []
+            })
+        }
+    }
+
+    sort_mounts(mut out)
+    out
+}
+
+priv fn refresh_mounts_capacity(mut hw: HardwareTracker) needs { std.sys.Process } {
     if hw.df_polls > 0 && (hw.df_polls % 15) != 0 {
         hw.df_polls += 1
         return
     }
     hw.df_polls += 1
     let cmd = std.sys.command("df")
-    cmd.args = ["-k", "/"]
+    cmd.args = ["-kPT"]
     cmd.timeout_ns = 800000000
     let res: Option<std.sys.Output> = try std.sys.Process.run(cmd)
     if res is .Some(out) {
-        let idx: u64 = 0
-        for line in out.stdout.lines() {
-            idx += 1
-            if idx < 2 { continue }
-            let cols = split_ws(line)
-            if cols.len() >= 4 {
-                let tot_kb = parse_u64_opt(cols[1]) ?? 0
-                let used_kb = parse_u64_opt(cols[2]) ?? 0
-                if tot_kb > 0 {
-                    hw.root_total_gb = .Some(tot_kb.to_f64() / 1048576.0)
-                    hw.root_used_gb = .Some(used_kb.to_f64() / 1048576.0)
-                }
+        let parsed = parse_df_mounts(out.stdout)
+        hw.root_used_gb = .None
+        hw.root_total_gb = .None
+        for m in parsed {
+            if m.mountpoint == "/" {
+                hw.root_used_gb = .Some(m.used_gb)
+                hw.root_total_gb = .Some(m.total_gb)
                 break
             }
         }
+        hw.mounts_cache = move parsed
     }
 }
 
+pub fn collect_mounts(hw: HardwareTracker) -> Vec<MountInfo> {
+    hw.mounts_cache.clone()
+}
+
 pub fn collect_disks(mut hw: HardwareTracker, dt_sec: f64) -> Vec<DiskInfo> needs { std.sys.Fs, std.sys.Process } {
-    refresh_root_fs_capacity(mut hw)
+    refresh_mounts_capacity(mut hw)
     let out: Vec<DiskInfo> = []
     let txt = read_file_trimmed("/proc/diskstats") ?? return out
     let first = true

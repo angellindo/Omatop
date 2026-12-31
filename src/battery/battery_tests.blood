@@ -22,3 +22,69 @@ Device: /org/freedesktop/UPower/devices/mouse_hidpp_battery_0
     assert(devs[0].capacity_pct == .Some(64))
     assert(devs[0].source_tag == "UPower")
 }
+
+test "top energy consumers ranking estimates proportional watts and falls back to relative index without watts" {
+    let snap = sample_demo_snapshot()
+
+    // Measured total wattage: top 5 sorted descending, proportional watts, honest tiers
+    let ranked_w = rank_top_energy_consumers(snap.apps.view_of(), snap.power.total_watts, 5)
+    assert(ranked_w.len() == 5)
+    assert(ranked_w[0].name == "Zen Browser")
+    assert(ranked_w[1].name == "T3 Code")
+    assert(ranked_w[2].name == "Spotify")
+    assert(ranked_w[3].name == "Ghostty")
+    assert(ranked_w[4].name == "Hyprland")
+    assert(ranked_w[0].tier == .High)
+    assert(ranked_w[1].tier == .Med)
+    assert(ranked_w[2].tier == .Low)
+    assert(energy_tier_label(ranked_w[0].tier) == "High")
+    assert(energy_tier_color(ranked_w[0].tier) == .Danger)
+    assert(ranked_w[0].est_watts.is_some())
+    let v0 = format_energy_consumer_value(ranked_w[0])
+    assert(v0.starts_with("~") && v0.ends_with(" W"))
+
+    // Verify exact proportional split on controlled inputs (60 / (60 + 20) * 16.0 W = 12.0 W)
+    let pair: Vec<ProcEntry> = [
+        ProcEntry { pid: 10, ppid: 1, name: "Heavy", cmdline: "heavy", user: "angel", cgroup_app: "Heavy", state: "R", cpu_pct: 50.0, res_mb: 100.0, virt_mb: 100.0, shr_mb: 10.0, nice: 0, threads: 4, io_mbs: 0.0, energy_impact: 60.0, energy_readable: true, cpu_ticks: 10 },
+        ProcEntry { pid: 20, ppid: 1, name: "Light", cmdline: "light", user: "angel", cgroup_app: "Light", state: "S", cpu_pct: 15.0, res_mb: 50.0, virt_mb: 50.0, shr_mb: 5.0, nice: 0, threads: 2, io_mbs: 0.0, energy_impact: 20.0, energy_readable: true, cpu_ticks: 5 },
+        ProcEntry { pid: 30, ppid: 1, name: "Unreadable", cmdline: "u", user: "root", cgroup_app: "Unreadable", state: "S", cpu_pct: 0.0, res_mb: 0.0, virt_mb: 0.0, shr_mb: 0.0, nice: 0, threads: 1, io_mbs: 0.0, energy_impact: 99.0, energy_readable: false, cpu_ticks: 0 },
+        ProcEntry { pid: 40, ppid: 1, name: "IdleZero", cmdline: "z", user: "angel", cgroup_app: "IdleZero", state: "S", cpu_pct: 0.0, res_mb: 0.0, virt_mb: 0.0, shr_mb: 0.0, nice: 0, threads: 1, io_mbs: 0.0, energy_impact: 0.02, energy_readable: true, cpu_ticks: 0 }
+    ]
+    let split = rank_top_energy_consumers(pair.view_of(), .Some(16.0), 5)
+    assert(split.len() == 2)
+    assert(split[0].name == "Heavy")
+    if split[0].est_watts is .Some(w) {
+        assert(w > 11.99 && w < 12.01)
+    } else {
+        assert(false)
+    }
+    if split[1].est_watts is .Some(w) {
+        assert(w > 3.99 && w < 4.01)
+    } else {
+        assert(false)
+    }
+
+    // Without total_watts sensor: NEVER invent watts, format as "Idx N"
+    let no_watts = rank_top_energy_consumers(pair.view_of(), .None, 5)
+    assert(no_watts.len() == 2)
+    assert(no_watts[0].est_watts.is_none())
+    assert(format_energy_consumer_value(no_watts[0]) == "Idx 60")
+    assert(format_energy_consumer_value(no_watts[1]) == "Idx 20")
+
+    // Empty when nothing measurable
+    let empty_only: Vec<ProcEntry> = [pair[2].clone(), pair[3].clone()]
+    assert(rank_top_energy_consumers(empty_only.view_of(), .Some(10.0), 5).is_empty())
+}
+
+test "HU-4.1 upower cache policy refreshes on startup, every 8 ticks, or when forced" {
+    assert(should_refresh_upower(0, false))
+    assert(!should_refresh_upower(1, false))
+    assert(!should_refresh_upower(2, false))
+    assert(!should_refresh_upower(7, false))
+    assert(should_refresh_upower(8, false))
+    assert(!should_refresh_upower(9, false))
+    assert(should_refresh_upower(16, false))
+    // Forced refresh (e.g. opening BatteryDrawer) always refreshes immediately
+    assert(should_refresh_upower(3, true))
+    assert(should_refresh_upower(7, true))
+}

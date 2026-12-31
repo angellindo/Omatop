@@ -79,7 +79,7 @@ test "cgroup app grouping, column sorting, and hierarchical tree view with roll-
     assert(snap.procs[searched[3].proc_index].pid == 4188)
 }
 
-test "process priority clamping and system-critical safety detection" {
+test "process priority clamping, system-critical safety, and (pid, start_time) recycle guard" {
     assert(clamp_nice(-99) == -20)
     assert(clamp_nice(99) == 19)
     assert(clamp_nice(0) == 0)
@@ -87,6 +87,29 @@ test "process priority clamping and system-critical safety detection" {
     assert(is_system_critical(1084, "angel", "Hyprland"))
     assert(is_system_critical(1200, "angel", "quickshell"))
     assert(!is_system_critical(4120, "angel", "zen-bin"))
+
+    let orig_stat = "4120 (zen-bin) R 1084 4120 4120 0 -1 4194304 10 0 0 0 150 45 0 0 20 0 42 0 9100"
+    let recycled_stat = "4120 (other-app) S 1084 4120 4120 0 -1 4194304 10 0 0 0 10 5 0 0 20 0 1 0 9988"
+
+    // Exact match passes verification
+    let ok_chk = verify_pid_stat_identity(.Some(orig_stat), 9100)
+    assert(ok_chk == .Match)
+    assert(pid_identity_abort_result(4120, 9100, "zen-bin", ok_chk).is_none())
+
+    // Recycled PID with a different start_time MUST be blocked before signaling/renicing
+    let rec_chk = verify_pid_stat_identity(.Some(recycled_stat), 9100)
+    assert(rec_chk == .Recycled { actual_start_time: 9988 })
+    let rec_abort = pid_identity_abort_result(4120, 9100, "zen-bin", rec_chk)
+    assert(rec_abort.is_some())
+    if rec_abort is .Some(res) {
+        assert(!res.ok)
+        assert(res.title.contains("recycled"))
+    }
+
+    // Vanished PID (/proc/<pid>/stat missing) MUST abort cleanly
+    let dead_chk = verify_pid_stat_identity(.None, 9100)
+    assert(dead_chk == .Exited)
+    assert(pid_identity_abort_result(4120, 9100, "zen-bin", dead_chk).is_some())
 }
 
 test "per-process /proc/<pid>/io, real user@1000 cgroup names, per-socket ss parsing, and Disk/Net sorting" {
@@ -194,18 +217,103 @@ test "per-process /proc/<pid>/io, real user@1000 cgroup names, per-socket ss par
     assert(by_disk_asc[0].disk_readable)
     assert(!by_disk_asc[by_disk_asc.len() - 1].disk_readable)
 
-    // Verify Connections sorting by Type (Service) and Proto keeps uncategorized ("—") LAST in both directions
-    let by_svc_asc = snap.net_conns.clone()
-    sort_net_conns(mut by_svc_asc, ConnSort { key: .Service, desc: false })
-    assert(by_svc_asc[0].service == "HTTPS")
-    assert(by_svc_asc[by_svc_asc.len() - 1].service.is_empty())
+    // Verify Connections index sorting by Type (Service) and Proto keeps uncategorized ("—") LAST in both directions
+    let by_svc_asc = build_conn_indices(snap.net_conns.view_of(), false, .All, "", ConnSort { key: .Service, desc: false })
+    assert(snap.net_conns[by_svc_asc[0]].service == "HTTPS")
+    assert(snap.net_conns[by_svc_asc[by_svc_asc.len() - 1]].service.is_empty())
 
-    let by_svc_desc = snap.net_conns.clone()
-    sort_net_conns(mut by_svc_desc, ConnSort { key: .Service, desc: true })
-    assert(by_svc_desc[0].service == "VPN")
-    assert(by_svc_desc[by_svc_desc.len() - 1].service.is_empty())
+    let by_svc_desc = build_conn_indices(snap.net_conns.view_of(), false, .All, "", ConnSort { key: .Service, desc: true })
+    assert(snap.net_conns[by_svc_desc[0]].service == "VPN")
+    assert(snap.net_conns[by_svc_desc[by_svc_desc.len() - 1]].service.is_empty())
 
-    let by_proto_asc = snap.net_conns.clone()
-    sort_net_conns(mut by_proto_asc, ConnSort { key: .Proto, desc: false })
-    assert(by_proto_asc[0].proto == "MPTCP")
+    let by_proto_asc = build_conn_indices(snap.net_conns.view_of(), false, .All, "", ConnSort { key: .Proto, desc: false })
+    assert(snap.net_conns[by_proto_asc[0]].proto == "MPTCP")
+}
+
+test "status parser extracts context switches, wakeup delta guards PID reuse, and energy impact aggregates by app" {
+    let status_sample = """
+Name:\tzen-bin
+Uid:\t1000\t1000\t1000\t1000
+VmSize:\t204800 kB
+VmRSS:\t102400 kB
+RssFile:\t20480 kB
+Kthread:\t0
+voluntary_ctxt_switches:\t12500
+nonvoluntary_ctxt_switches:\t1500
+"""
+    let st = parse_proc_status_text(status_sample)
+    assert(st.uid == .Some(1000))
+    assert(!st.kthread)
+    assert(st.res_mb > 99.9 && st.res_mb < 100.1)
+    assert(st.has_ctxt_switches)
+    assert(st.voluntary_ctxt_switches == 12500)
+    assert(st.nonvoluntary_ctxt_switches == 1500)
+
+    // Same process over 2.0s: +2000 switches -> 1000 wakeups/s
+    let total = st.voluntary_ctxt_switches + st.nonvoluntary_ctxt_switches
+    let rate_ok = compute_ctxt_switches_rate(total, .Some(12000), true, 2.0)
+    assert(rate_ok > 999.9 && rate_ok < 1000.1)
+
+    // Recycled PID (same_proc = false) or counter regression must NEVER produce a spike
+    assert(compute_ctxt_switches_rate(total, .Some(100), false, 2.0) == 0.0)
+    assert(compute_ctxt_switches_rate(1000, .Some(5000), true, 2.0) == 0.0)
+    assert(compute_ctxt_switches_rate(total, .None, true, 2.0) == 0.0)
+
+    // Formula: cpu_pct + wakeups_per_s * 0.015 + disk_mbs * 0.6
+    let imp = compute_energy_impact(10.0, 1000.0, 5.0)
+    assert(imp > 27.99 && imp < 28.01)
+
+    // App grouping sums energy_impact and propagates energy_readable
+    let snap = sample_demo_snapshot()
+    let zen_ok = for a in snap.apps {
+        if a.name == "Zen Browser" {
+            assert(a.energy_readable)
+            assert(a.energy_impact > 67.0 && a.energy_impact < 67.2)
+            assert(a.ctxt_switches_s > 2399.0 && a.ctxt_switches_s < 2401.0)
+            break true
+        }
+    } else { false }
+    assert(zen_ok)
+}
+
+test "ProcSortKey.Energy sorts desc/asc with unreadable rows always last and consistent watt formatting" {
+    let snap = sample_demo_snapshot()
+    let list = snap.apps.clone()
+    // Mark NetworkManager as unreadable energy ("—") to verify it ALWAYS sorts last in both directions
+    let nm_marked = false
+    for i in 0..list.len() {
+        if list[i].name == "NetworkManager" {
+            list[i].energy_readable = false
+            list[i].energy_impact = 0.0
+            nm_marked = true
+        }
+    }
+    assert(nm_marked)
+
+    let by_desc = list.clone()
+    sort_procs(mut by_desc, ProcSort { key: .Energy, desc: true })
+    assert(by_desc[0].name == "Zen Browser")
+    assert(by_desc[0].energy_readable)
+    assert(by_desc[1].name == "T3 Code")
+    assert(!by_desc[by_desc.len() - 1].energy_readable)
+    assert(by_desc[by_desc.len() - 1].name == "NetworkManager")
+
+    let by_asc = list.clone()
+    sort_procs(mut by_asc, ProcSort { key: .Energy, desc: false })
+    assert(by_asc[0].energy_readable)
+    assert(by_asc[0].energy_impact <= by_asc[1].energy_impact)
+    assert(!by_asc[by_asc.len() - 1].energy_readable)
+    assert(by_asc[by_asc.len() - 1].name == "NetworkManager")
+
+    // Watt estimates match Battery & Power drawer (`rank_top_energy_consumers`)
+    let total_imp = sum_measurable_energy_impact(snap.apps.view_of())
+    let top = rank_top_energy_consumers(snap.apps.view_of(), snap.power.total_watts, 1)
+    assert(top.len() == 1)
+    let table_val_w = format_energy_impact_value(top[0].impact, total_imp, snap.power.total_watts)
+    assert(table_val_w == format_energy_consumer_value(top[0]))
+    assert(table_val_w.starts_with("~") && table_val_w.ends_with(" W"))
+
+    // Without measured watts, falls back cleanly to relative index (`Idx N`)
+    let table_val_idx = format_energy_impact_value(top[0].impact, total_imp, .None)
+    assert(table_val_idx == "Idx 67")
 }

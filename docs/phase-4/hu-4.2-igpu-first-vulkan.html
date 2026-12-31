@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>HU-4.2 — iGPU-First Vulkan Startup (Suspend-Safe dGPU)</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #16161e; --surface: #1f2335; --surface-2: #181a25; --surface-3: #292e42;
+    --fill-hover: rgba(192,202,245,0.12); --border: #333a54; --border-soft: rgba(192,202,245,0.10);
+    --fg: #c0caf5; --fg-strong: #e2e8ff; --muted: #8b95bf;
+    --accent: #7aa2f7; --accent-soft: rgba(122,162,247,0.17); --accent-border: rgba(122,162,247,0.45); --accent-text: #a4c2ff;
+    --success: #9ece6a; --success-soft: rgba(158,206,106,0.16); --success-text: #b2e080;
+    --warning: #e0af68; --warning-soft: rgba(224,175,104,0.17); --warning-text: #f0c885;
+    --shadow: 0 8px 26px rgba(0,0,0,0.4); --radius: 6px;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      color-scheme: light;
+      --bg: #eceae0; --surface: #ffffff; --surface-2: #f2f0e5; --surface-3: #e6e4d9;
+      --fill-hover: rgba(16,15,15,0.09); --border: #cecbb8; --border-soft: #e2dfd0;
+      --fg: #100f0f; --fg-strong: #100f0f; --muted: #575653;
+      --accent: #205ea6; --accent-soft: rgba(32,94,166,0.12); --accent-border: rgba(32,94,166,0.42); --accent-text: #1a4f8c;
+      --success: #4f7919; --success-soft: rgba(79,121,25,0.13); --success-text: #3d6010;
+      --warning: #ad8301; --warning-soft: rgba(173,131,1,0.14); --warning-text: #856300;
+      --shadow: 0 8px 22px rgba(16,15,15,0.12);
+    }
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #eceae0; --surface: #ffffff; --surface-2: #f2f0e5; --surface-3: #e6e4d9;
+    --fill-hover: rgba(16,15,15,0.09); --border: #cecbb8; --border-soft: #e2dfd0;
+    --fg: #100f0f; --fg-strong: #100f0f; --muted: #575653;
+    --accent: #205ea6; --accent-soft: rgba(32,94,166,0.12); --accent-border: rgba(32,94,166,0.42); --accent-text: #1a4f8c;
+    --success: #4f7919; --success-soft: rgba(79,121,25,0.13); --success-text: #3d6010;
+    --warning: #ad8301; --warning-soft: rgba(173,131,1,0.14); --warning-text: #856300;
+    --shadow: 0 8px 22px rgba(16,15,15,0.12);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 13px; line-height: 1.48; }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 18px 16px 36px; }
+  .story-hd { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 13px 15px; margin-bottom: 14px; }
+  .story-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .eyebrow { font-family: var(--mono); font-size: 11px; color: var(--accent-text); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+  h1 { margin: 3px 0 4px; font-size: 16px; color: var(--fg-strong); }
+  .lead { margin: 0; font-size: 12.2px; color: var(--muted); }
+  .btn { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); border-radius: 5px; padding: 4px 9px; font-size: 11.5px; cursor: pointer; font-family: var(--sans); font-weight: 500; }
+  .btn:hover { background: var(--fill-hover); color: var(--fg-strong); }
+  .back-link { color: var(--accent-text); text-decoration: none; font-size: 12px; font-family: var(--mono); }
+  .flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 13px; display: flex; flex-direction: column; gap: 8px; box-shadow: var(--shadow); }
+  .inset { background: var(--surface-2); border-radius: var(--radius); padding: 9px 10px; font-family: var(--mono); font-size: 11px; }
+  .chip { display: inline-flex; align-self: flex-start; font-family: var(--mono); font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 5px; }
+  .c-ok { background: var(--success-soft); color: var(--success-text); }
+  .c-acc { background: var(--accent-soft); color: var(--accent-text); }
+  .c-warn { background: var(--warning-soft); color: var(--warning-text); }
+  .strong { color: var(--fg-strong); font-weight: 600; }
+  .muted { color: var(--muted); }
+  code { font-family: var(--mono); font-size: 11px; background: var(--surface-2); padding: 1px 4px; border-radius: 3px; color: var(--fg); }
+  ul { margin: 0; padding-left: 17px; font-size: 12px; color: var(--muted); }
+  li { margin-bottom: 4px; }
+  @media (max-width: 760px) { .flow { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="story-hd">
+    <div class="story-top">
+      <div>
+        <div class="eyebrow">Fase 4 · Historia HU-4.2 · Inicio Vulkan Suspend-Safe (0 cambios visuales)</div>
+        <h1>Preferencia <code>iGPU-first</code> al abrir ventana Vulkan</h1>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <a class="back-link" href="index.html">← Índice Fase 4</a>
+        <button class="btn" id="theme-btn" onclick="toggleTheme()">☾ Tokyo Night</button>
+      </div>
+    </div>
+    <p class="lead">Evita que <code>wgpu-native</code> / Vulkan enumere y despierte una dGPU AMD/NVIDIA suspendida al abrir OmaTop en laptops híbridos, respetando siempre cualquier override explícito del usuario.</p>
+  </header>
+
+  <section class="flow">
+    <div class="card">
+      <span class="chip c-acc">1. Descubrimiento pasivo</span>
+      <div class="strong">Inspección DRM antes de abrir ventana</div>
+      <div class="muted" style="font-size:12px;">Lee <code>/sys/class/drm/card*/device/{vendor,device,power/runtime_status,boot_vga}</code> sin tocar ningún registro de la dGPU suspendida.</div>
+      <div class="inset">card1: 0x8086:0x591b (active · boot_vga=1)<br>card0: 0x1002:0x67ef (suspended)</div>
+    </div>
+
+    <div class="card">
+      <span class="chip c-warn">2. Selección iGPU-first</span>
+      <div class="strong">Hints de entorno antes de <code>Runner.open</code></div>
+      <div class="muted" style="font-size:12px;">Solo si existen &ge;2 GPUs y el usuario no definió ya <code>MESA_VK_DEVICE_SELECT</code> ni <code>WGPU_POWER_PREFERENCE</code>:</div>
+      <div class="inset">WGPU_POWER_PREFERENCE=low<br>MESA_VK_DEVICE_SELECT=8086:591b!</div>
+    </div>
+
+    <div class="card">
+      <span class="chip c-ok">3. Ventana + Packaging</span>
+      <div class="strong">dGPU permanece dormida</div>
+      <div class="muted" style="font-size:12px;"><code>Runner.open()</code> crea el contexto Vulkan directamente sobre la iGPU; además <code>packaging/omatop.desktop</code> declara <code>WGPU_POWER_PREFERENCE=low DRI_PRIME=0</code>.</div>
+      <div class="inset">card0 runtime_status: suspended ✓<br>ahorro típico: 4–10 W en batería</div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-top:12px;">
+    <div class="strong">Alcance y pruebas de HU-4.2</div>
+    <ul>
+      <li>Parser y selector puro <code>select_preferred_igpu_pci(cards: [DrmCardProbe]) -&gt; Option&lt;str&gt;</code> en <code>src/hardware/gpu_disk_net.blood</code> con pruebas en <code>hardware_tests.blood</code> (híbrido Intel+AMD, híbrido AMD iGPU+NVIDIA dGPU, GPU única sin cambios).</li>
+      <li>Aplica el hint antes de <code>ui.app.Runner.open()</code> en <code>src/main.blood</code> (sin sobrescribir variables del usuario) y actualiza <code>packaging/omatop.desktop</code>.</li>
+      <li><strong>0 cambios visuales:</strong> la UI no cambia nada; la GPU discreta simplemente no se despierta al lanzar OmaTop.</li>
+    </ul>
+  </section>
+</div>
+<script>
+function getTheme() { const f = document.documentElement.getAttribute("data-theme"); if (f) return f; return window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; }
+function toggleTheme() { const n = getTheme() === "light" ? "dark" : "light"; document.documentElement.setAttribute("data-theme", n); try { localStorage.setItem("omatop-p4-theme", n); } catch (_) {} document.getElementById("theme-btn").textContent = n === "light" ? "☀ Flexoki Light" : "☾ Tokyo Night"; }
+(function init() { try { const s = localStorage.getItem("omatop-p4-theme"); if (s) document.documentElement.setAttribute("data-theme", s); } catch (_) {} document.getElementById("theme-btn").textContent = getTheme() === "light" ? "☀ Flexoki Light" : "☾ Tokyo Night"; })();
+</script>
+</body>
+</html>

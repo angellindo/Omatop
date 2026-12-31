@@ -1,6 +1,13 @@
 /// CPU telemetry slice: /proc/stat, /proc/loadavg, /proc/cpuinfo, and cpufreq.
 namespace omatop
 
+@derive(Copy, Eq, Hash, Show)
+pub enum CoreKind {
+    Standard
+    Performance
+    Efficiency
+}
+
 @derive(Copy, Eq, Show)
 pub struct CpuRawTicks {
     pub user: u64 = 0
@@ -25,20 +32,203 @@ pub struct CpuSample {
 pub struct CpuSnapshot {
     pub model_name: str = "CPU Linux"
     pub core_count: u64 = 1
-    pub usage: CpuSample = CpuSample {}
-    pub core_pcts: Vec<f64> = []
+    pub usage: Reading<CpuSample> = .Unavailable
+    pub core_pcts: Vec<Reading<f64>> = []
+    pub core_kinds: Vec<CoreKind> = []
+    pub is_hybrid: bool = false
+    pub p_core_count: u64 = 0
+    pub e_core_count: u64 = 0
     pub load_1m: f64 = 0.0
     pub load_5m: f64 = 0.0
     pub load_15m: f64 = 0.0
-    pub freq_ghz: f64 = 0.0
-    pub temp_c: Option<f64> = .None
-    pub watts: Option<f64> = .None
+    pub freq_ghz: Reading<f64> = .Unavailable
+    pub temp_c: Reading<f64> = .Unavailable
+    pub watts: Reading<f64> = .Unavailable
 }
 
 pub struct CpuTracker {
     pub prev_total: Option<CpuRawTicks> = .None
     pub prev_cores: Vec<CpuRawTicks> = []
     pub model_cache: str = ""
+    pub topology_loaded: bool = false
+    pub core_kinds_cache: Vec<CoreKind> = []
+}
+
+/// Parse Linux sysfs CPU list strings such as `"0-11"`, `"0,2,4-7"`, or `"12-19\n"`.
+pub fn parse_cpu_list(text: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let trimmed = text.trim()
+    if trimmed.is_empty() { return out }
+    let n = trimmed.len()
+    let i: u64 = 0
+    while i < n {
+        let start = i
+        while i < n && trimmed.byte(i) != 44 {
+            i += 1
+        }
+        let tok = trimmed[start..i].trim()
+        if !tok.is_empty() {
+            let dash_res = try tok.find("-")
+            if dash_res is .Ok(pos) {
+                let lo_opt = parse_u64_opt(tok[0..pos])
+                let hi_opt = parse_u64_opt(tok[(pos + 1)..tok.len()])
+                if lo_opt is .Some(lo) {
+                    if hi_opt is .Some(hi) {
+                        if lo <= hi && (hi - lo) <= 4096 {
+                            let c = lo
+                            while c <= hi {
+                                out.push(c)
+                                c += 1
+                            }
+                        }
+                    }
+                }
+            } else if parse_u64_opt(tok) is .Some(cpu_id) {
+                out.push(cpu_id)
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+priv fn count_pe_kinds(kinds: [CoreKind]) -> (u64, u64) {
+    let p_cnt: u64 = 0
+    let e_cnt: u64 = 0
+    for k in kinds {
+        if k == .Performance {
+            p_cnt += 1
+        } else if k == .Efficiency {
+            e_cnt += 1
+        }
+    }
+    (p_cnt, e_cnt)
+}
+
+/// Classify logical CPU threads into Performance (P), Efficiency (E), or Standard.
+/// Priority 1: Intel Hybrid sysfs lists (`cpu_core/cpus` + `cpu_atom/cpus`).
+/// Priority 2: ARM / big.LITTLE `cpu_capacity` (`max_cap > min_cap`).
+/// Priority 3: Heterogeneous `cpuinfo_max_freq` fallback (`max_f * 100 >= min_f * 115`, >=15% gap).
+/// Priority 4: Symmetric fallback (all `.Standard`).
+pub fn classify_cpu_topology(
+    core_count: u64,
+    p_list: Option<str>,
+    e_list: Option<str>,
+    capacities: [u64],
+    max_freqs_khz: [u64],
+) -> Vec<CoreKind> {
+    let kinds: Vec<CoreKind> = []
+    for _ in 0..core_count {
+        kinds.push(.Standard)
+    }
+    if core_count == 0 { return kinds }
+
+    if p_list is .Some(pt) {
+        if e_list is .Some(et) {
+            let p_ids = parse_cpu_list(pt)
+            let e_ids = parse_cpu_list(et)
+            let p_seen: u64 = 0
+            let e_seen: u64 = 0
+            for id in p_ids {
+                if id < core_count { p_seen += 1 }
+            }
+            for id in e_ids {
+                if id < core_count { e_seen += 1 }
+            }
+            if p_seen > 0 && e_seen > 0 {
+                for id in p_ids {
+                    if id < core_count { kinds[id] = .Performance }
+                }
+                for id in e_ids {
+                    if id < core_count { kinds[id] = .Efficiency }
+                }
+                let (fp, fe) = count_pe_kinds(kinds.view_of())
+                if fp > 0 && fe > 0 {
+                    return kinds
+                }
+                for i in 0..core_count {
+                    kinds[i] = .Standard
+                }
+            }
+        }
+    }
+
+    let cap_n = if capacities.len() < core_count { capacities.len() } else { core_count }
+    let min_cap: u64 = 0
+    let max_cap: u64 = 0
+    for i in 0..cap_n {
+        let c = capacities[i]
+        if c > 0 {
+            if min_cap == 0 || c < min_cap { min_cap = c }
+            if c > max_cap { max_cap = c }
+        }
+    }
+    if min_cap > 0 && max_cap > min_cap {
+        let mid_cap = (min_cap + max_cap) / 2
+        for i in 0..cap_n {
+            let c = capacities[i]
+            if c > 0 {
+                kinds[i] = if c > mid_cap { .Performance } else { .Efficiency }
+            }
+        }
+        return kinds
+    }
+
+    let freq_n = if max_freqs_khz.len() < core_count { max_freqs_khz.len() } else { core_count }
+    let min_f: u64 = 0
+    let max_f: u64 = 0
+    for i in 0..freq_n {
+        let f = max_freqs_khz[i]
+        if f > 0 {
+            if min_f == 0 || f < min_f { min_f = f }
+            if f > max_f { max_f = f }
+        }
+    }
+    if min_f > 0 && max_f * 100 >= min_f * 115 {
+        let mid_f = (min_f + max_f) / 2
+        for i in 0..freq_n {
+            let f = max_freqs_khz[i]
+            if f > 0 {
+                kinds[i] = if f > mid_f { .Performance } else { .Efficiency }
+            }
+        }
+        return kinds
+    }
+
+    kinds
+}
+
+/// Compute average measured utilization (%) across Performance and Efficiency cores.
+pub fn cpu_topology_averages(
+    core_pcts: [Reading<f64>],
+    core_kinds: [CoreKind],
+) -> (Option<f64>, Option<f64>) {
+    let n = if core_pcts.len() < core_kinds.len() { core_pcts.len() } else { core_kinds.len() }
+    let p_sum = 0.0
+    let p_cnt: u64 = 0
+    let e_sum = 0.0
+    let e_cnt: u64 = 0
+    for i in 0..n {
+        match core_pcts[i] {
+            .Measured(pct) => {
+                match core_kinds[i] {
+                    .Performance => {
+                        p_sum += pct
+                        p_cnt += 1
+                    }
+                    .Efficiency => {
+                        e_sum += pct
+                        e_cnt += 1
+                    }
+                    .Standard => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    let p_avg: Option<f64> = if p_cnt > 0 { .Some(p_sum / p_cnt.to_f64()) } else { .None }
+    let e_avg: Option<f64> = if e_cnt > 0 { .Some(e_sum / e_cnt.to_f64()) } else { .None }
+    (p_avg, e_avg)
 }
 
 pub fn cpu_raw_total(t: CpuRawTicks) -> u64 {
@@ -84,6 +274,48 @@ pub fn compute_cpu_delta(prev: CpuRawTicks, curr: CpuRawTicks) -> CpuSample {
     }
 }
 
+/// Pure `/proc/stat` sample ingestion: returns `.Unavailable` on the very first tick
+/// (before a second sample establishes a real delta) instead of emitting synthetic `0.0%`.
+pub fn ingest_proc_stat_sample(
+    mut tr: CpuTracker,
+    stat_text: str,
+) -> (Reading<CpuSample>, Vec<Reading<f64>>, u64, u64) {
+    let usage: Reading<CpuSample> = .Unavailable
+    let core_pcts: Vec<Reading<f64>> = []
+    let curr_cores: Vec<CpuRawTicks> = []
+    let total_jiffies: u64 = 0
+
+    for line in stat_text.lines() {
+        if line.starts_with("cpu ") {
+            if parse_proc_stat_line(line) is .Some(raw) {
+                total_jiffies = cpu_raw_total(raw)
+                if tr.prev_total is .Some(prev) {
+                    if cpu_raw_total(raw) > cpu_raw_total(prev) {
+                        usage = .Measured(compute_cpu_delta(prev, raw))
+                    }
+                }
+                tr.prev_total = .Some(raw)
+            }
+        } else if line.starts_with("cpu") {
+            if parse_proc_stat_line(line) is .Some(raw) {
+                curr_cores.push(raw)
+            }
+        }
+    }
+
+    let core_count: u64 = if curr_cores.len() > 0 { curr_cores.len() } else { 1 }
+    for i in 0..curr_cores.len() {
+        let pct_r: Reading<f64> = if i < tr.prev_cores.len() && cpu_raw_total(curr_cores[i]) > cpu_raw_total(tr.prev_cores[i]) {
+            .Measured(compute_cpu_delta(tr.prev_cores[i], curr_cores[i]).total_pct)
+        } else {
+            .Unavailable
+        }
+        core_pcts.push(pct_r)
+    }
+    tr.prev_cores = move curr_cores
+    (usage, move core_pcts, core_count, total_jiffies)
+}
+
 pub fn collect_cpu_snapshot(mut tr: CpuTracker) -> (CpuSnapshot, u64) needs { std.sys.Fs } {
     let snap = CpuSnapshot {}
     let total_jiffies: u64 = 0
@@ -105,33 +337,54 @@ pub fn collect_cpu_snapshot(mut tr: CpuTracker) -> (CpuSnapshot, u64) needs { st
     snap.model_name = tr.model_cache.clone()
 
     if read_file_trimmed("/proc/stat") is .Some(st) {
-        let curr_cores: Vec<CpuRawTicks> = []
-        for line in st.lines() {
-            if line.starts_with("cpu ") {
-                if parse_proc_stat_line(line) is .Some(raw) {
-                    total_jiffies = cpu_raw_total(raw)
-                    if tr.prev_total is .Some(prev) {
-                        snap.usage = compute_cpu_delta(prev, raw)
-                    }
-                    tr.prev_total = .Some(raw)
-                }
-            } else if line.starts_with("cpu") {
-                if parse_proc_stat_line(line) is .Some(raw) {
-                    curr_cores.push(raw)
-                }
-            }
-        }
-        snap.core_count = if curr_cores.len() > 0 { curr_cores.len() } else { 1 }
-        for i in 0..curr_cores.len() {
-            let pct = if i < tr.prev_cores.len() {
-                compute_cpu_delta(tr.prev_cores[i], curr_cores[i]).total_pct
-            } else {
-                0.0
-            }
-            snap.core_pcts.push(pct)
-        }
-        tr.prev_cores = move curr_cores
+        let (usage, core_pcts, core_count, jiffies) = ingest_proc_stat_sample(mut tr, st)
+        snap.usage = usage
+        snap.core_pcts = move core_pcts
+        snap.core_count = core_count
+        total_jiffies = jiffies
     }
+
+    if !tr.topology_loaded {
+        let p_list = read_file_trimmed("/sys/devices/cpu_core/cpus")
+        let e_list = read_file_trimmed("/sys/devices/cpu_atom/cpus")
+        let empty_u64: Vec<u64> = []
+        let initial = classify_cpu_topology(
+            snap.core_count,
+            p_list,
+            e_list,
+            empty_u64.view_of(),
+            empty_u64.view_of(),
+        )
+        let (init_p, init_e) = count_pe_kinds(initial.view_of())
+        if init_p > 0 && init_e > 0 {
+            tr.core_kinds_cache = move initial
+        } else {
+            let capacities: Vec<u64> = []
+            let max_freqs: Vec<u64> = []
+            for i in 0..snap.core_count {
+                capacities.push(read_u64_file("/sys/devices/system/cpu/cpu$i/cpu_capacity") ?? 0)
+                max_freqs.push(read_u64_file("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq") ?? 0)
+            }
+            tr.core_kinds_cache = classify_cpu_topology(
+                snap.core_count,
+                p_list,
+                e_list,
+                capacities.view_of(),
+                max_freqs.view_of(),
+            )
+        }
+        tr.topology_loaded = true
+    }
+
+    let (p_cnt, e_cnt) = count_pe_kinds(tr.core_kinds_cache.view_of())
+    let kinds_copy: Vec<CoreKind> = []
+    for k in tr.core_kinds_cache {
+        kinds_copy.push(k)
+    }
+    snap.core_kinds = move kinds_copy
+    snap.p_core_count = p_cnt
+    snap.e_core_count = e_cnt
+    snap.is_hybrid = p_cnt > 0 && e_cnt > 0
 
     if read_file_trimmed("/proc/loadavg") is .Some(la) {
         let p = split_ws(la)
@@ -143,7 +396,9 @@ pub fn collect_cpu_snapshot(mut tr: CpuTracker) -> (CpuSnapshot, u64) needs { st
     }
 
     if read_u64_file("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq") is .Some(khz) {
-        snap.freq_ghz = khz.to_f64() / 1000000.0
+        if khz > 0 {
+            snap.freq_ghz = .Measured(khz.to_f64() / 1000000.0)
+        }
     }
 
     (move snap, total_jiffies)

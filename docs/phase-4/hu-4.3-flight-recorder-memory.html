@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>HU-4.3 — In-Memory Synchronized Flight Recorder</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #16161e; --app-bg: #1a1b26; --surface: #1f2335; --surface-2: #181a25; --surface-3: #292e42;
+    --fill: rgba(192,202,245,0.06); --fill-hover: rgba(192,202,245,0.12);
+    --border: #333a54; --border-soft: rgba(192,202,245,0.10);
+    --fg: #c0caf5; --fg-strong: #e2e8ff; --muted: #8b95bf;
+    --accent: #7aa2f7; --accent-soft: rgba(122,162,247,0.17); --accent-border: rgba(122,162,247,0.45); --accent-text: #a4c2ff;
+    --success: #9ece6a; --success-soft: rgba(158,206,106,0.16); --success-text: #b2e080;
+    --warning: #e0af68; --warning-soft: rgba(224,175,104,0.17); --warning-text: #f0c885;
+    --danger: #f7768e; --danger-soft: rgba(247,118,142,0.18); --danger-text: #ff9aac;
+    --shadow: 0 8px 26px rgba(0,0,0,0.4); --radius: 6px;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      color-scheme: light;
+      --bg: #eceae0; --app-bg: #fffcf0; --surface: #ffffff; --surface-2: #f2f0e5; --surface-3: #e6e4d9;
+      --fill: rgba(16,15,15,0.05); --fill-hover: rgba(16,15,15,0.09);
+      --border: #cecbb8; --border-soft: #e2dfd0;
+      --fg: #100f0f; --fg-strong: #100f0f; --muted: #575653;
+      --accent: #205ea6; --accent-soft: rgba(32,94,166,0.12); --accent-border: rgba(32,94,166,0.42); --accent-text: #1a4f8c;
+      --success: #4f7919; --success-soft: rgba(79,121,25,0.13); --success-text: #3d6010;
+      --warning: #ad8301; --warning-soft: rgba(173,131,1,0.14); --warning-text: #856300;
+      --danger: #af3029; --danger-soft: rgba(175,48,41,0.13); --danger-text: #8f231d;
+      --shadow: 0 8px 22px rgba(16,15,15,0.12);
+    }
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #eceae0; --app-bg: #fffcf0; --surface: #ffffff; --surface-2: #f2f0e5; --surface-3: #e6e4d9;
+    --fill: rgba(16,15,15,0.05); --fill-hover: rgba(16,15,15,0.09);
+    --border: #cecbb8; --border-soft: #e2dfd0;
+    --fg: #100f0f; --fg-strong: #100f0f; --muted: #575653;
+    --accent: #205ea6; --accent-soft: rgba(32,94,166,0.12); --accent-border: rgba(32,94,166,0.42); --accent-text: #1a4f8c;
+    --success: #4f7919; --success-soft: rgba(79,121,25,0.13); --success-text: #3d6010;
+    --warning: #ad8301; --warning-soft: rgba(173,131,1,0.14); --warning-text: #856300;
+    --danger: #af3029; --danger-soft: rgba(175,48,41,0.13); --danger-text: #8f231d;
+    --shadow: 0 8px 22px rgba(16,15,15,0.12);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 13px; line-height: 1.48; }
+  .wrap { max-width: 1020px; margin: 0 auto; padding: 18px 16px 36px; }
+  .story-hd { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 13px 15px; margin-bottom: 14px; }
+  .story-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .eyebrow { font-family: var(--mono); font-size: 11px; color: var(--danger-text); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+  h1 { margin: 3px 0 4px; font-size: 16px; color: var(--fg-strong); }
+  .lead { margin: 0; font-size: 12.2px; color: var(--muted); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--border-soft); }
+  .btn { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); border-radius: 5px; padding: 4px 9px; font-size: 11.5px; cursor: pointer; font-family: var(--sans); font-weight: 500; }
+  .btn:hover { background: var(--fill-hover); color: var(--fg-strong); }
+  .btn.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); font-weight: 600; }
+  .back-link { color: var(--accent-text); text-decoration: none; font-size: 12px; font-family: var(--mono); }
+
+  /* Simulated OmaTop Shell matching new centered Topbar + Bottom Status Bar */
+  .app-shell { background: var(--app-bg); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow); }
+  .topbar { min-height: 44px; background: var(--surface-2); border-bottom: 1px solid var(--border); padding: 6px 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .tabs { display: inline-flex; gap: 2px; background: var(--surface-3); padding: 2px; border-radius: 6px; }
+  .tab { border: none; background: transparent; color: var(--muted); font-size: 11.5px; padding: 3px 9px; border-radius: 4px; font-family: var(--sans); }
+  .tab.active { background: var(--surface); color: var(--fg-strong); font-weight: 600; }
+
+  /* Flight Recorder Scrubber Banner (appears right under Topbar when Replay active) */
+  .replay-bar { background: var(--surface); border-bottom: 1px solid var(--accent-border); padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .replay-bar.hidden { display: none; }
+  .kv { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+  .strong { color: var(--fg-strong); font-weight: 600; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; font-family: var(--mono); font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 5px; }
+  .c-rec { background: var(--danger-soft); color: var(--danger-text); }
+  .c-warn { background: var(--warning-soft); color: var(--warning-text); }
+  .c-ok { background: var(--success-soft); color: var(--success-text); }
+  .c-acc { background: var(--accent-soft); color: var(--accent-text); }
+  .c-def { background: var(--surface-3); color: var(--fg); }
+
+  .scrubber-track { position: relative; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px 6px; }
+  .spikes { display: flex; align-items: flex-end; gap: 3px; height: 28px; margin-bottom: 6px; }
+  .spike-bar { flex: 1; border-radius: 2px 2px 0 0; cursor: pointer; opacity: 0.72; transition: opacity .1s; }
+  .spike-bar:hover, .spike-bar.sel { opacity: 1; outline: 1px solid var(--fg-strong); }
+  input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; margin: 0; }
+
+  /* Synchronized Cards + Top Processes Preview */
+  .body-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 11px; padding: 12px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 11px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+  .inset { background: var(--surface-2); border-radius: var(--radius); padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; }
+  .track { width: 100%; height: 6px; background: var(--surface-3); border-radius: 3px; overflow: hidden; }
+  .fill { height: 100%; border-radius: 3px; transition: width .15s; }
+  .proc-row { display: grid; grid-template-columns: minmax(0, 1fr) 54px 66px 76px; gap: 6px; padding: 5px 6px; border-bottom: 1px solid var(--border-soft); font-size: 11.5px; align-items: center; }
+  .proc-row span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .proc-row:last-child { border-bottom: none; }
+
+  /* Bottom Status Bar (matches 19278b7 refactor!) */
+  .status-bar { background: var(--surface-2); border-top: 1px solid var(--border); padding: 5px 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 11px; }
+  .rec-pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 5px; background: var(--surface); border: 1px solid var(--border); font-family: var(--mono); cursor: pointer; color: var(--fg); }
+  .rec-pill:hover { border-color: var(--accent-border); }
+  .rec-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--danger); display: inline-block; }
+
+  .spec-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+  .spec-box { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+  .spec-box h2 { margin: 0 0 6px; font-size: 13px; color: var(--fg-strong); }
+  .spec-box ul { margin: 0; padding-left: 17px; font-size: 12px; color: var(--muted); }
+  .spec-box li { margin-bottom: 4px; }
+  code { font-family: var(--mono); font-size: 11px; background: var(--surface-2); padding: 1px 4px; border-radius: 3px; color: var(--fg); }
+  .hidden { display: none !important; }
+  @media (max-width: 780px) { .body-grid, .spec-row { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="story-hd">
+    <div class="story-top">
+      <div>
+        <div class="eyebrow">Fase 4 · Historia HU-4.3 · Flight Recorder Sincronizado (Solo en Memoria)</div>
+        <h1>Rebobinado Sincronizado en Memoria (<code>Off | 15m | 1h</code>)</h1>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <a class="back-link" href="index.html">← Índice Fase 4</a>
+        <button class="btn" id="theme-btn" onclick="toggleTheme()">☾ Tokyo Night</button>
+      </div>
+    </div>
+    <p class="lead">Ring buffer opt-in en memoria (sin exportar/reabrir archivos <code>.omatrace</code>, según decisión A4). Arrastra el scrubber o haz clic en cualquier pico para ver cómo <strong>CPU, RAM, Disco, Red, Watts y el Top procesos se rebobinan sincronizados</strong> al mismo segundo.</p>
+    <div class="controls">
+      <span class="mono muted" style="font-size:10.5px;">BUFFER (SETTINGS → GENERAL)</span>
+      <button class="btn" id="buf-off" onclick="setBuf('off')">Off (Default · 0 MB)</button>
+      <button class="btn" id="buf-15" onclick="setBuf('15m')">15m (~1.0 MB)</button>
+      <button class="btn active" id="buf-60" onclick="setBuf('1h')">1h (~3.6 MB)</button>
+      <button class="btn" id="jump-spike" onclick="jumpToSpike()">Saltar al pico CPU 94% (-18m)</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <!-- Topbar (centered tabs, matching 19278b7) -->
+    <div class="topbar">
+      <span class="strong">OmaTop</span>
+      <div class="tabs">
+        <span class="tab active">Summary</span>
+        <span class="tab">Processes</span>
+        <span class="tab">Disk</span>
+        <span class="tab">Network</span>
+        <span class="tab">Services</span>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <span class="chip c-def">⚡ 82%</span>
+        <span class="chip c-def">⚙</span>
+      </div>
+    </div>
+
+    <!-- Synchronized Flight Recorder Scrubber (open when user clicks Replay or scrubs) -->
+    <div class="replay-bar" id="replay-bar">
+      <div class="kv">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="chip c-rec" id="rec-badge">● REC 1h · 1,260 samples</span>
+          <span class="mono strong" id="replay-ts">Replay · 11:14:20 (-18m)</span>
+          <span class="chip c-warn" id="spike-note">CPU 94% spike</span>
+        </div>
+        <button class="btn active" type="button" onclick="backToLive()">Back to Live</button>
+      </div>
+      <div class="scrubber-track">
+        <div class="spikes" id="spikes"></div>
+        <input type="range" id="scrubber" min="0" max="11" value="6" oninput="scrubTo(Number(this.value))" aria-label="Flight Recorder timeline" />
+        <div class="kv muted mono" style="font-size:10px;margin-top:2px;">
+          <span>-60m</span><span>-40m</span><span>-20m</span><span>Now (Live)</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Synchronized Snapshot Preview -->
+    <div class="body-grid">
+      <div class="card">
+        <div class="kv"><span class="strong">System Telemetry Snapshot</span><span class="chip c-acc" id="mode-chip">Frozen Replay</span></div>
+        <div class="kpi-grid">
+          <div class="inset">
+            <span class="muted" style="font-size:11px;">CPU Usage</span>
+            <span class="mono strong" style="font-size:14px;" id="m-cpu">94.2%</span>
+            <div class="track"><div class="fill" id="b-cpu" style="width:94%;background:var(--danger);"></div></div>
+          </div>
+          <div class="inset">
+            <span class="muted" style="font-size:11px;">Memory Used</span>
+            <span class="mono strong" style="font-size:14px;" id="m-ram">11.4 / 16.0 GB</span>
+            <div class="track"><div class="fill" id="b-ram" style="width:71%;background:var(--accent);"></div></div>
+          </div>
+          <div class="inset">
+            <span class="muted" style="font-size:11px;">Disk R / W</span>
+            <span class="mono strong" id="m-disk">142 / 38 MB/s</span>
+          </div>
+          <div class="inset">
+            <span class="muted" style="font-size:11px;">Network · Power</span>
+            <span class="mono strong" id="m-net">4.2 MB/s · 28.4 W</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="kv"><span class="strong">Top Processes at Selected Instant</span><span class="mono muted" style="font-size:11px;">Top 15 captured/tick</span></div>
+        <div id="proc-list"></div>
+      </div>
+    </div>
+
+    <!-- Bottom Status Bar (integrates Flight Recorder pill cleanly!) -->
+    <div class="status-bar">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span class="mono muted">omarchy · 4h 22m</span>
+        <button class="rec-pill" id="rec-pill" type="button" onclick="toggleReplayBar()">
+          <span class="rec-dot"></span>
+          <span id="rec-pill-txt">REC 42m · Replay</span>
+        </button>
+      </div>
+      <span class="mono muted" id="status-right">Buffer: 1h in-memory (~3.6 MB max · no disk files)</span>
+    </div>
+  </div>
+
+  <section class="spec-row">
+    <div class="spec-box">
+      <h2>Alcance exacto de HU-4.3 (Solo en memoria)</h2>
+      <ul>
+        <li>Nueva slice <code>src/recorder/</code> (<code>ring.blood</code>, <code>view.blood</code>, <code>recorder_tests.blood</code>) con ring buffer de tamaño fijo (<code>Off</code> = 0, <code>15m</code> = 450 muestras, <code>1h</code> = 1,800 muestras a 2 s).</li>
+        <li>Cada <code>RecordedFrame</code> guarda agregados (CPU, RAM, GPU, Disk, Net, Power) + <strong>Top 15 procesos/apps</strong> (~2 KB/muestra → &lt; 4 MB máximo para 1 hora).</li>
+        <li>Preferencia <code>recorder_minutes = 0 | 15 | 60</code> en <code>Settings → General</code> y persistida en <code>config.toml</code> (OFF por defecto).</li>
+      </ul>
+    </div>
+    <div class="spec-box">
+      <h2>Qué NO incluye (Decisión A4 respetada)</h2>
+      <ul>
+        <li><strong>Sin exportación ni carga de archivos <code>.omatrace</code> en disco</strong> (mantiene la UI y el código simples, 100% en RAM).</li>
+        <li>En modo <code>Off</code> (por defecto), no reserva memoria ni muestra la píldora <code>REC</code> ni la barra de replay.</li>
+      </ul>
+    </div>
+  </section>
+</div>
+<script>
+const FRAMES = [
+  { ago:"-55m", ts:"10:37:20", cpu:18.4, ram:4.6, disk:"8 / 3 MB/s", net:"0.4 MB/s · 9.8 W", note:"", procs:[["Zen Browser","8.2%","1.9 GB","2.1 MB/s"],["T3 Code","3.4%","1.1 GB","0.8 MB/s"],["Hyprland","1.8%","310 MB","0.2 MB/s"],["Ghostty","1.2%","220 MB","0.1 MB/s"]] },
+  { ago:"-50m", ts:"10:42:20", cpu:22.1, ram:4.9, disk:"14 / 6 MB/s", net:"1.1 MB/s · 10.6 W", note:"", procs:[["Zen Browser","10.4%","2.1 GB","4.2 MB/s"],["T3 Code","4.1%","1.2 GB","1.6 MB/s"],["Spotify","2.2%","400 MB","0.5 MB/s"],["Hyprland","1.9%","312 MB","0.2 MB/s"]] },
+  { ago:"-44m", ts:"10:48:20", cpu:48.5, ram:6.2, disk:"68 / 24 MB/s", net:"18.4 MB/s · 18.2 W", note:"pacman sync", procs:[["pacman","26.4%","420 MB","58.0 MB/s"],["Zen Browser","9.8%","2.1 GB","3.2 MB/s"],["T3 Code","4.0%","1.2 GB","1.4 MB/s"],["Hyprland","1.9%","315 MB","0.2 MB/s"]] },
+  { ago:"-38m", ts:"10:54:20", cpu:26.0, ram:5.4, disk:"12 / 4 MB/s", net:"2.2 MB/s · 12.1 W", note:"", procs:[["Zen Browser","11.2%","2.2 GB","3.1 MB/s"],["T3 Code","5.2%","1.2 GB","1.1 MB/s"],["Ghostty","2.0%","230 MB","0.3 MB/s"],["Spotify","1.8%","405 MB","0.4 MB/s"]] },
+  { ago:"-30m", ts:"11:02:20", cpu:31.2, ram:6.0, disk:"22 / 11 MB/s", net:"3.4 MB/s · 13.8 W", note:"", procs:[["T3 Code","12.8%","1.4 GB","8.4 MB/s"],["Zen Browser","9.6%","2.2 GB","2.4 MB/s"],["blood","4.8%","380 MB","4.2 MB/s"],["Hyprland","1.8%","315 MB","0.2 MB/s"]] },
+  { ago:"-24m", ts:"11:08:20", cpu:62.0, ram:8.4, disk:"92 / 28 MB/s", net:"1.8 MB/s · 22.4 W", note:"Build warmup", procs:[["clang","38.2%","1.8 GB","64.0 MB/s"],["blood","14.5%","640 MB","18.0 MB/s"],["T3 Code","4.8%","1.3 GB","2.1 MB/s"],["Zen Browser","3.1%","2.0 GB","0.6 MB/s"]] },
+  { ago:"-18m", ts:"11:14:20", cpu:94.2, ram:11.4, disk:"142 / 38 MB/s", net:"4.2 MB/s · 28.4 W", note:"CPU 94% spike", procs:[["clang","64.8%","3.4 GB","112 MB/s"],["lld","16.4%","1.9 GB","24.0 MB/s"],["blood","7.2%","720 MB","5.2 MB/s"],["T3 Code","3.9%","1.3 GB","1.1 MB/s"]] },
+  { ago:"-12m", ts:"11:20:20", cpu:35.4, ram:7.1, disk:"26 / 9 MB/s", net:"1.6 MB/s · 14.9 W", note:"", procs:[["Zen Browser","14.1%","2.4 GB","9.2 MB/s"],["T3 Code","8.4%","1.3 GB","6.4 MB/s"],["Ghostty","2.4%","240 MB","0.5 MB/s"],["Hyprland","1.9%","315 MB","0.2 MB/s"]] },
+  { ago:"-8m", ts:"11:24:20", cpu:24.8, ram:6.4, disk:"18 / 7 MB/s", net:"34.6 MB/s · 15.2 W", note:"Net 34.6 MB/s", procs:[["Zen Browser","12.8%","2.5 GB","14.2 MB/s"],["T3 Code","4.6%","1.2 GB","2.0 MB/s"],["Spotify","2.0%","410 MB","1.1 MB/s"],["Hyprland","1.8%","315 MB","0.2 MB/s"]] },
+  { ago:"-5m", ts:"11:27:20", cpu:21.5, ram:6.1, disk:"16 / 6 MB/s", net:"4.1 MB/s · 13.9 W", note:"", procs:[["Zen Browser","10.8%","2.4 GB","6.8 MB/s"],["T3 Code","4.8%","1.2 GB","3.4 MB/s"],["Ghostty","2.1%","240 MB","0.6 MB/s"],["Spotify","1.8%","410 MB","0.8 MB/s"]] },
+  { ago:"-2m", ts:"11:30:20", cpu:23.0, ram:6.0, disk:"22 / 10 MB/s", net:"3.9 MB/s · 14.4 W", note:"", procs:[["Zen Browser","11.1%","2.5 GB","8.1 MB/s"],["T3 Code","5.6%","1.2 GB","4.8 MB/s"],["Ghostty","2.1%","240 MB","0.6 MB/s"],["Hyprland","1.9%","315 MB","0.3 MB/s"]] },
+  { ago:"Live", ts:"11:32:20", cpu:24.0, ram:5.8, disk:"28 / 12 MB/s", net:"4.8 MB/s · 14.8 W", note:"", procs:[["Zen Browser","11.4%","2.5 GB","9.8 MB/s"],["T3 Code","6.2%","1.2 GB","11.6 MB/s"],["Ghostty","2.1%","240 MB","0.6 MB/s"],["Hyprland","1.9%","315 MB","0.3 MB/s"]] }
+];
+let buf = "1h", barOpen = true, idx = 6;
+function render() {
+  ["off","15","60"].forEach(k => document.getElementById("buf-" + k).classList.toggle("active", (k==="off"&&buf==="off")||(k==="15"&&buf==="15m")||(k==="60"&&buf==="1h")));
+  const enabled = buf !== "off";
+  document.getElementById("rec-pill").classList.toggle("hidden", !enabled);
+  document.getElementById("replay-bar").classList.toggle("hidden", !enabled || !barOpen);
+  document.getElementById("status-right").textContent = !enabled
+    ? "Flight Recorder: Off (0 MB RAM)"
+    : (buf === "15m" ? "Buffer: 15m in-memory (~1.0 MB max · no disk files)" : "Buffer: 1h in-memory (~3.6 MB max · no disk files)");
+  document.getElementById("rec-badge").textContent = buf === "15m" ? "● REC 15m · 450 samples" : "● REC 1h · 1,800 samples";
+  document.getElementById("rec-pill-txt").textContent = buf === "15m" ? "REC 15m · Replay" : "REC 42m · Replay";
+
+  const curIdx = enabled ? idx : FRAMES.length - 1;
+  const f = FRAMES[curIdx];
+  const isLive = curIdx === FRAMES.length - 1;
+  document.getElementById("scrubber").value = curIdx;
+  document.getElementById("replay-ts").textContent = isLive ? `Live · ${f.ts}` : `Replay · ${f.ts} (${f.ago})`;
+  const noteEl = document.getElementById("spike-note");
+  noteEl.textContent = f.note;
+  noteEl.classList.toggle("hidden", !f.note);
+  const mc = document.getElementById("mode-chip");
+  mc.textContent = isLive ? "Live" : `Frozen Replay (${f.ago})`;
+  mc.className = "chip " + (isLive ? "c-ok" : "c-warn");
+
+  document.getElementById("m-cpu").textContent = f.cpu.toFixed(1) + "%";
+  const bCpu = document.getElementById("b-cpu");
+  bCpu.style.width = Math.min(100, Math.round(f.cpu)) + "%";
+  bCpu.style.background = f.cpu > 85 ? "var(--danger)" : (f.cpu > 55 ? "var(--warning)" : "var(--success)");
+  document.getElementById("m-ram").textContent = `${f.ram.toFixed(1)} / 16.0 GB`;
+  document.getElementById("b-ram").style.width = Math.round((f.ram / 16) * 100) + "%";
+  document.getElementById("m-disk").textContent = f.disk;
+  document.getElementById("m-net").textContent = f.net;
+
+  document.getElementById("proc-list").innerHTML = f.procs.map(p => `
+    <div class="proc-row">
+      <span class="strong">${p[0]}</span>
+      <span class="mono" style="text-align:right;">${p[1]}</span>
+      <span class="mono muted" style="text-align:right;">${p[2]}</span>
+      <span class="mono muted" style="text-align:right;">${p[3]}</span>
+    </div>
+  `).join("");
+
+  document.getElementById("spikes").innerHTML = FRAMES.map((fr, i) => {
+    const h = Math.max(4, Math.round((fr.cpu / 100) * 28));
+    const col = fr.cpu > 85 ? "var(--danger)" : (fr.cpu > 55 ? "var(--warning)" : "var(--accent)");
+    return `<div class="spike-bar ${i===curIdx?"sel":""}" style="height:${h}px;background:${col};" onclick="scrubTo(${i})" title="${fr.ago}: CPU ${fr.cpu}%"></div>`;
+  }).join("");
+}
+function setBuf(b) { buf = b; if (b !== "off") barOpen = true; render(); }
+function toggleReplayBar() { barOpen = !barOpen; render(); }
+function scrubTo(i) { idx = i; render(); }
+function jumpToSpike() { buf = "1h"; barOpen = true; idx = 6; render(); }
+function backToLive() { idx = FRAMES.length - 1; render(); }
+function getTheme() { const f = document.documentElement.getAttribute("data-theme"); if (f) return f; return window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; }
+function toggleTheme() { const n = getTheme() === "light" ? "dark" : "light"; document.documentElement.setAttribute("data-theme", n); try { localStorage.setItem("omatop-p4-theme", n); } catch (_) {} document.getElementById("theme-btn").textContent = n === "light" ? "☀ Flexoki Light" : "☾ Tokyo Night"; }
+(function init() { try { const s = localStorage.getItem("omatop-p4-theme"); if (s) document.documentElement.setAttribute("data-theme", s); } catch (_) {} document.getElementById("theme-btn").textContent = getTheme() === "light" ? "☀ Flexoki Light" : "☾ Tokyo Night"; render(); })();
+</script>
+</body>
+</html>

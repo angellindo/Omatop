@@ -1,0 +1,72 @@
+/// Explicit measurement availability (`Reading<T>`) and monotonic gap-aware history primitives.
+/// Ensures collectors distinguish measured zeros from unavailable, permission-denied, or suspended
+/// hardware, and that charts break cleanly across suspend/stall gaps instead of fabricating bridges.
+namespace omatop
+
+@derive(Copy, Eq, Show)
+pub enum Reading<T> {
+    Measured(T)
+    Unavailable
+    Denied
+    Suspended
+}
+
+/// Extract the measured value when present, or `.None` when unavailable/denied/suspended.
+pub fn reading_value<T>(move r: Reading<T>) -> Option<T> {
+    match move r {
+        .Measured(v) => .Some(move v)
+        _ => .None
+    }
+}
+
+/// Returns true only when the reading holds a real measurement.
+pub fn reading_is_measured<T>(r: Reading<T>) -> bool {
+    match r {
+        .Measured(_) => true
+        _ => false
+    }
+}
+
+/// Timestamped single-value telemetry sample for sparklines (power watts, disk/net totals).
+@derive(Copy, Show)
+pub struct TimedValue {
+    pub ts_ms: u64
+    pub value: Option<f64>
+}
+
+/// Timestamped dual-value telemetry sample for R/W and RX/TX charts.
+@derive(Copy, Show)
+pub struct TimedPair {
+    pub ts_ms: u64
+    pub a: Option<f64>
+    pub b: Option<f64>
+}
+
+/// Timestamped CPU sample (`.None` represents an unmeasured initial tick or missing sample).
+@derive(Copy, Show)
+pub struct TimedCpuSample {
+    pub ts_ms: u64
+    pub sample: Option<CpuSample>
+}
+
+/// Parse `/proc/uptime` seconds into monotonic boottime milliseconds (advances during suspend).
+pub fn parse_uptime_ms(uptime_text: str) -> Option<u64> {
+    let parts = split_ws(uptime_text)
+    if parts.is_empty() { return .None }
+    match parse_f64_opt(parts[0]) {
+        .Some(secs) => {
+            if secs < 0.0 { .None } else { .Some((secs * 1000.0 + 0.5).to_u64()) }
+        }
+        .None => .None
+    }
+}
+
+/// Returns true when the elapsed interval between two consecutive samples exceeds `2.5x` the
+/// configured refresh period (indicating system suspend, pause, or collector stall).
+pub fn is_sample_gap(prev_ts_ms: u64, curr_ts_ms: u64, refresh_ms: u64) -> bool {
+    if prev_ts_ms == 0 || curr_ts_ms <= prev_ts_ms { return false }
+    let step = if refresh_ms < 200 { 200u64 } else { refresh_ms }
+    let dt = curr_ts_ms - prev_ts_ms
+    // Integer equivalent of `dt > 2.5 * step` without floating-point rounding drift.
+    dt * 2 > step * 5
+}

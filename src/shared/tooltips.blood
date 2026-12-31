@@ -4,8 +4,10 @@ namespace omatop
 
 @derive(Copy, Eq, Hash, Show)
 pub enum TipId {
+    SystemInfo
     BatteryHeader
     WattageHeader
+    SelfMonitor
     CpuTitle
     HistoryMode
     CpuTemp
@@ -17,6 +19,8 @@ pub enum TipId {
     CpuIowait
     CpuNice
     CpuCores
+    CpuPCores
+    CpuECores
     RamTitle
     RamAvailable
     RamApps
@@ -28,6 +32,7 @@ pub enum TipId {
     GpuVram
     GpuGtt
     DiskTitle
+    DiskMounts
     DiskActive
     DiskRead
     DiskWrite
@@ -47,6 +52,7 @@ pub enum TipId {
     ColState
     ColCpu
     ColRes
+    ColEnergy
     ColVirt
     ColShr
     ColNice
@@ -54,6 +60,10 @@ pub enum TipId {
     ColumnsMenuBtn
     TabDisk
     TabNet
+    TabServices
+    SvcScope
+    SvcState
+    StartupSource
     ColDiskRead
     ColDiskWrite
     ColDiskTotal
@@ -83,6 +93,7 @@ pub enum TipId {
     BatTempIc
     BatAcAdapter
     BatPeripherals
+    BatTopConsumers
     PwrCpu
     PwrGpu
     PwrDram
@@ -92,8 +103,10 @@ pub enum TipId {
 /// Returns the concise plain-English explanation ("what it is") for a title or technical label.
 pub fn tip_text(id: TipId) -> str {
     match id {
+        .SystemInfo => "System Info: view OS, kernel, Wayland compositor, hardware summary, and DMI firmware details read once at startup."
         .BatteryHeader => "Battery & Power: charge level, power source, and estimated runtime. Click to inspect all power sensors."
         .WattageHeader => "Live Power (Watts): electrical power currently drawn by the system or measurable hardware domains."
+        .SelfMonitor => "Self-Monitor: shows OmaTop's own CPU share, resident memory (RSS), and telemetry collector cycle time so you can inspect monitoring overhead."
         .CpuTitle => "Processor (CPU): the main compute unit running your applications and Linux across all hardware threads."
         .HistoryMode => "10-Minute History: lets you scrub backward through recent CPU usage samples to inspect past spikes."
         .CpuTemp => "CPU Temperature: internal package temperature reported by the processor's thermal sensors."
@@ -105,6 +118,8 @@ pub fn tip_text(id: TipId) -> str {
         .CpuIowait => "Disk Wait (iowait): CPU time spent idle while waiting for storage reads or writes to finish."
         .CpuNice => "Background (nice): lower-priority tasks that automatically yield CPU to your active apps."
         .CpuCores => "Per-Thread Usage: individual load on each logical CPU thread, showing whether workloads are single- or multi-threaded."
+        .CpuPCores => "Performance Cores (P-Cores): high-speed CPU cores built for foreground applications and heavy compute workloads."
+        .CpuECores => "Efficiency Cores (E-Cores): lower-power CPU cores designed for background services and light tasks to save energy."
         .RamTitle => "Memory (RAM & Swap): fast main memory holding active apps plus Linux's automatic file cache."
         .RamAvailable => "Available RAM: memory ready for new apps, combining completely free RAM and reclaimable file cache."
         .RamApps => "Apps RAM: memory actively occupied by running applications and the desktop environment."
@@ -116,6 +131,7 @@ pub fn tip_text(id: TipId) -> str {
         .GpuVram => "VRAM: dedicated high-speed graphics memory reserved for textures, windows, and video buffers."
         .GpuGtt => "Shared Memory (GTT): system RAM the GPU can use as shared or overflow graphics memory."
         .DiskTitle => "Disk / Storage: physical drives storing the OS, applications, and files."
+        .DiskMounts => "Storage & Mounts: mounted physical filesystems and storage pools. Shared Btrfs subvolumes are grouped under their primary mount so free space is never counted twice."
         .DiskActive => "Disk Active: percentage of time the drive was busy servicing read or write requests."
         .DiskRead => "Disk Read: rate at which applications are reading data from storage."
         .DiskWrite => "Disk Write: rate at which new data is being written to storage."
@@ -135,6 +151,7 @@ pub fn tip_text(id: TipId) -> str {
         .ColState => "State: R = running, S = sleeping, I = idle kernel thread, T = paused, D = disk/I/O wait, Z = zombie."
         .ColCpu => "CPU Usage: percentage of processor time consumed by each app or process."
         .ColRes => "Resident RAM (RES): actual physical memory currently occupied by the process."
+        .ColEnergy => "Energy Impact: estimated relative power impact from CPU time, thread wakeups, and disk I/O. Shown as proportional watts when system power is measured, or as a relative index."
         .ColVirt => "Virtual Memory (VIRT): total virtual address space reserved; does not represent physical RAM usage."
         .ColShr => "Shared Memory (SHR): libraries shared in RAM across multiple processes without duplication."
         .ColNice => "Priority (Nice / NI): ranges from -20 (highest priority) to +19 (background). Lower number = higher priority."
@@ -142,6 +159,10 @@ pub fn tip_text(id: TipId) -> str {
         .ColumnsMenuBtn => "Visible Columns: choose which columns to display in this table. Drag column borders to resize, or double-click a border to reset."
         .TabDisk => "Per-Process Disk I/O: shows which applications and processes are actively reading from or writing to storage."
         .TabNet => "Network & Connections: live traffic per app, per PID, and every outbound connection leaving this machine across TCP, UDP, RAW, MPTCP, and SCTP."
+        .TabServices => "Services & Startup: inspects systemd user/system services on demand and discovers Hyprland, XDG, and enabled user startup entries with zero background polling on other tabs."
+        .SvcScope => "Service Scope: User units run inside your desktop session (systemctl --user) with safe actions; System units run globally and stay read-only."
+        .SvcState => "Unit State: systemd lifecycle status (active/running, inactive/dead, or failed) or whether a startup entry matches a currently running process."
+        .StartupSource => "Startup Source: where the autostart entry was discovered — Hyprland autostart.lua/conf, XDG ~/.config/autostart/*.desktop, or enabled systemd --user units."
         .ColDiskRead => "Read/s: physical storage read rate per second for this process."
         .ColDiskWrite => "Write/s: physical storage write rate per second for this process."
         .ColDiskTotal => "Total I/O: cumulative physical bytes read and written by this process."
@@ -171,6 +192,7 @@ pub fn tip_text(id: TipId) -> str {
         .BatTempIc => "Charger IC Temperature: temperature of the USB-C PD / charging controller circuit."
         .BatAcAdapter => "AC / USB-C PD: connected power adapter status and negotiated wattage/voltage."
         .BatPeripherals => "Chargers & Peripherals: power adapters and wireless device batteries from sysfs and UPower."
+        .BatTopConsumers => "Top Energy Consumers: ranks apps by estimated energy impact combining CPU time, thread wakeups, and physical disk I/O. Values are proportional estimates, not direct per-PID wattmeters."
         .PwrCpu => "CPU / SoC Power: processor power draw read from powercap RAPL or SMU sensors."
         .PwrGpu => "GPU Power: graphics card power draw read from hwmon."
         .PwrDram => "DRAM Power: memory power draw when exposed by RAPL."

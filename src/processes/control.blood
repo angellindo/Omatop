@@ -15,6 +15,61 @@ pub struct ControlResult {
     pub detail: str
 }
 
+@derive(Copy, Eq, Hash, Show)
+pub enum PidIdentityCheck {
+    Match
+    Exited
+    Recycled { actual_start_time: u64 }
+    Unverified
+}
+
+/// Pure identity guard comparing `/proc/<pid>/stat` start_time against the captured target identity.
+/// Prevents signaling or renicing a different process if the kernel recycled the PID.
+pub fn verify_pid_stat_identity(stat_text: Option<str>, expected_start_time: u64) -> PidIdentityCheck {
+    match stat_text {
+        .None => .Exited
+        .Some(txt) => {
+            if expected_start_time == 0 { return .Unverified }
+            match parse_proc_pid_stat(txt) {
+                .Some((_, _, _, _, _, _, actual)) => {
+                    if actual == expected_start_time {
+                        .Match
+                    } else {
+                        .Recycled { actual_start_time: actual }
+                    }
+                }
+                .None => .Exited
+            }
+        }
+    }
+}
+
+priv fn check_live_pid_identity(pid: u64, expected_start_time: u64) -> PidIdentityCheck needs { std.sys.Fs } {
+    let stat_opt = read_file_trimmed("/proc/$pid/stat")
+    verify_pid_stat_identity(stat_opt, expected_start_time)
+}
+
+pub fn pid_identity_abort_result(
+    pid: u64,
+    expected_start_time: u64,
+    name: str,
+    check: PidIdentityCheck,
+) -> Option<ControlResult> {
+    match check {
+        .Exited => .Some(ControlResult {
+            ok: false
+            title: "Process already exited: $name"
+            detail: "PID $pid is no longer running; action aborted."
+        })
+        .Recycled { actual_start_time } => .Some(ControlResult {
+            ok: false
+            title: "PID recycled — action aborted"
+            detail: "PID $pid now belongs to another process (start $actual_start_time != $expected_start_time)."
+        })
+        .Match | .Unverified => .None
+    }
+}
+
 pub fn signal_flag(sig: ProcessSignal) -> str {
     match sig {
         .Terminate => "TERM"
@@ -41,7 +96,16 @@ pub fn is_system_critical(pid: u64, user: str, name: str) -> bool {
     low == "Hyprland" || low == "systemd" || low == "omarchy-shell" || low == "quickshell" || low == "Xwayland" || low == "dbus-daemon"
 }
 
-pub fn send_process_signal(pid: u64, name: str, sig: ProcessSignal) -> ControlResult needs { std.sys.Process } {
+pub fn send_process_signal(
+    pid: u64,
+    start_time: u64,
+    name: str,
+    sig: ProcessSignal,
+) -> ControlResult needs { std.sys.Fs, std.sys.Process } {
+    let identity = check_live_pid_identity(pid, start_time)
+    if pid_identity_abort_result(pid, start_time, name, identity) is .Some(abort_res) {
+        return abort_res
+    }
     let cmd = std.sys.command("kill")
     cmd.args = ["-s", signal_flag(sig), "$pid"]
     cmd.timeout_ns = 3000000000
@@ -79,7 +143,16 @@ pub fn nice_description(ni: i32) -> str {
     "$signed · Background"
 }
 
-pub fn set_process_priority(pid: u64, name: str, nice: i32) -> ControlResult needs { std.sys.Process } {
+pub fn set_process_priority(
+    pid: u64,
+    start_time: u64,
+    name: str,
+    nice: i32,
+) -> ControlResult needs { std.sys.Fs, std.sys.Process } {
+    let identity = check_live_pid_identity(pid, start_time)
+    if pid_identity_abort_result(pid, start_time, name, identity) is .Some(abort_res) {
+        return abort_res
+    }
     let clamped = clamp_nice(nice)
     let cmd = std.sys.command("renice")
     cmd.args = ["-n", "$clamped", "-p", "$pid"]

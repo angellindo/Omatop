@@ -49,6 +49,7 @@ pub struct TableConfigs {
 pub struct AppConfig {
     pub theme: ThemeChoice = .OmarchySync
     pub refresh_ms: u64 = 2000
+    pub self_monitor: bool = false
     pub tables: TableConfigs
 }
 
@@ -106,6 +107,7 @@ pub fn table_col_specs(id: TableId) -> Vec<ColSpec> {
             ColSpec { id: "state", label: "State", default_visible: true, compact_visible: false, required: false, default_width: 88.0, min_width: 64.0, max_width: 160.0, flex: 0.0 },
             ColSpec { id: "cpu", label: "CPU %", default_visible: true, compact_visible: true, required: false, default_width: 72.0, min_width: 54.0, max_width: 160.0, flex: 0.0 },
             ColSpec { id: "ram", label: "RAM", default_visible: true, compact_visible: true, required: false, default_width: 86.0, min_width: 64.0, max_width: 170.0, flex: 0.0 },
+            ColSpec { id: "energy", label: "Energy", default_visible: false, compact_visible: false, required: false, default_width: 84.0, min_width: 68.0, max_width: 170.0, flex: 0.0 },
             ColSpec { id: "virt", label: "VIRT", default_visible: false, compact_visible: false, required: false, default_width: 74.0, min_width: 56.0, max_width: 160.0, flex: 0.0 },
             ColSpec { id: "nice", label: "NI", default_visible: true, compact_visible: false, required: false, default_width: 46.0, min_width: 38.0, max_width: 100.0, flex: 0.0 }
         ]
@@ -125,6 +127,7 @@ pub fn table_col_specs(id: TableId) -> Vec<ColSpec> {
             ColSpec { id: "state", label: "State", default_visible: true, compact_visible: false, required: false, default_width: 84.0, min_width: 64.0, max_width: 160.0, flex: 0.0 },
             ColSpec { id: "cpu", label: "CPU %", default_visible: true, compact_visible: true, required: false, default_width: 68.0, min_width: 54.0, max_width: 160.0, flex: 0.0 },
             ColSpec { id: "ram", label: "RAM", default_visible: true, compact_visible: true, required: false, default_width: 78.0, min_width: 64.0, max_width: 170.0, flex: 0.0 },
+            ColSpec { id: "energy", label: "Energy", default_visible: false, compact_visible: false, required: false, default_width: 84.0, min_width: 68.0, max_width: 170.0, flex: 0.0 },
             ColSpec { id: "virt", label: "VIRT", default_visible: true, compact_visible: false, required: false, default_width: 72.0, min_width: 56.0, max_width: 160.0, flex: 0.0 },
             ColSpec { id: "nice", label: "NI", default_visible: true, compact_visible: false, required: false, default_width: 42.0, min_width: 36.0, max_width: 100.0, flex: 0.0 }
         ]
@@ -194,6 +197,7 @@ pub fn default_app_config() -> AppConfig {
     AppConfig {
         theme: .OmarchySync
         refresh_ms: 2000
+        self_monitor: false
         tables: default_table_configs()
     }
 }
@@ -274,23 +278,60 @@ pub fn apply_table_preset(mut tc: TableConfigs, id: TableId, preset: TablePreset
     set_table_pref(mut tc, id, move pref)
 }
 
-/// Build the exact visible column IDs and matching `ui.GridTrack` array (plus trailing action column).
-/// Both table headers and virtualized body rows call this function so column alignment never drifts.
-pub fn build_table_tracks(
+pub struct TableLayout {
+    pub cols: Vec<str>
+    pub tracks: Vec<ui.GridTrack>
+    pub content_w: f32
+    pub max_scroll_x: f32
+}
+
+/// Compute column tracks AND horizontal scroll geometry for a table inside `view_w`.
+/// - When all visible columns fit within `view_w`, flex columns remain `.Fr` so they expand naturally (`max_scroll_x == 0`).
+/// - When resized or enabled columns exceed `view_w`, flex columns lock at `min_width` (never collapsing to 0pt)
+///   and `content_w` expands to the exact sum so the user can pan horizontally to reveal off-screen columns.
+pub fn build_table_layout(
     id: TableId,
     pref: TablePref,
+    view_w: f32,
+    gap: f32,
     action_w: f32,
-) -> (Vec<str>, Vec<ui.GridTrack>) {
+) -> TableLayout {
+    let specs = table_col_specs(id)
+    let visible_cnt: u64 = 0
+    let sum_min: f32 = action_w
+    for sp in specs {
+        if !sp.required && !pref.visible.contains(sp.id) { continue }
+        visible_cnt += 1
+        if col_custom_width(pref, sp.id) is .Some(w) {
+            sum_min += std.f32.clamp(w, sp.min_width, sp.max_width)
+        } else if sp.flex > 0.0 {
+            sum_min += sp.min_width
+        } else {
+            sum_min += sp.default_width
+        }
+    }
+    let track_cnt = visible_cnt + (if action_w > 0.0 { 1u64 } else { 0u64 })
+    let gaps_w = if track_cnt > 1 { (track_cnt - 1).to_f32() * gap } else { 0.0 }
+    // Grid rows use `pad: ui.Insets { left: 10.0, right: 14.0 }` -> 24pt horizontal padding
+    let min_total_w = 24.0 + gaps_w + sum_min
+    let safe_vw = std.f32.max(200.0, view_w)
+    let overflows = min_total_w > safe_vw + 0.5
+    let content_w = if overflows { min_total_w } else { safe_vw }
+    let max_scroll_x = if overflows { min_total_w - safe_vw } else { 0.0 }
+
     let cols: Vec<str> = []
     let tracks: Vec<ui.GridTrack> = []
-    for sp in table_col_specs(id) {
+    for sp in specs {
         if !sp.required && !pref.visible.contains(sp.id) { continue }
         cols.push(sp.id.clone())
-        let custom = col_custom_width(pref, sp.id)
-        if custom is .Some(w) {
+        if col_custom_width(pref, sp.id) is .Some(w) {
             tracks.push(ui.GridTrack.Fixed { pt: std.f32.clamp(w, sp.min_width, sp.max_width) })
         } else if sp.flex > 0.0 {
-            tracks.push(ui.GridTrack.Fr { n: sp.flex })
+            if overflows {
+                tracks.push(ui.GridTrack.Fixed { pt: sp.min_width })
+            } else {
+                tracks.push(ui.GridTrack.Fr { n: sp.flex })
+            }
         } else {
             tracks.push(ui.GridTrack.Fixed { pt: sp.default_width })
         }
@@ -298,7 +339,7 @@ pub fn build_table_tracks(
     if action_w > 0.0 {
         tracks.push(ui.GridTrack.Fixed { pt: action_w })
     }
-    (cols, tracks)
+    TableLayout { cols, tracks, content_w, max_scroll_x }
 }
 
 /// Estimate the rendered width of a column (used as base width when dragging a flex column).
@@ -363,6 +404,8 @@ pub fn serialize_app_config(cfg: AppConfig) -> str {
     let out = "# OmaTop configuration — automatically saved when preferences change.\n\n[general]\n"
     out.push("theme = \"${theme_to_key(cfg.theme)}\"\n")
     out.push("refresh_ms = ${cfg.refresh_ms}\n")
+    let sm_val = if cfg.self_monitor { "true" } else { "false" }
+    out.push("self_monitor = $sm_val\n")
 
     let all_ids: [TableId; 6] = [.Apps, .Tree, .Pids, .Disk, .Network, .Connections]
     for tid in all_ids {
@@ -447,6 +490,9 @@ pub fn parse_app_config(text: str) -> AppConfig {
             if ms == 1000 || ms == 2000 || ms == 5000 {
                 cfg.refresh_ms = ms.to_u64()
             }
+        }
+        if gen.get_bool("self_monitor") is .Some(sm) {
+            cfg.self_monitor = sm
         }
     }
 

@@ -21,17 +21,33 @@ pub fn split_ws(line: str) -> Vec<str> {
 }
 
 pub fn parse_u64_opt(s: str) -> Option<u64> {
-    let out: Option<u64> = try std.num.parse_u64(s.trim())
+    let out: Option<u64> = try std.num.parse_u64(std.text.trim_view(s))
     out
 }
 
 pub fn parse_i64_opt(s: str) -> Option<i64> {
-    let out: Option<i64> = try std.num.parse_i64(s.trim())
+    let out: Option<i64> = try std.num.parse_i64(std.text.trim_view(s))
     out
 }
 
 pub fn parse_f64_opt(s: str) -> Option<f64> {
-    let out: Option<f64> = try std.num.parse_f64(s.trim())
+    let out: Option<f64> = try std.num.parse_f64(std.text.trim_view(s))
+    out
+}
+
+/// Zero-allocation parser for the first whitespace-delimited `u64` token starting at `offset` in `line`.
+pub fn parse_first_u64_after(line: str, offset: u64) -> Option<u64> {
+    let n = line.len()
+    let i = offset
+    while i < n && (line.byte(i) == 32 || line.byte(i) == 9 || line.byte(i) == 13 || line.byte(i) == 10) {
+        i += 1
+    }
+    let start = i
+    while i < n && line.byte(i) != 32 && line.byte(i) != 9 && line.byte(i) != 13 && line.byte(i) != 10 {
+        i += 1
+    }
+    if i <= start { return .None }
+    let out: Option<u64> = try std.num.parse_u64(line[start..i])
     out
 }
 

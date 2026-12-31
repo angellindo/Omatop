@@ -1,0 +1,34 @@
+/// Co-located unit tests for `Reading<T>`, boottime uptime parsing, and gap detection.
+namespace omatop
+
+test "Reading<T> distinguishes measured zeros from unavailable, denied, and suspended" {
+    let zero: Reading<f64> = .Measured(0.0)
+    let unavail: Reading<f64> = .Unavailable
+    let denied: Reading<f64> = .Denied
+    let susp: Reading<f64> = .Suspended
+
+    assert(reading_is_measured(zero))
+    assert(reading_value(zero) == .Some(0.0))
+    assert(!reading_is_measured(unavail))
+    assert(reading_value(unavail).is_none())
+    assert(!reading_is_measured(denied))
+    assert(reading_value(denied).is_none())
+    assert(!reading_is_measured(susp))
+    assert(reading_value(susp).is_none())
+}
+
+test "parse_uptime_ms and is_sample_gap detect suspend/stall gaps accurately" {
+    assert(parse_uptime_ms("15720.42 98210.11\n") == .Some(15720420))
+    assert(parse_uptime_ms("") == .None)
+
+    // With 2000ms refresh, threshold is > 5000ms (2.5x)
+    assert(!is_sample_gap(10000, 12000, 2000))
+    assert(!is_sample_gap(10000, 15000, 2000))
+    assert(is_sample_gap(10000, 15001, 2000))
+    // 4-minute suspend jump
+    assert(is_sample_gap(10000, 250000, 2000))
+    // Non-increasing or zero previous timestamp never emits a spurious gap
+    assert(!is_sample_gap(0, 15000, 2000))
+    assert(!is_sample_gap(15000, 15000, 2000))
+    assert(!is_sample_gap(15000, 12000, 2000))
+}

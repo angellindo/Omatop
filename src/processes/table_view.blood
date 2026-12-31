@@ -102,6 +102,7 @@ priv fn draw_proc_header_col(
         "state" => ("State", .ColState, false, .State)
         "cpu" => ("CPU %", .ColCpu, true, .Cpu)
         "ram" => ("RAM", .ColRes, true, .Ram)
+        "energy" => ("Energy", .ColEnergy, true, .Energy)
         "virt" => ("VIRT", .ColVirt, true, .Virt)
         "nice" => ("NI", .ColNice, true, .Nice)
         _ => (cid.clone(), .ProcTitle, false, .Name)
@@ -126,20 +127,30 @@ priv fn draw_proc_header_col(
     )
 }
 
-priv fn draw_table_header_row(s: Model, mut v: ui.View<Msg>, tid: TableId, table_w: f32, t: hero.theme.Theme) {
+priv fn draw_table_header_row(
+    s: Model,
+    mut v: ui.View<Msg>,
+    tid: TableId,
+    pref: TablePref,
+    cols: [str],
+    tracks: [ui.GridTrack],
+    table_w: f32,
+    cur_hx: f32,
+    max_hx: f32,
+    t: hero.theme.Theme,
+) {
     let head_st = ui.Style {
         bg: .Some(hero.ink(t.surface))
         border: .Some(hero.ink(t.border))
         border_w: 1.0
     }
-    let pref = get_table_pref(s.table_configs, tid)
-    let (cols, tracks) = build_table_tracks(tid, pref, 36.0)
-    v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 14.0, bottom: 6.0 }, style: v.style(head_st) }, tracks.view_of()) { mut v =>
+    v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 14.0, bottom: 6.0 }, style: v.style(head_st) }, tracks) { mut v =>
         for cid in cols {
             draw_proc_header_col(s, mut v, tid, pref, cid, table_w, t)
         }
         v.spacer("h_act", .Fill, .Hug)
     }
+    v.on_input { move e => table_header_wheel_input(e, tid, cur_hx, max_hx) }
 }
 
 pub fn row_surface_style(t: hero.theme.Theme, selected: bool) -> ui.Style {
@@ -152,14 +163,59 @@ pub fn row_surface_style(t: hero.theme.Theme, selected: bool) -> ui.Style {
     }
 }
 
-priv fn filtered_sorted_list(raw: [ProcEntry], s: Model) -> Vec<ProcEntry> {
-    let out: Vec<ProcEntry> = []
-    for p in raw {
-        if proc_matches_filter(p, s.proc_filter) && proc_matches_query(p, s.search_query) {
-            out.push(p.clone())
+priv fn self_row_surface_style(t: hero.theme.Theme, selected: bool) -> ui.Style {
+    let bg_col = if selected { rgba_with_alpha(t.accent, 0.18) } else { rgba_with_alpha(t.accent, 0.11) }
+    ui.Style {
+        bg: .Some(hero.ink(bg_col))
+        hover_bg: .Some(hero.ink(rgba_with_alpha(t.accent, 0.17)))
+        border: .Some(hero.ink(rgba_with_alpha(t.accent, 0.42)))
+        border_w: 1.0
+    }
+}
+
+priv fn resolve_self_app_key(snap: SystemSnapshot) -> str {
+    let self_pid = snap.self_metrics.pid
+    if self_pid == 0 { return "" }
+    for p in snap.procs {
+        if p.pid == self_pid {
+            return if p.cgroup_app.is_empty() { p.name.clone() } else { p.cgroup_app.clone() }
         }
     }
-    sort_procs(mut out, s.proc_sort)
+    ""
+}
+
+priv fn is_self_proc_row(p: ProcEntry, is_app_mode: bool, self_pid: u64, self_app_key: str) -> bool {
+    if self_pid == 0 { return false }
+    if p.pid == self_pid { return true }
+    if is_app_mode && !self_app_key.is_empty() {
+        return p.cgroup_app == self_app_key || p.name == self_app_key
+    }
+    false
+}
+
+/// Build filtered and sorted indices into `raw` without cloning `ProcEntry` structs.
+pub fn build_proc_indices(
+    raw: [ProcEntry],
+    filter: ProcKindFilter,
+    query: str,
+    sort: ProcSort,
+) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for idx in 0..raw.len() {
+        let p = raw[idx]
+        if proc_matches_filter(p, filter) && proc_matches_query(p, query) {
+            out.push(idx)
+        }
+    }
+    out.sort_by { ia, ib =>
+        if proc_comes_before(raw[ia], raw[ib], sort) {
+            .Less
+        } else if proc_comes_before(raw[ib], raw[ia], sort) {
+            .Greater
+        } else {
+            .Equal
+        }
+    }
     out
 }
 
@@ -167,10 +223,10 @@ pub fn flat_list_at(total: u64, raw_offset: f32, view_h: f32) -> (ui.ListAt, f32
     let stride = table_row_stride()
     let max_off = std.f32.max(0.0, total.to_f32() * stride - view_h)
     let offset = std.f32.clamp(raw_offset, 0.0, max_off)
-    let visible = (view_h / stride).to_u64() + 2
+    let visible = (view_h / stride).to_u64() + 4
     let anchor = std.num.min(total, (offset / stride).to_u64())
     let first = if anchor > 0 { anchor - 1 } else { 0 }
-    let end = std.num.min(total, anchor + visible + 1)
+    let end = std.num.min(total, anchor + visible + 2)
     let at = ui.ListAt {
         first
         end
@@ -206,22 +262,29 @@ pub fn draw_empty_procs(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme) {
     }
 }
 
+priv struct FlatRowContext {
+    pub is_app_mode: bool
+    pub mem_tot_mb: f64
+    pub total_energy_impact: f64
+    pub max_energy_impact: f64
+    pub total_watts: Option<f64>
+    pub cpu_bar_col: hero.core.RgbaColor
+    pub ram_bar_col: hero.core.RgbaColor
+}
+
 priv fn draw_proc_flat_cell(
     mut v: ui.View<Msg>,
     cid: str,
     p: ProcEntry,
-    is_app_mode: bool,
-    cpu_frac: f32,
-    ram_frac: f32,
-    cpu_bar_col: hero.core.RgbaColor,
-    ram_bar_col: hero.core.RgbaColor,
+    is_self_row: bool,
+    ctx: FlatRowContext,
     t: hero.theme.Theme,
 ) {
     let ni_s = if p.nice > 0 { "+${p.nice}" } else { "${p.nice}" }
     match cid {
         "name" => {
-            let count_tag = if is_app_mode && p.proc_count > 1 { " (${p.proc_count})" } else { "" }
-            let inspect_msg: Msg = if is_app_mode {
+            let count_tag = if ctx.is_app_mode && p.proc_count > 1 { " (${p.proc_count})" } else { "" }
+            let inspect_msg: Msg = if ctx.is_app_mode {
                 .InspectApp { pid: p.pid, app: p.cgroup_app.clone() }
             } else {
                 .InspectPid { pid: p.pid }
@@ -230,6 +293,9 @@ priv fn draw_proc_flat_cell(
                 hero.link(mut v, "nm", p.name, .Default, false, t, inspect_msg)
                 if !count_tag.is_empty() {
                     hero.text(mut v, "cnt", count_tag, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                }
+                if is_self_row {
+                    hero.chip(mut v, "self_tag", "This app", t, hero.Chip { color: .Accent, size: .Sm })
                 }
             }
         }
@@ -241,13 +307,28 @@ priv fn draw_proc_flat_cell(
         }
         "state" => draw_state_cell(mut v, p.state, t)
         "cpu" => {
+            let cpu_frac = (p.cpu_pct / 100.0).to_f32()
             v.row("cc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
-                num_with_bar(mut v, "cpu", "${fmt_f1(p.cpu_pct)}%", cpu_frac, cpu_bar_col, t)
+                num_with_bar(mut v, "cpu", "${fmt_f1(p.cpu_pct)}%", cpu_frac, ctx.cpu_bar_col, t)
             }
         }
         "ram" => {
+            let ram_frac = (p.res_mb / ctx.mem_tot_mb).to_f32()
             v.row("rc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
-                num_with_bar(mut v, "ram", fmt_mb(p.res_mb), ram_frac, ram_bar_col, t)
+                num_with_bar(mut v, "ram", fmt_mb(p.res_mb), ram_frac, ctx.ram_bar_col, t)
+            }
+        }
+        "energy" => {
+            v.row("ec", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                if !p.energy_readable || p.energy_impact < 0.1 {
+                    tabular_num(mut v, "en", "—", true, t)
+                } else {
+                    let val_txt = format_energy_impact_value(p.energy_impact, ctx.total_energy_impact, ctx.total_watts)
+                    let energy_frac = (p.energy_impact / ctx.max_energy_impact).to_f32()
+                    let tier = classify_energy_tier(p.energy_impact)
+                    let energy_bar_col = rgba_with_alpha(tone_rgba(t, energy_tier_color(tier)), 0.22)
+                    num_with_bar(mut v, "en", val_txt, energy_frac, energy_bar_col, t)
+                }
             }
         }
         "virt" => {
@@ -268,59 +349,82 @@ priv fn draw_virtual_flat_rows(
     s: Model,
     mut v: ui.View<Msg>,
     tid: TableId,
-    items: [ProcEntry],
-    scroll_off: f32,
-    list_h: f32,
+    pref: TablePref,
+    cols: [str],
+    tracks: [ui.GridTrack],
+    src: [ProcEntry],
+    indices: [u64],
+    at: ui.ListAt,
+    cur_off: f32,
+    max_off: f32,
+    cur_hx: f32,
+    max_hx: f32,
     t: hero.theme.Theme,
 ) {
-    let total = items.len()
+    let total = indices.len()
     if total == 0 {
         draw_empty_procs(s, mut v, t)
         return
     }
     let is_app_mode = tid == .Apps
     let stride = table_row_stride()
-    let (at, max_off) = flat_list_at(total, scroll_off, list_h)
-    let cur_off = std.f32.clamp(scroll_off, 0.0, max_off)
     let mem_tot_mb = std.f64.max(1024.0, s.snapshot.mem.total_kb.to_f64() / 1024.0)
-    let cpu_bar_col = rgba_with_alpha(t.accent, 0.22)
-    let ram_bar_col = rgba_with_alpha(t.success, 0.20)
     let list_st = ui.Style { clip_children: true }
-    let pref = get_table_pref(s.table_configs, tid)
-    let (cols, tracks) = build_table_tracks(tid, pref, 36.0)
+    let show_energy = col_is_visible(pref, "energy")
+    let total_energy_impact = if show_energy {
+        sum_measurable_energy_impact(src)
+    } else {
+        0.0
+    }
+    let max_energy_impact = 1.0
+    if show_energy {
+        for idx in indices {
+            let p = src[idx]
+            if p.energy_readable && p.energy_impact > max_energy_impact {
+                max_energy_impact = p.energy_impact
+            }
+        }
+    }
+    let row_ctx = FlatRowContext {
+        is_app_mode
+        mem_tot_mb
+        total_energy_impact
+        max_energy_impact
+        total_watts: s.snapshot.power.total_watts
+        cpu_bar_col: rgba_with_alpha(t.accent, 0.22)
+        ram_bar_col: rgba_with_alpha(t.success, 0.20)
+    }
     let vp_key = if is_app_mode { "apps_vp" } else { "pids_vp" }
     let list_key = if is_app_mode { "apps_list" } else { "pids_list" }
-    let sb_key = if is_app_mode { "apps_sb" } else { "pids_sb" }
+    let self_pid = if s.self_monitor { s.snapshot.self_metrics.pid } else { 0 }
+    let self_app_key = if s.self_monitor && is_app_mode && self_pid > 0 {
+        resolve_self_app_key(s.snapshot)
+    } else {
+        ""
+    }
 
-    v.stack(vp_key, ui.Box { w: .Fill, h: .Fixed(list_h) }) { mut v =>
-        v.list(list_key, ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
+    v.stack(vp_key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.list(list_key, ui.Box { w: .Fill, h: .Fill, style: v.style(list_st) }, at) { mut v =>
             for i in at.first..at.end {
-                let p = items[i]
+                let p = src[indices[i]]
                 let selected = s.selected_pid == p.pid
-                let st = row_surface_style(t, selected)
-                let cpu_frac = (p.cpu_pct / 100.0).to_f32()
-                let ram_frac = (p.res_mb / mem_tot_mb).to_f32()
+                let is_self_row = is_self_proc_row(p, is_app_mode, self_pid, self_app_key)
+                let st = if is_self_row { self_row_surface_style(t, selected) } else { row_surface_style(t, selected) }
 
                 v.col_ix(p.pid, ui.Box { w: .Fill, h: .Fixed(stride), style: v.style(st) }) { mut v =>
-                    v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tracks.view_of()) { mut v =>
+                    v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tracks) { mut v =>
                         for cid in cols {
-                            draw_proc_flat_cell(mut v, cid, p, is_app_mode, cpu_frac, ram_frac, cpu_bar_col, ram_bar_col, t)
+                            draw_proc_flat_cell(mut v, cid, p, is_self_row, row_ctx, t)
                         }
                         draw_row_menu_trigger(s, mut v, p.pid, t)
                     }
                 }
                 v.on_input { move e =>
-                    if e.kind is .Wheel { dy, .. } {
-                        let next = std.f32.clamp(cur_off + dy, 0.0, max_off)
-                        if next != cur_off {
-                            .Send(if is_app_mode { .ScrollApps { offset: next } } else { .ScrollPids { offset: next } })
-                        } else { .Pass }
-                    } else { .Pass }
+                    table_wheel_input(e, tid, cur_off, max_off, cur_hx, max_hx) { next =>
+                        if is_app_mode { .ScrollApps { offset: next } } else { .ScrollPids { offset: next } }
+                    }
                 }
             }
-        }
-        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fixed(list_h), justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-            draw_list_scrollbar(mut v, sb_key, cur_off, max_off, list_h, t)
         }
     }
 }
@@ -429,28 +533,31 @@ pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>, full_height: bool) {
         hero.Item { key: "pids", label: "PIDs" }
     ]
     let active_tid = proc_table_id(s.proc_tab)
-    let table_w = std.f32.max(400.0, v.width() - 48.0)
-    let wide_bar = v.width() >= 880.0
+    let table_w = std.f32.max(320.0, if v.width() >= 1400.0 { v.width() - 636.0 } else { v.width() - 48.0 })
+    let wide_bar = table_w >= 830.0
     let has_filter = s.proc_filter != .All || !s.search_query.trim().is_empty()
 
-    let apps_items = if s.proc_tab == .Apps { filtered_sorted_list(s.snapshot.apps.view_of(), s) } else { [] }
-    let pids_items = if s.proc_tab == .Pids { filtered_sorted_list(s.snapshot.procs.view_of(), s) } else { [] }
     let (shown_cnt, total_cnt): (u64, u64) = match s.proc_tab {
-        .Apps => (apps_items.len(), s.snapshot.apps.len())
-        .Pids => (pids_items.len(), s.snapshot.procs.len())
+        .Apps => (s.cached_apps_idx.len(), s.snapshot.apps.len())
+        .Pids => (s.cached_pids_idx.len(), s.snapshot.procs.len())
         .Tree => (s.snapshot.procs.len(), s.snapshot.procs.len())
     }
     let count_lbl = if shown_cnt == total_cnt { "$total_cnt" } else { "$shown_cnt of $total_cnt" }
 
-    // Adaptive full-height list viewport based on actual window height
-    let chrome_h: f32 = if wide_bar { 154.0 } else { 196.0 }
+    let pref = get_table_pref(s.table_configs, active_tid)
+    let tbl = build_table_layout(active_tid, pref, table_w, 6.0, 36.0)
+    let cur_hx = std.f32.clamp(get_table_scroll_x(s, active_tid), 0.0, tbl.max_scroll_x)
+    let hbar_h: f32 = if tbl.max_scroll_x > 0.5 { 14.0 } else { 0.0 }
+
+    // Adaptive list viewport height (matches flex `h: .Fill` inside `fill_card`)
+    let chrome_h: f32 = (if wide_bar { 202.0 } else { 242.0 }) + hbar_h
     let list_h = if full_height {
-        std.f32.max(240.0, v.height() - chrome_h)
+        std.f32.max(120.0, v.height() - chrome_h)
     } else {
         360.0
     }
 
-    hero.card(mut v, "proc_card", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
+    fill_card(mut v, "proc_card", t, 12.0, 10.0) { mut v =>
         if wide_bar {
             v.row("proc_toolbar", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                 tip_text_label(s, mut v, "proc_t", "Processes", .ProcTitle, t, true)
@@ -505,13 +612,36 @@ pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>, full_height: bool) {
             radius: t.radius
             clip_children: true
         }
-        v.col("proc_frame", ui.Box { w: .Fill, style: v.style(frame_st) }) { mut v =>
-            draw_table_header_row(s, mut v, active_tid, table_w, t)
-            match s.proc_tab {
-                .Tree => draw_virtual_tree_rows(s, mut v, list_h, t)
-                .Apps => draw_virtual_flat_rows(s, mut v, .Apps, apps_items.view_of(), s.apps_scroll, list_h, t)
-                .Pids => draw_virtual_flat_rows(s, mut v, .Pids, pids_items.view_of(), s.pids_scroll, list_h, t)
+        let (at, cur_off, max_off, sb_key): (ui.ListAt, f32, f32, str) = match s.proc_tab {
+            .Tree => {
+                let (t_at, t_max) = tree_list_at(s.cached_tree_rows.len(), s.tree_scroll, list_h)
+                (t_at, std.f32.clamp(s.tree_scroll, 0.0, t_max), t_max, "tree_sb")
             }
+            .Apps => {
+                let (a_at, a_max) = flat_list_at(s.cached_apps_idx.len(), s.apps_scroll, list_h)
+                (a_at, std.f32.clamp(s.apps_scroll, 0.0, a_max), a_max, "apps_sb")
+            }
+            .Pids => {
+                let (p_at, p_max) = flat_list_at(s.cached_pids_idx.len(), s.pids_scroll, list_h)
+                (p_at, std.f32.clamp(s.pids_scroll, 0.0, p_max), p_max, "pids_sb")
+            }
+        }
+        v.col("proc_frame", ui.Box { w: .Fill, h: .Fill, style: v.style(frame_st) }) { mut v =>
+            v.stack("proc_vp_outer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                draw_hscroll_viewport(mut v, "hclip", tbl.content_w, table_w, cur_hx) { mut v =>
+                    draw_table_header_row(s, mut v, active_tid, pref, tbl.cols.view_of(), tbl.tracks.view_of(), table_w, cur_hx, tbl.max_scroll_x, t)
+                    match s.proc_tab {
+                        .Tree => draw_virtual_tree_rows(s, mut v, tbl.cols.view_of(), tbl.tracks.view_of(), at, cur_off, max_off, cur_hx, tbl.max_scroll_x, t)
+                        .Apps => draw_virtual_flat_rows(s, mut v, .Apps, pref, tbl.cols.view_of(), tbl.tracks.view_of(), s.snapshot.apps.view_of(), s.cached_apps_idx.view_of(), at, cur_off, max_off, cur_hx, tbl.max_scroll_x, t)
+                        .Pids => draw_virtual_flat_rows(s, mut v, .Pids, pref, tbl.cols.view_of(), tbl.tracks.view_of(), s.snapshot.procs.view_of(), s.cached_pids_idx.view_of(), at, cur_off, max_off, cur_hx, tbl.max_scroll_x, t)
+                    }
+                }
+                let sb_st = ui.Style { clip_children: true }
+                v.col("sb_overlay", ui.Box { w: .Fill, h: .Fill, align: .End, pad: ui.Insets { top: 30.0, right: 2.0, left: 0.0, bottom: 0.0 }, style: v.style(sb_st) }) { mut v =>
+                    draw_list_scrollbar(mut v, sb_key, cur_off, max_off, list_h, t)
+                }
+            }
+            draw_hscroll_bar(s, mut v, active_tid, cur_hx, tbl.max_scroll_x, table_w, t)
         }
     }
 }

@@ -1,13 +1,24 @@
 /// Top-level telemetry coordinator composing all domain collectors into one `SystemSnapshot`.
 namespace omatop
 
+@derive(Copy, Show)
+pub struct SelfMetrics {
+    pub pid: u64 = 0
+    pub cpu_pct: f64 = 0.0
+    pub rss_mb: f64 = 0.0
+    pub poll_ms: f64 = 0.0
+}
+
 pub struct SystemSnapshot {
     pub hostname: str = "omarchy"
     pub uptime_secs: u64 = 0
+    pub sampled_at_ms: u64 = 0
+    pub sys_info: SystemInfo = SystemInfo {}
     pub cpu: CpuSnapshot = CpuSnapshot {}
     pub mem: MemorySnapshot = MemorySnapshot {}
     pub gpus: Vec<GpuInfo> = []
     pub disks: Vec<DiskInfo> = []
+    pub mounts: Vec<MountInfo> = []
     pub nets: Vec<NetInfo> = []
     pub fans: Vec<FanSensor> = []
     pub temps: Vec<TempSensor> = []
@@ -16,15 +27,52 @@ pub struct SystemSnapshot {
     pub apps: Vec<ProcEntry> = []
     pub net_conns: Vec<NetConnEntry> = []
     pub ss_available: bool = true
+    pub services: Vec<ServiceEntry> = []
+    pub startup_apps: Vec<StartupEntry> = []
+    pub self_metrics: SelfMetrics = SelfMetrics {}
 }
 
 pub struct TelemetryCollector {
     priv cpu: CpuTracker = CpuTracker {}
     priv hw: HardwareTracker = HardwareTracker {}
+    priv hwmon: HwmonTracker = HwmonTracker {}
     priv power: PowerTracker = PowerTracker {}
     priv procs: ProcTracker = ProcTracker {}
+    priv scratch: FileScratch = FileScratch {}
     priv hostname_cache: str = ""
-    priv last_poll_ns: u64 = 0
+    priv sys_info_loaded: bool = false
+    priv sys_info_cache: SystemInfo = SystemInfo {}
+    priv last_poll_ms: u64 = 0
+    priv self_pid: u64 = 0
+    priv self_uid: Option<u64> = .None
+}
+
+/// Extract OmaTop's own PID from Linux `/proc/self/stat` (first whitespace-separated token).
+pub fn parse_self_pid_from_stat(stat_text: str) -> Option<u64> {
+    let parts = split_ws(stat_text)
+    if parts.is_empty() { return .None }
+    match parse_u64_opt(parts[0]) {
+        .Some(pid) => if pid > 0 { .Some(pid) } else { .None }
+        .None => .None
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub struct PollScope {
+    pub include_net_sockets: bool = false
+    pub force_upower_refresh: bool = false
+    pub include_all_sensors: bool = false
+}
+
+/// Pure lazy-polling scope: runs `ss` only while viewing `Network` or inspecting `ProcDrawer`,
+/// forces an immediate `upower -d` refresh when opening `BatteryDrawer`, and refreshes all slow
+/// SMC sensors immediately when `SensorsDrawer` is open.
+pub fn compute_poll_scope(main_view: MainView, overlay: OverlayKind, force_upower: bool) -> PollScope {
+    PollScope {
+        include_net_sockets: main_view == .Network || overlay == .ProcDrawer
+        force_upower_refresh: force_upower
+        include_all_sensors: overlay == .SensorsDrawer
+    }
 }
 
 pub fn TelemetryCollector.new() -> TelemetryCollector {
@@ -32,57 +80,120 @@ pub fn TelemetryCollector.new() -> TelemetryCollector {
 }
 
 /// Collect a complete live Linux snapshot across every hardware and process slice.
-pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot needs { std.sys.Fs, std.sys.Process } {
-    let now_ns = std.perf.now_ns()
-    let dt_sec = if tc.last_poll_ns > 0 && now_ns > tc.last_poll_ns {
-        (now_ns - tc.last_poll_ns).to_f64() / 1000000000.0
+pub fn TelemetryCollector.sample(mut tc: TelemetryCollector, scope: PollScope) -> SystemSnapshot needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let sample_start_ns = std.perf.now_ns()
+    let uptime_raw = read_file_scratch(mut tc.scratch, "/proc/uptime")
+    let fallback_ms = sample_start_ns / 1000000
+    let sampled_at_ms = match uptime_raw {
+        .Some(up) => parse_uptime_ms(up) ?? fallback_ms
+        .None => fallback_ms
+    }
+    let dt_sec = if tc.last_poll_ms > 0 && sampled_at_ms > tc.last_poll_ms {
+        (sampled_at_ms - tc.last_poll_ms).to_f64() / 1000.0
     } else {
         1.0
     }
-    tc.last_poll_ns = now_ns
+    tc.last_poll_ms = sampled_at_ms
 
     if tc.hostname_cache.is_empty() {
-        tc.hostname_cache = read_file_trimmed("/etc/hostname") ?? "omarchy"
+        tc.hostname_cache = read_file_scratch(mut tc.scratch, "/etc/hostname") ?? "omarchy"
+    }
+    if !tc.sys_info_loaded {
+        tc.sys_info_cache = collect_system_info()
+        tc.sys_info_loaded = true
+    }
+    if tc.self_pid == 0 {
+        if read_file_scratch(mut tc.scratch, "/proc/self/stat") is .Some(self_stat) {
+            if parse_self_pid_from_stat(self_stat) is .Some(pid) {
+                tc.self_pid = pid
+            }
+        }
+    }
+    if tc.self_uid.is_none() {
+        if read_file_scratch(mut tc.scratch, "/proc/self/status") is .Some(self_st) {
+            tc.self_uid = parse_proc_status_text(self_st).uid
+        }
     }
 
-    let uptime_secs: u64 = if read_file_trimmed("/proc/uptime") is .Some(up) {
-        let p = split_ws(up)
-        if p.len() > 0 { (parse_f64_opt(p[0]) ?? 0.0).to_u64() } else { 0 }
-    } else { 0 }
+    let uptime_secs: u64 = sampled_at_ms / 1000
 
     let (cpu, total_jiffies) = collect_cpu_snapshot(mut tc.cpu)
-    let mem = collect_memory_snapshot()
-    let (fans, temps, hwmon_powers) = collect_hwmon()
+    let mem = collect_memory_snapshot(mut tc.scratch)
+    let (fans, temps, hwmon_powers) = collect_hwmon(mut tc.hwmon, mut tc.scratch, scope.include_all_sensors)
     let gpus = collect_gpus()
     let disks = collect_disks(mut tc.hw, dt_sec)
+    let mounts = collect_mounts(tc.hw)
     let nets = collect_nets(mut tc.hw, dt_sec)
-    let power = collect_power_snapshot(mut tc.power, dt_sec, hwmon_powers.view_of())
+    let power = collect_power_snapshot(mut tc.power, dt_sec, hwmon_powers.view_of(), scope.force_upower_refresh)
 
     for t in temps {
         let low = t.name
-        if cpu.temp_c.is_none() && (low.contains("Tctl") || low.contains("Package") || low.contains("CPU") || t.chip == "coretemp" || t.chip == "k10temp") {
-            cpu.temp_c = .Some(t.temp_c)
+        if !reading_is_measured(cpu.temp_c) && (low.contains("Tctl") || low.contains("Package") || low.contains("CPU") || t.chip == "coretemp" || t.chip == "k10temp") {
+            cpu.temp_c = .Measured(t.temp_c)
         }
     }
     for d in power.domains {
         let is_gpu_src = d.source == "amdgpu" || d.source == "radeon" || d.source == "nvidia"
-        if !is_gpu_src && cpu.watts.is_none() && (d.name.contains("package") || d.name.contains("CPU") || d.name.contains("PPT")) {
-            cpu.watts = .Some(d.watts)
+        if !is_gpu_src && !reading_is_measured(cpu.watts) && (d.name.contains("package") || d.name.contains("CPU") || d.name.contains("PPT")) {
+            cpu.watts = .Measured(d.watts)
         }
     }
 
-    let (procs, net_conns, ss_available) = collect_procs_snapshot(mut tc.procs, total_jiffies, cpu.core_count, dt_sec)
+    let (procs, net_conns, ss_available) = collect_procs_snapshot(
+        mut tc.procs,
+        mut tc.scratch,
+        total_jiffies,
+        cpu.core_count,
+        dt_sec,
+        scope.include_net_sockets,
+        tc.self_uid,
+    )
     sort_procs_by_usage(mut procs)
     let apps = group_processes_by_app(procs.view_of())
     sort_procs_by_usage(mut apps)
 
+    let found_self: Option<(f64, f64)> = if tc.self_pid > 0 {
+        for p in procs {
+            if p.pid == tc.self_pid {
+                break .Some((p.cpu_pct, p.res_mb))
+            }
+        } else { .None }
+    } else {
+        .None
+    }
+    let (self_cpu, self_rss): (f64, f64) = match found_self {
+        .Some((c, r)) => (c, r)
+        .None => {
+            let fallback_rss = match read_file_trimmed("/proc/self/status") {
+                .Some(st) => parse_proc_status_text(st).res_mb
+                .None => 0.0
+            }
+            (0.0, fallback_rss)
+        }
+    }
+    let sample_end_ns = std.perf.now_ns()
+    let poll_ms = if sample_end_ns >= sample_start_ns {
+        (sample_end_ns - sample_start_ns).to_f64() / 1000000.0
+    } else {
+        0.0
+    }
+    let self_metrics = SelfMetrics {
+        pid: tc.self_pid
+        cpu_pct: self_cpu
+        rss_mb: self_rss
+        poll_ms
+    }
+
     SystemSnapshot {
         hostname: tc.hostname_cache.clone()
         uptime_secs
+        sampled_at_ms
+        sys_info: tc.sys_info_cache.clone()
         cpu
         mem
         gpus
         disks
+        mounts
         nets
         fans
         temps
@@ -91,5 +202,6 @@ pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot n
         apps
         net_conns
         ss_available
+        self_metrics
     }
 }

@@ -47,21 +47,21 @@ pub struct NetConnEntry {
     pub has_bytes: bool = false
 }
 
-/// Pure parser for Linux `/proc/<pid>/io` text.
+/// Pure parser for Linux `/proc/<pid>/io` text (zero-allocation prefix scan).
 /// Returns `(read_bytes, write_bytes, syscr + syscw)`.
 pub fn parse_proc_io_text(text: str) -> (u64, u64, u64) {
     let rbytes: u64 = 0
     let wbytes: u64 = 0
     let ops: u64 = 0
     for line in text.lines() {
-        let parts = split_ws(line)
-        if parts.len() < 2 { continue }
-        match parts[0] {
-            "read_bytes:" => rbytes = parse_u64_opt(parts[1]) ?? 0
-            "write_bytes:" => wbytes = parse_u64_opt(parts[1]) ?? 0
-            "syscr:" => ops += parse_u64_opt(parts[1]) ?? 0
-            "syscw:" => ops += parse_u64_opt(parts[1]) ?? 0
-            _ => ()
+        if line.starts_with("read_bytes:") {
+            rbytes = parse_first_u64_after(line, 11) ?? 0
+        } else if line.starts_with("write_bytes:") {
+            wbytes = parse_first_u64_after(line, 12) ?? 0
+        } else if line.starts_with("syscr:") {
+            ops += parse_first_u64_after(line, 6) ?? 0
+        } else if line.starts_with("syscw:") {
+            ops += parse_first_u64_after(line, 6) ?? 0
         }
     }
     (rbytes, wbytes, ops)

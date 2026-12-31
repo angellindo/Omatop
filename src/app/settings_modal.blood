@@ -40,6 +40,28 @@ priv fn draw_settings_general(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme
         hero.toggle_button(mut v, "r2", "2.0 s", s.refresh_ms == 2000, t, hero.Button { size: .Sm }, .SetRefreshMs { ms: 2000 })
         hero.toggle_button(mut v, "r5", "5.0 s", s.refresh_ms == 5000, t, hero.Button { size: .Sm }, .SetRefreshMs { ms: 5000 })
     }
+
+    hero.separator(mut v, "sep_sm", .Horizontal, t)
+    v.col("sm_box", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
+        hero.switch(
+            mut v,
+            "self_mon_sw",
+            "Show Self-Monitor (OmaTop overhead)",
+            s.self_monitor,
+            t,
+            hero.Choice { size: .Sm },
+            .ToggleSelfMonitor,
+        )
+        hero.hover_target(mut v, s.active_tip == .Some(.SelfMonitor)) { e => .HoverTip { tip: .SelfMonitor, event: e } }
+        hero.text(
+            mut v,
+            "sm_desc",
+            "Off by default. Shows OmaTop's CPU %, RSS memory, and poll time in the topbar and highlights its row.",
+            t,
+            hero.Text { size: t.font_xs, muted: true },
+        )
+    }
+
     hero.text(mut v, "cfg_path", "Saved automatically to ~/.config/omatop/config.toml", t, hero.Text { size: t.font_xs, muted: true })
 }
 

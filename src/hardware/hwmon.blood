@@ -21,20 +21,84 @@ pub struct PowerDomain {
     pub watts: f64
 }
 
-/// Discover ALL fans, ALL thermal sensors, and ALL hwmon power readings dynamically.
-pub fn collect_hwmon() -> (Vec<FanSensor>, Vec<TempSensor>, Vec<PowerDomain>) needs { std.sys.Fs } {
-    let fans: Vec<FanSensor> = []
-    let temps: Vec<TempSensor> = []
-    let powers: Vec<PowerDomain> = []
+pub struct HwmonFanDesc {
+    pub name: str
+    pub chip: str
+    pub input_path: str
+    pub max_rpm: u64
+    pub rt_status_path: str
+}
+
+pub struct HwmonTempDesc {
+    pub name: str
+    pub chip: str
+    pub input_path: str
+    pub crit_c: Option<f64> = .None
+    pub rt_status_path: str
+    pub is_slow_smc: bool = false
+}
+
+pub struct HwmonPowerDesc {
+    pub name: str
+    pub source: str
+    pub input_path: str
+    pub rt_status_path: str
+}
+
+pub struct HwmonTracker {
+    pub loaded: bool = false
+    pub rescan_polls: u64 = 0
+    pub smc_polls: u64 = 0
+    pub fan_descs: Vec<HwmonFanDesc> = []
+    pub temp_descs: Vec<HwmonTempDesc> = []
+    pub power_descs: Vec<HwmonPowerDesc> = []
+    pub cached_smc_temps: Vec<TempSensor> = []
+}
+
+/// Pure suspend-safety check for hwmon chips backed by PCI/DRM devices (e.g. `amdgpu`).
+pub fn is_hwmon_chip_suspended(rt_status: Option<str>) -> bool {
+    match rt_status {
+        .Some(s) => s == "suspended"
+        .None => false
+    }
+}
+
+/// Pure cadence helper for slow LPC/SMC temperature arrays (e.g. Apple SMC 45-probe chips).
+/// Fans and fast native sensors (`coretemp`, `k10temp`, `nvme`, active GPU) ALWAYS poll every tick;
+/// slow SMC temperatures refresh on startup, every 4 ticks (~8 s), or immediately while `SensorsDrawer` is open,
+/// retaining last measured values in between so zero zones or sensors ever disappear.
+pub fn should_refresh_slow_smc_temps(smc_polls: u64, force_all_sensors: bool) -> bool {
+    force_all_sensors || smc_polls == 0 || (smc_polls % 4) == 0
+}
+
+priv fn discover_hwmon_topology(mut tr: HwmonTracker) needs { std.sys.Fs } {
+    let fan_descs: Vec<HwmonFanDesc> = []
+    let temp_descs: Vec<HwmonTempDesc> = []
+    let power_descs: Vec<HwmonPowerDesc> = []
 
     let entries = match try std.sys.Fs.list("/sys/class/hwmon") {
         .Ok(e) => e
-        .Err(_) => return (fans, temps, powers)
+        .Err(_) => {
+            tr.loaded = true
+            tr.fan_descs = move fan_descs
+            tr.temp_descs = move temp_descs
+            tr.power_descs = move power_descs
+            return
+        }
     }
 
     for entry in entries {
         let dir = "/sys/class/hwmon/${entry.name}"
+        let rt_candidate = "$dir/device/power/runtime_status"
+        let has_rt = std.sys.Fs.exists(rt_candidate) ?? false
+        let rt_path = if has_rt { rt_candidate } else { "" }
+        // Never touch sensors on a suspended PCI/GPU chip during discovery
+        if has_rt && is_hwmon_chip_suspended(read_file_trimmed(rt_path)) {
+            continue
+        }
+
         let chip = read_file_trimmed("$dir/name") ?? entry.name.clone()
+        let is_slow_smc = chip == "applesmc"
         let files = match try std.sys.Fs.list(dir) {
             .Ok(f) => f
             .Err(_) => continue
@@ -44,45 +108,130 @@ pub fn collect_hwmon() -> (Vec<FanSensor>, Vec<TempSensor>, Vec<PowerDomain>) ne
             let fname = f.name
             if fname.starts_with("fan") && fname.ends_with("_input") {
                 let prefix = fname[0..(fname.len() - 6)].clone()
-                if read_u64_file("$dir/$fname") is .Some(rpm) {
-                    let label = read_file_trimmed("$dir/${prefix}_label") ?? "$chip $prefix"
-                    let max_rpm = read_u64_file("$dir/${prefix}_max") ?? 4500
-                    fans.push(FanSensor {
-                        name: label
-                        chip: chip.clone()
-                        rpm
-                        max_rpm: if max_rpm > 0 { max_rpm } else { 4500 }
-                    })
-                }
+                let label = read_file_trimmed("$dir/${prefix}_label") ?? "$chip $prefix"
+                let max_rpm = read_u64_file("$dir/${prefix}_max") ?? 4500
+                fan_descs.push(HwmonFanDesc {
+                    name: label
+                    chip: chip.clone()
+                    input_path: "$dir/$fname"
+                    max_rpm: if max_rpm > 0 { max_rpm } else { 4500 }
+                    rt_status_path: rt_path.clone()
+                })
             } else if fname.starts_with("temp") && fname.ends_with("_input") {
                 let prefix = fname[0..(fname.len() - 6)].clone()
-                if read_i64_file("$dir/$fname") is .Some(mdeg) {
-                    if mdeg >= 2000 && mdeg <= 125000 {
-                        let label = read_file_trimmed("$dir/${prefix}_label") ?? "$chip $prefix"
-                        let crit: Option<f64> = match read_i64_file("$dir/${prefix}_crit") {
-                            .Some(c) => .Some(c.to_f64() / 1000.0)
-                            .None => .None
-                        }
-                        temps.push(TempSensor {
-                            name: label
-                            chip: chip.clone()
-                            temp_c: mdeg.to_f64() / 1000.0
-                            crit_c: crit
-                        })
-                    }
+                let label = read_file_trimmed("$dir/${prefix}_label") ?? "$chip $prefix"
+                let crit: Option<f64> = match read_i64_file("$dir/${prefix}_crit") {
+                    .Some(c) => .Some(c.to_f64() / 1000.0)
+                    .None => .None
                 }
+                temp_descs.push(HwmonTempDesc {
+                    name: label
+                    chip: chip.clone()
+                    input_path: "$dir/$fname"
+                    crit_c: crit
+                    rt_status_path: rt_path.clone()
+                    is_slow_smc
+                })
             } else if fname.starts_with("power") && (fname.ends_with("_average") || fname.ends_with("_input")) {
                 let suf_len: u64 = if fname.ends_with("_average") { 8 } else { 6 }
                 let prefix = fname[0..(fname.len() - suf_len)].clone()
-                if read_u64_file("$dir/$fname") is .Some(uw) {
-                    let label = read_file_trimmed("$dir/${prefix}_label") ?? "$chip $prefix"
-                    powers.push(PowerDomain {
-                        name: label
-                        source: chip.clone()
-                        watts: uw.to_f64() / 1000000.0
-                    })
-                }
+                let label = read_file_trimmed("$dir/${prefix}_label") ?? "$chip $prefix"
+                power_descs.push(HwmonPowerDesc {
+                    name: label
+                    source: chip.clone()
+                    input_path: "$dir/$fname"
+                    rt_status_path: rt_path.clone()
+                })
             }
+        }
+    }
+
+    tr.loaded = true
+    tr.fan_descs = move fan_descs
+    tr.temp_descs = move temp_descs
+    tr.power_descs = move power_descs
+}
+
+priv fn chip_suspended_cached(
+    rt_path: str,
+    mut scratch: FileScratch,
+    mut cache: Map<str, bool>,
+) -> bool needs { std.sys.Fs } {
+    if rt_path.is_empty() { return false }
+    if cache.lookup(rt_path) is .Some(v) { return v }
+    let susp = is_hwmon_chip_suspended(read_file_scratch(mut scratch, rt_path))
+    let _ = cache.insert(rt_path.clone(), susp)
+    susp
+}
+
+/// Discover ALL fans, ALL thermal sensors, and ALL hwmon power readings dynamically,
+/// caching static sysfs metadata (`name`, `*_label`, `*_max`, `*_crit`) and honoring
+/// PCI/GPU `power/runtime_status` so suspended discrete GPUs are never woken.
+pub fn collect_hwmon(
+    mut tr: HwmonTracker,
+    mut scratch: FileScratch,
+    force_all_sensors: bool,
+) -> (Vec<FanSensor>, Vec<TempSensor>, Vec<PowerDomain>) needs { std.sys.Fs } {
+    if !tr.loaded || (tr.rescan_polls % 30) == 0 {
+        discover_hwmon_topology(mut tr)
+    }
+    tr.rescan_polls += 1
+
+    let fans: Vec<FanSensor> = []
+    let temps: Vec<TempSensor> = []
+    let powers: Vec<PowerDomain> = []
+    let susp_cache: Map<str, bool> = Map.new()
+
+    for fd in tr.fan_descs {
+        if chip_suspended_cached(fd.rt_status_path, mut scratch, mut susp_cache) { continue }
+        if read_u64_scratch(mut scratch, fd.input_path) is .Some(rpm) {
+            fans.push(FanSensor {
+                name: fd.name.clone()
+                chip: fd.chip.clone()
+                rpm
+                max_rpm: fd.max_rpm
+            })
+        }
+    }
+
+    let refresh_smc = should_refresh_slow_smc_temps(tr.smc_polls, force_all_sensors)
+    tr.smc_polls += 1
+    let new_smc_temps: Vec<TempSensor> = []
+
+    for td in tr.temp_descs {
+        if td.is_slow_smc && !refresh_smc { continue }
+        if chip_suspended_cached(td.rt_status_path, mut scratch, mut susp_cache) { continue }
+        if read_i64_scratch(mut scratch, td.input_path) is .Some(mdeg) {
+            if mdeg >= 2000 && mdeg <= 125000 {
+                let sensor = TempSensor {
+                    name: td.name.clone()
+                    chip: td.chip.clone()
+                    temp_c: mdeg.to_f64() / 1000.0
+                    crit_c: td.crit_c
+                }
+                if td.is_slow_smc {
+                    new_smc_temps.push(sensor.clone())
+                }
+                temps.push(move sensor)
+            }
+        }
+    }
+    if refresh_smc {
+        tr.cached_smc_temps = move new_smc_temps
+    } else {
+        for st in tr.cached_smc_temps {
+            temps.push(st.clone())
+        }
+    }
+
+    for pd in tr.power_descs {
+        if chip_suspended_cached(pd.rt_status_path, mut scratch, mut susp_cache) { continue }
+        if read_u64_scratch(mut scratch, pd.input_path) is .Some(uw) {
+            powers.push(PowerDomain {
+                name: pd.name.clone()
+                source: pd.source.clone()
+                watts: uw.to_f64() / 1000000.0
+            })
         }
     }
 

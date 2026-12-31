@@ -16,19 +16,22 @@ pub struct MemorySnapshot {
 pub fn parse_meminfo(text: str) -> MemorySnapshot {
     let out = MemorySnapshot {}
     for line in text.lines() {
-        let parts = split_ws(line)
-        if parts.len() < 2 { continue }
-        let val = parse_u64_opt(parts[1]) ?? 0
-        match parts[0] {
-            "MemTotal:" => out.total_kb = val
-            "MemAvailable:" => out.available_kb = val
-            "MemFree:" => out.free_kb = val
-            "Buffers:" => out.buffers_kb = val
-            "Cached:" => out.cached_kb = val
-            "SReclaimable:" => out.sreclaimable_kb = val
-            "SwapTotal:" => out.swap_total_kb = val
-            "SwapFree:" => out.swap_free_kb = val
-            _ => ()
+        if line.starts_with("MemTotal:") {
+            out.total_kb = parse_first_u64_after(line, 9) ?? 0
+        } else if line.starts_with("MemAvailable:") {
+            out.available_kb = parse_first_u64_after(line, 13) ?? 0
+        } else if line.starts_with("MemFree:") {
+            out.free_kb = parse_first_u64_after(line, 8) ?? 0
+        } else if line.starts_with("Buffers:") {
+            out.buffers_kb = parse_first_u64_after(line, 8) ?? 0
+        } else if line.starts_with("Cached:") {
+            out.cached_kb = parse_first_u64_after(line, 7) ?? 0
+        } else if line.starts_with("SReclaimable:") {
+            out.sreclaimable_kb = parse_first_u64_after(line, 13) ?? 0
+        } else if line.starts_with("SwapTotal:") {
+            out.swap_total_kb = parse_first_u64_after(line, 10) ?? 0
+        } else if line.starts_with("SwapFree:") {
+            out.swap_free_kb = parse_first_u64_after(line, 9) ?? 0
         }
     }
     if out.available_kb == 0 && out.total_kb > 0 {
@@ -49,8 +52,8 @@ pub fn mem_swap_used_kb(m: MemorySnapshot) -> u64 {
     if m.swap_total_kb > m.swap_free_kb { m.swap_total_kb - m.swap_free_kb } else { 0 }
 }
 
-pub fn collect_memory_snapshot() -> MemorySnapshot needs { std.sys.Fs } {
-    match read_file_trimmed("/proc/meminfo") {
+pub fn collect_memory_snapshot(mut scratch: FileScratch) -> MemorySnapshot needs { std.sys.Fs } {
+    match read_file_scratch_full(mut scratch, "/proc/meminfo") {
         .Some(m) => parse_meminfo(m)
         .None => MemorySnapshot {}
     }

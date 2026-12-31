@@ -25,6 +25,28 @@ pub fn inset_style(t: hero.theme.Theme) -> ui.Style {
     }
 }
 
+/// Full-height card matching `hero.card` surface/border/radius with `h: .Fill` so table views
+/// fill the remaining viewport down to the status bar without creating an outer page scrollbar.
+pub fn fill_card<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    t: hero.theme.Theme,
+    padding: f32,
+    gap: f32,
+    body: |mut ui.View<Msg>| -> (),
+) {
+    let r = t.capped(t.radius * 3.0)
+    let st = ui.Style {
+        bg: .Some(hero.ink(t.surface))
+        border: .Some(hero.ink(t.border))
+        border_w: t.border_width
+        radius: r
+    }
+    v.col(key, ui.Box { w: .Fill, h: .Fill, gap, pad: ui.Insets.all(padding), style: v.style(st) }) { mut v =>
+        body(mut v)
+    }
+}
+
 /// Small solid color swatch square or dot for legends, origin indicators, and quiet statuses.
 pub fn swatch_dot<Msg>(mut v: ui.View<Msg>, key: str, color: hero.core.RgbaColor, size: f32, circle: bool) {
     let st = ui.Style {
@@ -193,6 +215,169 @@ pub fn draw_list_scrollbar<Msg>(
     }
     v.canvas_static(key, ui.Size { w: 8.0, h: view_h }) { mut ctx =>
         ctx.line(ui.canvas.Pt.new(4.0, y0), ui.canvas.Pt.new(4.0, y0 + thumb_h), st)
+    }
+}
+
+/// Route mouse wheel / trackpad scroll inside a table body:
+/// - Trackpad horizontal swipe (`|dx| >= |dy|`) or `Shift + Wheel` pans horizontally when `max_x > 0.5`.
+/// - Otherwise scrolls vertically via `make_y_msg`.
+pub fn table_wheel_input(
+    e: ui.InputEvent,
+    table: TableId,
+    cur_y: f32,
+    max_y: f32,
+    cur_x: f32,
+    max_x: f32,
+    make_y_msg: |f32| -> Msg,
+) -> ui.Reply<Msg> {
+    if e.kind is .Wheel { dx, dy, .. } {
+        let abs_dx = std.f32.abs(dx)
+        let abs_dy = std.f32.abs(dy)
+        let wants_h = max_x > 0.5 && ((abs_dx > 0.001 && abs_dx >= abs_dy) || (e.mods.shift && abs_dy > 0.001))
+        if wants_h {
+            let delta = if abs_dx > 0.001 && abs_dx >= abs_dy { dx } else { dy }
+            let next_x = std.f32.clamp(cur_x + delta, 0.0, max_x)
+            return if next_x != cur_x {
+                .Send(.ScrollTableX { table, offset: next_x })
+            } else {
+                .Pass
+            }
+        }
+        if abs_dy > 0.001 {
+            let next_y = std.f32.clamp(cur_y + dy, 0.0, max_y)
+            return if next_y != cur_y {
+                .Send(make_y_msg(next_y))
+            } else {
+                .Pass
+            }
+        }
+    }
+    .Pass
+}
+
+/// Route horizontal wheel (`dx` or `Shift + dy`) over a table header row without interfering with clicks or drags.
+pub fn table_header_wheel_input(
+    e: ui.InputEvent,
+    table: TableId,
+    cur_x: f32,
+    max_x: f32,
+) -> ui.Reply<Msg> {
+    if max_x <= 0.5 { return .Pass }
+    if e.kind is .Wheel { dx, dy, .. } {
+        let delta = if std.f32.abs(dx) > 0.001 {
+            dx
+        } else if e.mods.shift && std.f32.abs(dy) > 0.001 {
+            dy
+        } else {
+            0.0
+        }
+        if std.f32.abs(delta) > 0.001 {
+            let next_x = std.f32.clamp(cur_x + delta, 0.0, max_x)
+            if next_x != cur_x {
+                return .Send(.ScrollTableX { table, offset: next_x })
+            }
+        }
+    }
+    .Pass
+}
+
+/// Horizontally pannable clipped viewport for tables (`th` + virtualized `v.list` pan together in lockstep).
+/// Uses `justify: .Center` with balanced leading/trailing spacers so `h_inner.x = clip.x - scroll_x`
+/// across `[0, content_w - view_w]` with zero layout inflation and accurate hit-testing.
+pub fn draw_hscroll_viewport<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    content_w: f32,
+    view_w: f32,
+    scroll_x: f32,
+    body: |mut ui.View<Msg>| -> (),
+) {
+    let max_x = std.f32.max(0.0, content_w - view_w)
+    if max_x <= 0.5 {
+        v.col(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            body(mut v)
+        }
+        return
+    }
+    let sx = std.f32.clamp(scroll_x, 0.0, max_x)
+    let clip_st = ui.Style { clip_children: true }
+    let diff = max_x - 2.0 * sx
+    let before_w = if diff > 0.0 { diff } else { 0.0 }
+    let after_w = if diff < 0.0 { -diff } else { 0.0 }
+    v.row(key, ui.Box { w: .Fill, h: .Fill, justify: .Center, style: v.style(clip_st) }) { mut v =>
+        v.spacer("h_pre", .Fixed(before_w), .Fill)
+        v.col("h_inner", ui.Box { w: .Fixed(content_w), h: .Fill }) { mut v =>
+            body(mut v)
+        }
+        v.spacer("h_post", .Fixed(after_w), .Fill)
+    }
+}
+
+/// Interactive horizontal scrollbar pinned to the bottom of a table frame when columns overflow `view_w`.
+/// Supports dragging the thumb 1:1, clicking anywhere on the track to jump, and wheel scrolling.
+pub fn draw_hscroll_bar(
+    s: Model,
+    mut v: ui.View<Msg>,
+    table: TableId,
+    cur_x: f32,
+    max_x: f32,
+    view_w: f32,
+    t: hero.theme.Theme,
+) {
+    if max_x <= 0.5 { return }
+    let dragging = s.hscroll_drag_active && s.hscroll_drag_table == table
+    let track_w = std.f32.max(60.0, view_w - 8.0)
+    let thumb_frac = std.f32.clamp(view_w / (view_w + max_x), 0.14, 0.85)
+    let thumb_w = std.f32.max(36.0, track_w * thumb_frac)
+    let travel = std.f32.max(1.0, track_w - thumb_w)
+    let pos_frac = std.f32.clamp(cur_x / max_x, 0.0, 1.0)
+    let lead_w = travel * pos_frac
+    let ratio = max_x / travel
+
+    let bar_st = ui.Style {
+        bg: .Some(hero.ink(t.surface))
+        border: .Some(hero.ink(rgba_with_alpha(t.border, 0.55)))
+        border_w: 0.5
+    }
+    let thumb_st = ui.Style {
+        bg: .Some(hero.ink(if dragging { t.accent } else { t.scrollbar }))
+        hover_bg: .Some(hero.ink(t.accent))
+        pressed_bg: .Some(hero.ink(t.accent))
+        radius: 3.0
+    }
+
+    v.row("hscroll_bar", ui.Box {
+        w: .Fill
+        h: .Fixed(14.0)
+        align: .Center
+        pad: ui.Insets { left: 4.0, right: 4.0, top: 2.0, bottom: 2.0 }
+        style: v.style(bar_st)
+    }) { mut v =>
+        v.row("htrack", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+            v.spacer("hlead", .Fixed(lead_w), .Fill)
+            v.rect("hthumb", ui.Box { w: .Fixed(thumb_w), h: .Fixed(6.0), style: v.style(thumb_st) })
+            v.on_drag { ev =>
+                match ev.kind {
+                    .Start => .Some(.HScrollDragStart { table, base_x: cur_x, ratio, max_x })
+                    .Move => .Some(.HScrollDragMove { dx: ev.dx })
+                    .End | .Cancel => .Some(.HScrollDragEnd)
+                }
+            }
+        }
+        v.on_input { move e =>
+            match e.kind {
+                .Down { button: .Left, .. } => {
+                    let frac = std.f32.clamp((e.x - thumb_w * 0.5) / travel, 0.0, 1.0)
+                    .Send(.ScrollTableX { table, offset: frac * max_x })
+                }
+                .Wheel { dx, dy, .. } => {
+                    let delta = if std.f32.abs(dx) > 0.001 { dx } else { dy }
+                    let next = std.f32.clamp(cur_x + delta, 0.0, max_x)
+                    if next != cur_x { .Send(.ScrollTableX { table, offset: next }) } else { .Pass }
+                }
+                _ => .Pass
+            }
+        }
     }
 }
 

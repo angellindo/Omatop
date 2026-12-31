@@ -39,3 +39,87 @@ test "app config TOML round-trips theme, refresh interval, table columns, and cu
     apply_table_preset(mut back.tables, .Pids, .Full)
     assert(col_is_visible(get_table_pref(back.tables, .Pids), "virt"))
 }
+
+test "optional Energy column exists in Apps and PIDs, respects presets, and persists in TOML" {
+    // Spec exists in Apps & PIDs (and NOT in Tree/Disk/Network/Connections)
+    assert(find_col_spec(.Apps, "energy").is_some())
+    assert(find_col_spec(.Pids, "energy").is_some())
+    assert(find_col_spec(.Tree, "energy").is_none())
+    assert(find_col_spec(.Disk, "energy").is_none())
+    assert(find_col_spec(.Network, "energy").is_none())
+    assert(find_col_spec(.Connections, "energy").is_none())
+
+    if find_col_spec(.Apps, "energy") is .Some(sp) {
+        assert(sp.label == "Energy")
+        assert(!sp.default_visible)
+        assert(!sp.compact_visible)
+        assert(!sp.required)
+        assert(sp.default_width == 84.0)
+        assert(sp.min_width == 68.0)
+        assert(sp.max_width == 170.0)
+        assert(sp.flex == 0.0)
+    }
+
+    let cfg = default_app_config()
+    // Hidden in Default
+    assert(!col_is_visible(get_table_pref(cfg.tables, .Apps), "energy"))
+    assert(!col_is_visible(get_table_pref(cfg.tables, .Pids), "energy"))
+
+    // Presets: Compact keeps hidden, Full enables, Default hides again
+    apply_table_preset(mut cfg.tables, .Apps, .Compact)
+    assert(!col_is_visible(get_table_pref(cfg.tables, .Apps), "energy"))
+    apply_table_preset(mut cfg.tables, .Apps, .Full)
+    assert(col_is_visible(get_table_pref(cfg.tables, .Apps), "energy"))
+    apply_table_preset(mut cfg.tables, .Apps, .Default)
+    assert(!col_is_visible(get_table_pref(cfg.tables, .Apps), "energy"))
+
+    apply_table_preset(mut cfg.tables, .Pids, .Compact)
+    assert(!col_is_visible(get_table_pref(cfg.tables, .Pids), "energy"))
+    apply_table_preset(mut cfg.tables, .Pids, .Full)
+    assert(col_is_visible(get_table_pref(cfg.tables, .Pids), "energy"))
+    apply_table_preset(mut cfg.tables, .Pids, .Default)
+    assert(!col_is_visible(get_table_pref(cfg.tables, .Pids), "energy"))
+
+    // Enabling + resizing persists cleanly across TOML serialize/parse (including min/max clamping)
+    toggle_table_col(mut cfg.tables, .Apps, "energy")
+    toggle_table_col(mut cfg.tables, .Pids, "energy")
+    set_table_col_width(mut cfg.tables, .Apps, "energy", 112.0)
+    set_table_col_width(mut cfg.tables, .Pids, "energy", 40.0) // clamps to min_width 68.0
+
+    let text = serialize_app_config(cfg)
+    let back = parse_app_config(text)
+    let apps_p = get_table_pref(back.tables, .Apps)
+    let pids_p = get_table_pref(back.tables, .Pids)
+    assert(col_is_visible(apps_p, "energy"))
+    assert(col_is_visible(pids_p, "energy"))
+    assert(col_custom_width(apps_p, "energy") == .Some(112.0))
+    assert(col_custom_width(pids_p, "energy") == .Some(68.0))
+}
+
+test "self_monitor config defaults to false, round-trips true/false, and stays compatible with legacy TOML" {
+    let def = default_app_config()
+    assert(!def.self_monitor)
+
+    let def_toml = serialize_app_config(def)
+    assert(def_toml.contains("self_monitor = false"))
+    let back_false = parse_app_config(def_toml)
+    assert(!back_false.self_monitor)
+
+    let enabled = default_app_config()
+    enabled.self_monitor = true
+    let enabled_toml = serialize_app_config(enabled)
+    assert(enabled_toml.contains("self_monitor = true"))
+    let back_true = parse_app_config(enabled_toml)
+    assert(back_true.self_monitor)
+
+    // Existing config.toml files without `self_monitor` must safely default to false
+    let legacy_toml = """
+[general]
+theme = "tokyo_night"
+refresh_ms = 1000
+"""
+    let back_legacy = parse_app_config(legacy_toml)
+    assert(back_legacy.theme == .TokyoNight)
+    assert(back_legacy.refresh_ms == 1000)
+    assert(!back_legacy.self_monitor)
+}

@@ -1,0 +1,361 @@
+/// Static host inventory (`SystemInfo`), pure parsers/formatters, one-time collector,
+/// and the right-hand `System Info` `hero.drawer` with `Copy specs`.
+namespace omatop
+
+pub struct SystemInfo {
+    pub os_name: str = ""
+    pub kernel: str = ""
+    pub compositor: str = ""
+    pub sys_vendor: str = ""
+    pub product_name: str = ""
+    pub board_name: str = ""
+    pub bios_version: str = ""
+    pub bios_date: str = ""
+}
+
+priv fn unquote_os_value(raw: str) -> str {
+    let s = raw.trim()
+    if s.len() >= 2 {
+        let first = s.byte(0)
+        let last = s.byte(s.len() - 1)
+        if (first == 34 && last == 34) || (first == 39 && last == 39) {
+            let end = s.len() - 1
+            return s[1..end].trim()
+        }
+    }
+    s
+}
+
+/// Parse `/etc/os-release` text, returning unquoted `PRETTY_NAME`, fallback `NAME`, or `"Linux"`.
+pub fn parse_os_release(text: str) -> str {
+    let pretty = ""
+    let name = ""
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") { continue }
+        if trimmed.starts_with("PRETTY_NAME=") {
+            let val = unquote_os_value(trimmed[12..trimmed.len()])
+            if !val.is_empty() { pretty = val }
+        } else if trimmed.starts_with("NAME=") {
+            let val = unquote_os_value(trimmed[5..trimmed.len()])
+            if !val.is_empty() { name = val }
+        }
+    }
+    if !pretty.is_empty() { return pretty }
+    if !name.is_empty() { return name }
+    "Linux"
+}
+
+priv fn is_ascii_digit(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
+priv fn clean_version_token(raw: str) -> Option<str> {
+    let s = raw.trim()
+    if s.is_empty() { return .None }
+    let start: u64 = if s.len() >= 2 && (s.byte(0) == 118 || s.byte(0) == 86) && is_ascii_digit(s.byte(1)) {
+        1
+    } else {
+        0
+    }
+    let end = s.len()
+    while end > start {
+        let last = s.byte(end - 1)
+        if last == 44 || last == 46 || last == 41 || last == 59 {
+            end -= 1
+        } else {
+            break
+        }
+    }
+    if end <= start || !is_ascii_digit(s.byte(start)) { return .None }
+    .Some(s[start..end].clone())
+}
+
+/// Extract `"Hyprland X.Y.Z"` from `hyprctl version` stdout.
+pub fn parse_hyprland_version(text: str) -> Option<str> {
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.starts_with("Hyprland") {
+            let parts = split_ws(trimmed)
+            if parts.len() >= 2 && parts[0] == "Hyprland" {
+                if clean_version_token(parts[1]) is .Some(ver) {
+                    return .Some("Hyprland $ver")
+                }
+            }
+        }
+    }
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.starts_with("Tag:") {
+            let parts = split_ws(trimmed)
+            if parts.len() >= 2 {
+                if clean_version_token(parts[1]) is .Some(ver) {
+                    return .Some("Hyprland $ver")
+                }
+            }
+        }
+    }
+    .None
+}
+
+/// Returns true when at least one primary DMI field is populated (false on VMs/containers without DMI).
+pub fn sys_info_has_dmi(info: SystemInfo) -> bool {
+    !info.sys_vendor.is_empty()
+        || !info.product_name.is_empty()
+        || !info.board_name.is_empty()
+        || !info.bios_version.is_empty()
+}
+
+priv fn format_dmi_system(info: SystemInfo) -> str {
+    if !info.sys_vendor.is_empty() && !info.product_name.is_empty() {
+        return "${info.sys_vendor} ${info.product_name}"
+    }
+    if !info.sys_vendor.is_empty() { return info.sys_vendor.clone() }
+    info.product_name.clone()
+}
+
+priv fn format_dmi_bios(info: SystemInfo) -> str {
+    if !info.bios_version.is_empty() && !info.bios_date.is_empty() {
+        return "${info.bios_version} · ${info.bios_date}"
+    }
+    if !info.bios_version.is_empty() { return info.bios_version.clone() }
+    info.bios_date.clone()
+}
+
+priv fn format_memory_summary(mem: MemorySnapshot) -> str {
+    let ram = "${fmt_kb_gb(mem.total_kb)} RAM"
+    if mem.swap_total_kb > 0 {
+        return "$ram · ${fmt_kb_gb(mem.swap_total_kb)} Swap"
+    }
+    ram
+}
+
+priv fn format_gpus_summary(gpus: [GpuInfo]) -> str {
+    if gpus.is_empty() { return "None detected" }
+    let out = ""
+    for i in 0..gpus.len() {
+        let g = gpus[i]
+        let entry = if g.suspended {
+            if g.name.contains("suspended") { g.name.clone() } else { "${g.name} (suspended)" }
+        } else if !g.card_id.is_empty() && !g.name.contains(g.card_id) {
+            "${g.name} (${g.card_id})"
+        } else {
+            g.name.clone()
+        }
+        if i == 0 { out = entry } else { out = "$out · $entry" }
+    }
+    out
+}
+
+priv fn format_storage_summary(snap: SystemSnapshot) -> str {
+    let root_fs = ""
+    let root_gb: Option<f64> = .None
+    for m in snap.mounts {
+        if m.mountpoint == "/" {
+            root_fs = m.fs_type.clone()
+            if m.total_gb > 0.0 { root_gb = .Some(m.total_gb) }
+            break
+        }
+    }
+
+    if !snap.disks.is_empty() {
+        let out = ""
+        for i in 0..snap.disks.len() {
+            let d = snap.disks[i]
+            let gb_opt: Option<f64> = if d.total_gb.is_some() { d.total_gb } else if i == 0 { root_gb } else { .None }
+            let fs_suffix = if i == 0 && !root_fs.is_empty() { " $root_fs" } else { "" }
+            let entry = match gb_opt {
+                .Some(tgb) => "${d.device} (${(tgb + 0.5).to_u64()} GB$fs_suffix)"
+                .None => d.device.clone()
+            }
+            if i == 0 { out = entry } else { out = "$out · $entry" }
+        }
+        return out
+    }
+
+    if !snap.mounts.is_empty() {
+        let out = ""
+        let count: u64 = 0
+        for m in snap.mounts {
+            if count >= 3 { break }
+            if !root_fs.is_empty() && (m.mountpoint == "/boot" || m.mountpoint == "/boot/efi") { continue }
+            let fs_s = if m.fs_type.is_empty() { "" } else { " ${m.fs_type}" }
+            let entry = "${m.mountpoint} (${(m.total_gb + 0.5).to_u64()} GB$fs_s)"
+            if count == 0 { out = entry } else { out = "$out · $entry" }
+            count += 1
+        }
+        if !out.is_empty() { return out }
+    }
+
+    "None detected"
+}
+
+/// Format a clean, clipboard-ready plain-text summary of system and hardware specifications.
+pub fn format_system_specs(snap: SystemSnapshot) -> str {
+    let info = snap.sys_info
+    let os_lbl = if info.os_name.is_empty() { "Linux" } else { info.os_name.clone() }
+    let lines: Vec<str> = ["OS: $os_lbl"]
+    if !info.kernel.is_empty() {
+        lines.push("Kernel: ${info.kernel}")
+    }
+    if !info.compositor.is_empty() {
+        lines.push("Compositor: ${info.compositor}")
+    }
+    lines.push("Host: ${snap.hostname} (up ${fmt_uptime(snap.uptime_secs)})")
+    lines.push("CPU: ${snap.cpu.model_name} (${snap.cpu.core_count} threads)")
+    lines.push("Memory: ${format_memory_summary(snap.mem)}")
+    lines.push("GPU: ${format_gpus_summary(snap.gpus.view_of())}")
+    lines.push("Storage: ${format_storage_summary(snap)}")
+
+    if sys_info_has_dmi(info) {
+        let sys_str = format_dmi_system(info)
+        if !sys_str.is_empty() {
+            lines.push("System: $sys_str")
+        }
+        if !info.board_name.is_empty() {
+            lines.push("Board: ${info.board_name}")
+        }
+        let bios_str = format_dmi_bios(info)
+        if !bios_str.is_empty() {
+            lines.push("BIOS: $bios_str")
+        }
+    }
+
+    let out = ""
+    for i in 0..lines.len() {
+        if i == 0 { out = lines[i].clone() } else { out = "$out\n${lines[i]}" }
+    }
+    out
+}
+
+/// Collect static OS, kernel, compositor, and DMI metadata ONCE at startup (0 per-tick cost).
+pub fn collect_system_info() -> SystemInfo needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let os_name = match read_file_trimmed("/etc/os-release") {
+        .Some(raw) => parse_os_release(raw)
+        .None => "Linux"
+    }
+    let kernel = read_file_trimmed("/proc/sys/kernel/osrelease") ?? ""
+
+    let compositor = if std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") is .Some(sig) {
+        if !sig.trim().is_empty() {
+            let cmd = std.sys.command("hyprctl")
+            cmd.args = ["version"]
+            cmd.timeout_ns = 800000000
+            let out: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+            match out {
+                .Some(res) => match parse_hyprland_version(res.stdout) {
+                    .Some(ver) => "$ver (Wayland)"
+                    .None => "Hyprland (Wayland)"
+                }
+                .None => "Hyprland (Wayland)"
+            }
+        } else {
+            ""
+        }
+    } else if std.sys.Env.var("XDG_CURRENT_DESKTOP") is .Some(desk) {
+        desk.trim()
+    } else {
+        ""
+    }
+
+    let sys_vendor = read_file_trimmed("/sys/class/dmi/id/sys_vendor") ?? ""
+    let product_name = read_file_trimmed("/sys/class/dmi/id/product_name") ?? ""
+    let board_name = read_file_trimmed("/sys/class/dmi/id/board_name") ?? ""
+    let bios_version = read_file_trimmed("/sys/class/dmi/id/bios_version") ?? ""
+    let bios_date = read_file_trimmed("/sys/class/dmi/id/bios_date") ?? ""
+
+    SystemInfo {
+        os_name
+        kernel
+        compositor
+        sys_vendor
+        product_name
+        board_name
+        bios_version
+        bios_date
+    }
+}
+
+priv fn draw_sys_kv(mut v: ui.View<Msg>, key: str, label: str, value: str, t: hero.theme.Theme) {
+    v.row(key, ui.Box { w: .Fill, gap: 10.0, align: .Start }) { mut v =>
+        hero.text(mut v, "l", label, t, hero.Text { size: t.font_xs, muted: true })
+        hero.text(
+            mut v,
+            "v",
+            value,
+            t,
+            hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, width: .Fill, align: .Right },
+        )
+    }
+}
+
+/// Right-hand `System Info` `hero.drawer` showing cached OS, Hardware, and optional DMI details + `Copy specs`.
+pub fn draw_system_info_drawer(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let snap = s.snapshot
+    let info = snap.sys_info
+    let dw = std.f32.min(400.0, std.f32.max(290.0, v.width() - 32.0))
+
+    hero.drawer(
+        mut v,
+        "sys_info_drawer",
+        "System Info",
+        .Right,
+        t,
+        hero.Panel { width: dw, header_icon: .Some(.Info), padding: 16.0, gap: 12.0 },
+        .CloseOverlay,
+    ) { mut v =>
+        v.row("sys_actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            hero.text(mut v, "sub", "Static inventory · cached at startup", t, hero.Text { size: t.font_xs, muted: true })
+            v.spacer("sp", .Fill, .Hug)
+            hero.button(
+                mut v,
+                "copy_specs",
+                "Copy specs",
+                t,
+                hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Copy) },
+                .CopySystemSpecs,
+            )
+        }
+
+        v.scroll("sys_info_scroll", ui.Box { w: .Fill, h: .Fill, gap: 11.0 }) { mut v =>
+            v.col("os_box", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
+                hero.text(mut v, "hd", "OS & Session", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                let os_lbl = if info.os_name.is_empty() { "Linux" } else { info.os_name.clone() }
+                draw_sys_kv(mut v, "os", "Operating System", os_lbl, t)
+                if !info.kernel.is_empty() {
+                    draw_sys_kv(mut v, "kern", "Kernel", info.kernel, t)
+                }
+                if !info.compositor.is_empty() {
+                    draw_sys_kv(mut v, "comp", "Compositor", info.compositor, t)
+                }
+                draw_sys_kv(mut v, "host", "Hostname · Uptime", "${snap.hostname} · ${fmt_uptime(snap.uptime_secs)}", t)
+            }
+
+            v.col("hw_box", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
+                hero.text(mut v, "hd", "Hardware", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                draw_sys_kv(mut v, "cpu", "Processor", "${snap.cpu.model_name} · ${snap.cpu.core_count} threads", t)
+                draw_sys_kv(mut v, "mem", "Memory", format_memory_summary(snap.mem), t)
+                draw_sys_kv(mut v, "gpu", "Graphics", format_gpus_summary(snap.gpus.view_of()), t)
+                draw_sys_kv(mut v, "disk", "Storage", format_storage_summary(snap), t)
+            }
+
+            if sys_info_has_dmi(info) {
+                v.col("dmi_box", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }) { mut v =>
+                    hero.text(mut v, "hd", "Board & Firmware (DMI)", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+                    let sys_str = format_dmi_system(info)
+                    if !sys_str.is_empty() {
+                        draw_sys_kv(mut v, "sys", "System", sys_str, t)
+                    }
+                    if !info.board_name.is_empty() {
+                        draw_sys_kv(mut v, "brd", "Board", info.board_name, t)
+                    }
+                    let bios_str = format_dmi_bios(info)
+                    if !bios_str.is_empty() {
+                        draw_sys_kv(mut v, "bios", "BIOS / UEFI", bios_str, t)
+                    }
+                }
+            }
+        }
+    }
+}

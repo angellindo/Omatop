@@ -97,13 +97,98 @@ test "app state transitions: views, drawers, priority modal, confirmation dialog
     assert(col_custom_width(get_table_pref(m.table_configs, .Connections), "type").is_none())
     update_model(mut m, .ResetAllTables, mut cmds)
     assert(col_is_visible(get_table_pref(m.table_configs, .Connections), "local"))
+
+    // Energy column default hidden + descending default sort when selected
+    assert(!col_is_visible(get_table_pref(m.table_configs, .Apps), "energy"))
+    assert(!col_is_visible(get_table_pref(m.table_configs, .Pids), "energy"))
+    update_model(mut m, .SortProcs { key: .Energy }, mut cmds)
+    assert(m.proc_sort.key == .Energy && m.proc_sort.desc)
+    update_model(mut m, .SortProcs { key: .Energy }, mut cmds)
+    assert(m.proc_sort.key == .Energy && !m.proc_sort.desc)
+
+    // Verify PID recycling blocks ConfirmAction when start_time changed before confirmation
+    update_model(mut m, .RequestAction { kind: .Close, pid: 4120 }, mut cmds)
+    assert(m.confirm_pid == 4120 && m.confirm_start_time == 9100)
+    for i in 0..m.snapshot.procs.len() {
+        if m.snapshot.procs[i].pid == 4120 { m.snapshot.procs[i].start_time = 99999 }
+    }
+    update_model(mut m, .ConfirmAction, mut cmds)
+    assert(find_proc_by_pid(m.snapshot, 4120).is_some())
+}
+
+test "gap-aware telemetry charts insert real NaN gaps on suspend jumps and unmeasured initial tick" {
+    let s1 = CpuSample { total_pct: 20.0, user_pct: 15.0, sys_pct: 4.0, iowait_pct: 1.0, nice_pct: 0.0 }
+    let s2 = CpuSample { total_pct: 45.0, user_pct: 35.0, sys_pct: 8.0, iowait_pct: 2.0, nice_pct: 0.0 }
+    // 4-minute suspend jump (240,000ms > 2.5 * 2000ms)
+    let hist: Vec<TimedCpuSample> = [
+        TimedCpuSample { ts_ms: 10000, sample: .Some(s1) },
+        TimedCpuSample { ts_ms: 12000, sample: .Some(s1) },
+        TimedCpuSample { ts_ms: 252000, sample: .Some(s2) }
+    ]
+    let built = build_cpu_series_with_gaps(hist.view_of(), 2000, false, 0.0)
+    assert(built.has_gap)
+    assert(built.cats.len() == 4)
+    assert(built.cats[2] == "gap")
+    assert(std.f64.is_nan(built.user_vals[2]))
+    assert(std.f64.is_nan(built.sys_vals[2]))
+    assert(std.f64.is_nan(built.io_vals[2]))
+    assert(!std.f64.is_nan(built.user_vals[1]))
+    assert(!std.f64.is_nan(built.user_vals[3]))
+
+    // Continuous samples (no jump) produce zero gaps
+    let cont: Vec<TimedCpuSample> = [
+        TimedCpuSample { ts_ms: 10000, sample: .Some(s1) },
+        TimedCpuSample { ts_ms: 12000, sample: .Some(s2) }
+    ]
+    let built_cont = build_cpu_series_with_gaps(cont.view_of(), 2000, false, 0.0)
+    assert(!built_cont.has_gap)
+    assert(built_cont.cats.len() == 2)
 }
 
 test "native UI harness renders responsive split, Processes tab, Tree view, Popovers, and Drawers" {
     let h = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), 1480.0, 880.0, false)
+    // Symmetric CPU default snapshot renders cleanly without hybrid badge/legend
+    assert(!h.model.snapshot.cpu.is_hybrid)
     h.redraw()
     assert(h.model.overlay == .None)
     let cmds = ui.Cmds.new<Msg>()
+
+    // HU-2.3: hybrid 4P + 4E CPU snapshot renders hybrid chip, P/E legend, tooltips, and P0..P3 / E0..E3 bars
+    let hybrid_snap = sample_demo_snapshot()
+    hybrid_snap.sampled_at_ms = hybrid_snap.sampled_at_ms + 2000
+    hybrid_snap.cpu.model_name = "Intel Core Ultra 7 155H"
+    hybrid_snap.cpu.core_count = 8
+    hybrid_snap.cpu.is_hybrid = true
+    hybrid_snap.cpu.p_core_count = 4
+    hybrid_snap.cpu.e_core_count = 4
+    hybrid_snap.cpu.core_kinds = [
+        .Performance, .Performance, .Performance, .Performance,
+        .Efficiency, .Efficiency, .Efficiency, .Efficiency
+    ]
+    hybrid_snap.cpu.core_pcts = [
+        .Measured(64.0), .Measured(52.0), .Measured(38.0), .Measured(88.0),
+        .Measured(18.0), .Measured(12.0), .Measured(9.0), .Measured(14.0)
+    ]
+    apply_snapshot(mut h.model, move hybrid_snap)
+    assert(h.model.snapshot.cpu.is_hybrid)
+    update_model(mut h.model, .HoverTip { tip: .CpuPCores, event: .Enter { rect: ui.Rect.new(420.0, 260.0, 90.0, 16.0) } }, mut cmds)
+    h.redraw()
+    update_model(mut h.model, .HoverTip { tip: .CpuECores, event: .Enter { rect: ui.Rect.new(540.0, 260.0, 90.0, 16.0) } }, mut cmds)
+    h.redraw()
+    update_model(mut h.model, .HoverTip { tip: .CpuECores, event: .Leave }, mut cmds)
+
+    // Also verify unmeasured initial snapshot & gap-containing snapshot render cleanly without panicking
+    let unmeasured = sample_demo_snapshot()
+    unmeasured.sampled_at_ms = unmeasured.sampled_at_ms + 240000
+    unmeasured.cpu.usage = .Unavailable
+    unmeasured.cpu.freq_ghz = .Unavailable
+    apply_snapshot(mut h.model, move unmeasured)
+    h.redraw()
+    let resumed = sample_demo_snapshot()
+    resumed.sampled_at_ms = resumed.sampled_at_ms + 242000
+    apply_snapshot(mut h.model, move resumed)
+    assert(h.model.cpu_chart_has_gap)
+    h.redraw()
     update_model(mut h.model, .ToggleTreeTab, mut cmds)
     h.redraw()
     assert(h.model.proc_tab == .Tree)
@@ -123,6 +208,9 @@ test "native UI harness renders responsive split, Processes tab, Tree view, Popo
     update_model(mut h.model, .OpenOverlay { kind: .BatteryDrawer, owner: ui.Id.none() }, mut cmds)
     h.redraw()
     assert(h.model.overlay == .BatteryDrawer)
+    // Also verify BatteryDrawer renders cleanly without a total_watts sensor (Idx fallback)
+    h.model.snapshot.power.total_watts = .None
+    h.redraw()
     update_model(mut h.model, .OpenOverlay { kind: .SensorsDrawer, owner: ui.Id.none() }, mut cmds)
     h.redraw()
     assert(h.model.overlay == .SensorsDrawer)
@@ -140,4 +228,768 @@ test "native UI harness renders responsive split, Processes tab, Tree view, Popo
     update_model(mut h.model, .SetNetMode { nav: hero.Navigation { index: 0, target: ui.Id.none(), from_key: false } }, mut cmds)
     h.redraw()
     assert(h.model.net_tab_mode == .Apps)
+
+    // HU-2.2: enable optional Energy column in Apps & PIDs, sort by .Energy, and render both ~W and Idx + "—" rows
+    update_model(mut h.model, .JumpToProcesses, mut cmds)
+    update_model(mut h.model, .SelectProcTab { nav: hero.Navigation { index: 0, target: ui.Id.none(), from_key: false } }, mut cmds)
+    update_model(mut h.model, .ToggleTableCol { table: .Apps, col: "energy" }, mut cmds)
+    update_model(mut h.model, .ToggleTableCol { table: .Pids, col: "energy" }, mut cmds)
+    assert(col_is_visible(get_table_pref(h.model.table_configs, .Apps), "energy"))
+    assert(col_is_visible(get_table_pref(h.model.table_configs, .Pids), "energy"))
+    if !h.model.snapshot.apps.is_empty() {
+        h.model.snapshot.apps[0].energy_readable = false
+    }
+    if !h.model.snapshot.procs.is_empty() {
+        h.model.snapshot.procs[0].energy_readable = false
+    }
+    update_model(mut h.model, .SortProcs { key: .Energy }, mut cmds)
+    assert(h.model.proc_sort.key == .Energy && h.model.proc_sort.desc)
+    h.model.snapshot.power.total_watts = .Some(14.8)
+    h.redraw()
+    // Render PIDs tab with Energy column sorted ascending and Idx fallback (no total_watts)
+    update_model(mut h.model, .SelectProcTab { nav: hero.Navigation { index: 2, target: ui.Id.none(), from_key: false } }, mut cmds)
+    update_model(mut h.model, .SortProcs { key: .Energy }, mut cmds)
+    assert(h.model.proc_sort.key == .Energy && !h.model.proc_sort.desc)
+    h.model.snapshot.power.total_watts = .None
+    h.redraw()
+}
+
+test "HU-2.5 self-monitor: parse_self_pid_from_stat, ToggleSelfMonitor, config persistence, and demo fixture" {
+    assert(parse_self_pid_from_stat("2075057 (omatop) R 1084 2075057 1084 0 -1 4194304") == .Some(2075057))
+    assert(parse_self_pid_from_stat("  4219 (oma top (dev)) S 1 4219 4219") == .Some(4219))
+    assert(parse_self_pid_from_stat("") == .None)
+    assert(parse_self_pid_from_stat("   \n") == .None)
+    assert(parse_self_pid_from_stat("0 (zero) S 0") == .None)
+    assert(parse_self_pid_from_stat("abc (bad) S 1") == .None)
+
+    // Default demo model has self_monitor = false and realistic self_metrics matching procs
+    let demo = Model.new_demo()
+    assert(!demo.self_monitor)
+    assert(demo.snapshot.self_metrics.pid == 7420)
+    assert(demo.snapshot.self_metrics.poll_ms > 0.0)
+    if find_proc_by_pid(demo.snapshot, demo.snapshot.self_metrics.pid) is .Some(self_p) {
+        assert(self_p.name == "omatop")
+        assert(self_p.cpu_pct == demo.snapshot.self_metrics.cpu_pct)
+        assert(self_p.res_mb == demo.snapshot.self_metrics.rss_mb)
+    } else {
+        assert(false)
+    }
+
+    // Pure ToggleSelfMonitor transition in demo mode (no host save effect enqueued)
+    let cmds = ui.Cmds.new<Msg>()
+    update_model(mut demo, .ToggleSelfMonitor, mut cmds)
+    assert(demo.self_monitor)
+    assert(demo.pending_effects.is_empty())
+    update_model(mut demo, .ToggleSelfMonitor, mut cmds)
+    assert(!demo.self_monitor)
+
+    // Host mode enqueues SaveConfig with updated self_monitor boolean and apply_loaded_config restores it
+    let host_m = Model.from_snapshot(sample_demo_snapshot(), resolve_builtin_theme(.TokyoNight), true)
+    assert(!host_m.self_monitor)
+    let loaded = default_app_config()
+    loaded.self_monitor = true
+    apply_loaded_config(mut host_m, move loaded)
+    assert(host_m.self_monitor)
+
+    update_model(mut host_m, .ToggleSelfMonitor, mut cmds)
+    assert(!host_m.self_monitor)
+    assert(host_m.pending_effects.len() == 1)
+    if host_m.pending_effects[0] is .SaveConfig { toml_text } {
+        assert(toml_text.contains("self_monitor = false"))
+    } else {
+        assert(false)
+    }
+    update_model(mut host_m, .ToggleSelfMonitor, mut cmds)
+    assert(host_m.self_monitor)
+    assert(host_m.pending_effects.len() == 2)
+    if host_m.pending_effects[1] is .SaveConfig { toml_text } {
+        assert(toml_text.contains("self_monitor = true"))
+    } else {
+        assert(false)
+    }
+}
+
+test "HU-2.5 native UI harness renders Self-Monitor OFF and ON across Topbar widths, Settings General, and Processes" {
+    let cmds = ui.Cmds.new<Msg>()
+
+    // 1. Wide window (>= 980pt): OFF default, then ON with full pill, Settings General, Apps & PIDs self-row highlight
+    let h_wide = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), 1480.0, 880.0, false)
+    assert(!h_wide.model.self_monitor)
+    h_wide.redraw()
+
+    // Open Settings -> General while OFF
+    update_model(mut h_wide.model, .OpenOverlay { kind: .Settings, owner: ui.Id.none() }, mut cmds)
+    assert(h_wide.model.settings_tab == .General)
+    h_wide.redraw()
+
+    // Toggle Self-Monitor ON and re-render Settings -> General
+    update_model(mut h_wide.model, .ToggleSelfMonitor, mut cmds)
+    assert(h_wide.model.self_monitor)
+    h_wide.redraw()
+
+    // Close Settings -> inspect wide Topbar pill + SelfMonitor tooltip + Processes Apps & PIDs highlight
+    update_model(mut h_wide.model, .CloseOverlay, mut cmds)
+    update_model(mut h_wide.model, .HoverTip { tip: .SelfMonitor, event: .Enter { rect: ui.Rect.new(1020.0, 10.0, 180.0, 28.0) } }, mut cmds)
+    h_wide.redraw()
+    update_model(mut h_wide.model, .HoverTip { tip: .SelfMonitor, event: .Leave }, mut cmds)
+
+    // Switch Processes tab between Apps and PIDs with Self-Monitor ON
+    update_model(mut h_wide.model, .SelectProcTab { nav: hero.Navigation { index: 0, target: ui.Id.none(), from_key: false } }, mut cmds)
+    h_wide.redraw()
+    update_model(mut h_wide.model, .SelectProcTab { nav: hero.Navigation { index: 2, target: ui.Id.none(), from_key: false } }, mut cmds)
+    h_wide.redraw()
+
+    // 2. Geometric Topbar & bottom Status Bar verification across all widths (no clipping or overlap, both On AC and Discharging)
+    let widths: [f32; 10] = [640.0, 740.0, 760.0, 800.0, 840.0, 920.0, 980.0, 1080.0, 1200.0, 1480.0]
+    let ac_modes: [bool; 2] = [false, true]
+    for on_ac in ac_modes {
+        for w in widths {
+            let m = Model.new_demo()
+            m.snapshot.hostname = "omarchy-laptop"
+            m.snapshot.power.on_ac = on_ac
+            update_model(mut m, .ToggleSelfMonitor, mut cmds)
+            let h = hero.scene.Harness.open<Model, Msg>(move m, w, 720.0, false)
+            h.redraw()
+
+            let nav_path = if w >= 1400.0 {
+                "root/shell/topbar_wrap/topbar/tb_center/main_nav_split"
+            } else {
+                "root/shell/topbar_wrap/topbar/tb_center/main_nav"
+            }
+            let wrap_r = h.find("root/shell/topbar_wrap")
+            let left_r = h.find("root/shell/topbar_wrap/topbar/tb_left")
+            let brand_r = h.find("root/shell/topbar_wrap/topbar/tb_left/brand")
+            let nav_r = h.find(nav_path)
+            let energy_r = h.find("root/shell/topbar_wrap/topbar/tb_right/energy_btn")
+            let settings_r = h.find("root/shell/topbar_wrap/topbar/tb_right/settings_btn")
+            let host_r = h.find("root/shell/statusbar/host")
+            let pill_r = h.find("root/shell/statusbar/self_mon_pill")
+
+            assert(wrap_r.is_some())
+            assert(left_r.is_some())
+            assert(brand_r.is_some())
+            assert(nav_r.is_some())
+            assert(energy_r.is_some())
+            assert(settings_r.is_some())
+            assert(host_r.is_some())
+            assert(pill_r.is_some())
+
+            // Verify vertical centering inside the 48pt topbar (nothing stuck to y = 0)
+            if wrap_r is .Some(wr) {
+                let mid_y = wr.y + wr.h * 0.5
+                if brand_r is .Some(br) {
+                    assert(br.y >= 4.0)
+                    let cy = br.y + br.h * 0.5
+                    assert(cy >= mid_y - 2.0 && cy <= mid_y + 2.0)
+                }
+                if nav_r is .Some(nr) {
+                    assert(nr.y >= 4.0)
+                    let cy = nr.y + nr.h * 0.5
+                    assert(cy >= mid_y - 2.0 && cy <= mid_y + 2.0)
+                }
+                if energy_r is .Some(er) {
+                    assert(er.y >= 4.0)
+                    let cy = er.y + er.h * 0.5
+                    assert(cy >= mid_y - 2.0 && cy <= mid_y + 2.0)
+                }
+                if settings_r is .Some(sr) {
+                    assert(sr.y >= 4.0)
+                    let cy = sr.y + sr.h * 0.5
+                    assert(cy >= mid_y - 2.0 && cy <= mid_y + 2.0)
+                }
+            }
+
+            if left_r is .Some(lr) {
+                if nav_r is .Some(nr) {
+                    assert(lr.x + lr.w <= nr.x + 0.5)
+                }
+            }
+            if nav_r is .Some(nr) {
+                if energy_r is .Some(er) {
+                    assert(nr.x + nr.w <= er.x + 0.5)
+                }
+            }
+            if energy_r is .Some(er) {
+                if settings_r is .Some(sr) {
+                    assert(er.x + er.w <= sr.x + 0.5)
+                }
+            }
+            if settings_r is .Some(sr) {
+                assert(sr.x + sr.w <= w + 0.5)
+            }
+            if host_r is .Some(hr) {
+                if pill_r is .Some(pr) {
+                    assert(pr.w > 20.0 && pr.h > 10.0)
+                    assert(hr.x + hr.w <= pr.x + 0.5)
+                    assert(pr.x + pr.w <= w + 0.5)
+                }
+            }
+        }
+    }
+}
+
+test "HU-3.2 System Info state transitions: OpenOverlay SystemInfoDrawer and CopySystemSpecs" {
+    let cmds = ui.Cmds.new<Msg>()
+
+    // Demo mode: open drawer and CopySystemSpecs produces confirmation toast without host effects
+    let demo = Model.new_demo()
+    assert(!demo.snapshot.sys_info.os_name.is_empty())
+    assert(sys_info_has_dmi(demo.snapshot.sys_info))
+
+    update_model(mut demo, .OpenOverlay { kind: .SystemInfoDrawer, owner: ui.Id.none() }, mut cmds)
+    assert(demo.overlay == .SystemInfoDrawer)
+
+    update_model(mut demo, .CopySystemSpecs, mut cmds)
+    assert(demo.pending_effects.is_empty())
+    assert(demo.notices.len() == 1)
+    assert(demo.notices[0].title == "System specs copied")
+
+    update_model(mut demo, .CloseOverlay, mut cmds)
+    assert(demo.overlay == .None)
+
+    // Host mode: CopySystemSpecs enqueues PendingHostEffect.CopyClipboard with formatted specs
+    let host_m = Model.from_snapshot(sample_demo_snapshot(), resolve_builtin_theme(.TokyoNight), true)
+    update_model(mut host_m, .OpenOverlay { kind: .SystemInfoDrawer, owner: ui.Id.none() }, mut cmds)
+    assert(host_m.overlay == .SystemInfoDrawer)
+    update_model(mut host_m, .CopySystemSpecs, mut cmds)
+    assert(host_m.pending_effects.len() == 1)
+    if host_m.pending_effects[0] is .CopyClipboard { text } {
+        assert(text.contains("OS: Omarchy (Arch Linux)"))
+        assert(text.contains("Kernel: 6.18.2-arch1-1"))
+        assert(text.contains("Compositor: Hyprland 0.57.2 (Wayland)"))
+        assert(text.contains("CPU: AMD Ryzen 7 7840U (8 threads)"))
+        assert(text.contains("Memory: 16.0 GB RAM · 8.0 GB Swap"))
+        assert(text.contains("System: Lenovo ThinkPad Z13 Gen 2"))
+    } else {
+        assert(false)
+    }
+}
+
+test "HU-3.2 native UI harness renders Topbar host trigger and System Info drawer with and without DMI" {
+    let cmds = ui.Cmds.new<Msg>()
+    let h = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), 1480.0, 880.0, false)
+    h.redraw()
+
+    // Clickable hostname · uptime · compositor trigger sits in the bottom Status Bar
+    let host_r = h.find("root/shell/statusbar/host")
+    assert(host_r.is_some())
+    if host_r is .Some(hr) {
+        assert(hr.w > 60.0 && hr.h >= 20.0)
+        assert(hr.y >= 840.0)
+    }
+
+    // Half-screen tiled laptop width (940pt) with Self-Monitor ON shows clean centered Topbar + full Status Bar with zero overlap
+    let m_half = Model.new_demo()
+    update_model(mut m_half, .ToggleSelfMonitor, mut cmds)
+    let h_half = hero.scene.Harness.open<Model, Msg>(move m_half, 940.0, 900.0, false)
+    h_half.redraw()
+    let half_host = h_half.find("root/shell/statusbar/host")
+    let half_pill = h_half.find("root/shell/statusbar/self_mon_pill")
+    let half_nav = h_half.find("root/shell/topbar_wrap/topbar/tb_center/main_nav")
+    let half_settings = h_half.find("root/shell/topbar_wrap/topbar/tb_right/settings_btn")
+    assert(half_host.is_some())
+    assert(half_pill.is_some())
+    assert(half_nav.is_some())
+    if half_host is .Some(hr) {
+        if half_pill is .Some(pr) {
+            assert(hr.x + hr.w <= pr.x + 0.5)
+            assert(pr.x + pr.w <= 940.5)
+        }
+    }
+    if half_settings is .Some(sr) {
+        assert(sr.x + sr.w <= 940.5)
+    }
+
+    // Hover tooltip on Topbar host trigger
+    update_model(mut h.model, .HoverTip { tip: .SystemInfo, event: .Enter { rect: ui.Rect.new(110.0, 11.0, 120.0, 26.0) } }, mut cmds)
+    h.redraw()
+    update_model(mut h.model, .HoverTip { tip: .SystemInfo, event: .Leave }, mut cmds)
+
+    // Open System Info drawer with full DMI info -> renders os_box, hw_box, dmi_box, and Copy specs button
+    update_model(mut h.model, .OpenOverlay { kind: .SystemInfoDrawer, owner: ui.Id.none() }, mut cmds)
+    h.redraw()
+    assert(h.model.overlay == .SystemInfoDrawer)
+    assert(h.find("root/sys_info_drawer").is_some())
+    assert(h.find("root/sys_info_drawer/place/panel/sys_actions/copy_specs").is_some())
+    assert(h.find("root/sys_info_drawer/place/panel/sys_info_scroll/os_box").is_some())
+    assert(h.find("root/sys_info_drawer/place/panel/sys_info_scroll/hw_box").is_some())
+    assert(h.find("root/sys_info_drawer/place/panel/sys_info_scroll/dmi_box").is_some())
+
+    // Trigger CopySystemSpecs and verify drawer + toast render cleanly
+    update_model(mut h.model, .CopySystemSpecs, mut cmds)
+    h.redraw()
+    assert(h.model.notices.len() == 1)
+
+    // Simulate VM/container without DMI or compositor -> dmi_box must be hidden cleanly
+    h.model.snapshot.sys_info = SystemInfo {
+        os_name: "Arch Linux"
+        kernel: "6.12.1-arch1-1"
+    }
+    h.redraw()
+    assert(h.find("root/sys_info_drawer/place/panel/sys_info_scroll/os_box").is_some())
+    assert(h.find("root/sys_info_drawer/place/panel/sys_info_scroll/hw_box").is_some())
+    assert(h.find("root/sys_info_drawer/place/panel/sys_info_scroll/dmi_box").is_none())
+
+    update_model(mut h.model, .CloseOverlay, mut cmds)
+    h.redraw()
+    assert(h.model.overlay == .None)
+}
+
+test "HU-3.3 Services & Startup state transitions, strict lazy polling, and safety invariants" {
+    let cmds = ui.Cmds.new<Msg>()
+
+    // 1. Strict lazy polling in host mode: NEVER poll services when on Summary/Processes/Disk/Network
+    let host_m = Model.from_snapshot(sample_demo_snapshot(), resolve_builtin_theme(.TokyoNight), true)
+    assert(host_m.main_view == .Summary)
+    assert(!host_m.needs_services_poll)
+
+    update_model(mut host_m, .Tick, mut cmds)
+    assert(host_m.needs_poll)
+    assert(!host_m.needs_services_poll)
+    host_m.needs_poll = false
+
+    update_model(mut host_m, .JumpToProcesses, mut cmds)
+    update_model(mut host_m, .Tick, mut cmds)
+    assert(!host_m.needs_services_poll)
+
+    update_model(mut host_m, .JumpToDisk, mut cmds)
+    update_model(mut host_m, .Tick, mut cmds)
+    assert(!host_m.needs_services_poll)
+
+    update_model(mut host_m, .JumpToNetwork, mut cmds)
+    update_model(mut host_m, .Tick, mut cmds)
+    assert(!host_m.needs_services_poll)
+
+    // Entering Services triggers lazy polling immediately
+    update_model(mut host_m, .SelectMainView { nav: hero.Navigation { index: 3, target: ui.Id.none(), from_key: false }, is_split: true }, mut cmds)
+    assert(host_m.main_view == .Services)
+    assert(host_m.needs_services_poll)
+    host_m.needs_services_poll = false
+
+    // Tick while in Services throttles systemd subprocess polls to every 5 ticks (~10 s)
+    update_model(mut host_m, .Tick, mut cmds)
+    assert(!host_m.needs_services_poll)
+    update_model(mut host_m, .Tick, mut cmds)
+    update_model(mut host_m, .Tick, mut cmds)
+    update_model(mut host_m, .Tick, mut cmds)
+    assert(!host_m.needs_services_poll)
+    update_model(mut host_m, .Tick, mut cmds)
+    assert(host_m.needs_services_poll)
+    host_m.needs_services_poll = false
+
+    // Switching back via single-pane tab index 4 also selects Services
+    update_model(mut host_m, .SelectMainView { nav: hero.Navigation { index: 0, target: ui.Id.none(), from_key: false }, is_split: false }, mut cmds)
+    assert(host_m.main_view == .Summary)
+    update_model(mut host_m, .SelectMainView { nav: hero.Navigation { index: 4, target: ui.Id.none(), from_key: false }, is_split: false }, mut cmds)
+    assert(host_m.main_view == .Services)
+    assert(host_m.needs_services_poll)
+
+    // Regular apply_snapshot preserves cached services & startup_apps when telemetry snap omits them
+    let empty_svc_snap = sample_demo_snapshot()
+    empty_svc_snap.services = []
+    empty_svc_snap.startup_apps = []
+    apply_snapshot(mut host_m, move empty_svc_snap)
+    assert(!host_m.snapshot.services.is_empty())
+    assert(!host_m.snapshot.startup_apps.is_empty())
+
+    // Inspecting a service in host mode opens ServiceDrawer and enqueues LoadServiceLogs
+    update_model(mut host_m, .InspectService { unit: "pipewire.service", scope: .User }, mut cmds)
+    assert(host_m.overlay == .ServiceDrawer)
+    assert(host_m.service_logs_loading)
+    assert(host_m.pending_effects.len() == 1)
+    if host_m.pending_effects[0] is .LoadServiceLogs { unit, scope } {
+        assert(unit == "pipewire.service" && scope == .User)
+    } else {
+        assert(false)
+    }
+
+    // CopyServiceLogs in host mode enqueues CopyClipboard
+    host_m.service_logs = "line1\nline2"
+    update_model(mut host_m, .CopyServiceLogs, mut cmds)
+    assert(host_m.pending_effects.len() == 2)
+    if host_m.pending_effects[1] is .CopyClipboard { text } {
+        assert(text == "line1\nline2")
+    } else {
+        assert(false)
+    }
+
+    // Safety invariant: System services are strictly read-only and CANNOT open ServiceConfirmDialog
+    update_model(mut host_m, .RequestServiceAction { unit: "NetworkManager.service", action: .Restart }, mut cmds)
+    assert(host_m.overlay == .ServiceDrawer)
+
+    // User services MUST pass through ServiceConfirmDialog before enqueuing RunUserServiceAction
+    update_model(mut host_m, .RequestServiceAction { unit: "pipewire.service", action: .Restart }, mut cmds)
+    assert(host_m.overlay == .ServiceConfirmDialog)
+    assert(host_m.service_confirm_unit == "pipewire.service")
+    assert(host_m.service_confirm_action == .Restart)
+    update_model(mut host_m, .ConfirmServiceAction, mut cmds)
+    assert(host_m.overlay == .None)
+    assert(host_m.pending_effects.len() == 3)
+    if host_m.pending_effects[2] is .RunUserServiceAction { unit, action } {
+        assert(unit == "pipewire.service" && action == .Restart)
+    } else {
+        assert(false)
+    }
+
+    // 2. Demo mode state transitions: filters, sub-views, stop/start mutation
+    let demo = Model.new_demo()
+    update_model(mut demo, .JumpToServices, mut cmds)
+    assert(demo.main_view == .Services)
+    assert(!demo.needs_services_poll)
+    update_model(mut demo, .SetServiceScopeFilter { filter: .Failed }, mut cmds)
+    assert(demo.service_scope_filter == .Failed)
+    update_model(mut demo, .SearchServices { query: "backup" }, mut cmds)
+    assert(demo.services_search == "backup")
+    update_model(mut demo, .ClearServicesFilters, mut cmds)
+    assert(demo.service_scope_filter == .All && demo.services_search.is_empty())
+
+    update_model(mut demo, .SetServicesMode { nav: hero.Navigation { index: 1, target: ui.Id.none(), from_key: false } }, mut cmds)
+    assert(demo.services_tab_mode == .Startup)
+    update_model(mut demo, .SetServicesMode { nav: hero.Navigation { index: 0, target: ui.Id.none(), from_key: false } }, mut cmds)
+    assert(demo.services_tab_mode == .Services)
+
+    update_model(mut demo, .InspectService { unit: "pipewire.service", scope: .User }, mut cmds)
+    assert(demo.overlay == .ServiceDrawer)
+    assert(!demo.service_logs_loading)
+    assert(demo.service_logs.contains("PipeWire"))
+
+    update_model(mut demo, .RequestServiceAction { unit: "pipewire.service", action: .Stop }, mut cmds)
+    assert(demo.overlay == .ServiceConfirmDialog)
+    update_model(mut demo, .ConfirmServiceAction, mut cmds)
+    assert(demo.overlay == .None)
+    if find_service(demo.snapshot.services.view_of(), "pipewire.service", .User) is .Some(pw) {
+        assert(pw.active_state == "inactive" && pw.sub_state == "dead")
+    } else {
+        assert(false)
+    }
+}
+
+test "HU-3.3 native UI harness renders Services tab, Startup Apps, ServiceDrawer, and confirmation dialog" {
+    let cmds = ui.Cmds.new<Msg>()
+
+    // 1. Wide split window (1480pt) -> 4-tab Topbar includes Services
+    let h = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), 1480.0, 880.0, false)
+    update_model(mut h.model, .JumpToServices, mut cmds)
+    h.redraw()
+
+    assert(h.model.main_view == .Services)
+    assert(h.find("root/shell/services_full/services_tab_col/svc_hero").is_some())
+    assert(h.find("root/shell/services_full/services_tab_col/svc_tbl_card").is_some())
+    assert(h.find("root/shell/services_full/services_tab_col/svc_tbl_card/svc_frame/svc_vp/svc_list").is_some())
+
+    // Scope filter toggle and search rendering
+    update_model(mut h.model, .SetServiceScopeFilter { filter: .Failed }, mut cmds)
+    h.redraw()
+    update_model(mut h.model, .SetServiceScopeFilter { filter: .All }, mut cmds)
+    h.redraw()
+
+    // Open ServiceDrawer for a User service -> shows action buttons + journalctl logs + Copy logs
+    update_model(mut h.model, .InspectService { unit: "pipewire.service", scope: .User }, mut cmds)
+    h.redraw()
+    assert(h.model.overlay == .ServiceDrawer)
+    assert(h.find("root/svc_drawer").is_some())
+    assert(h.find("root/svc_drawer/place/panel/svc_actions/btn_restart").is_some())
+    assert(h.find("root/svc_drawer/place/panel/svc_actions/btn_stop").is_some())
+    assert(h.find("root/svc_drawer/place/panel/logs_hd/copy_logs").is_some())
+    assert(h.find("root/svc_drawer/place/panel/log_frame/svc_logs_scroll").is_some())
+    assert(h.find("root/svc_drawer/place/panel/svc_ro_box").is_none())
+
+    // Trigger confirmation dialog for User service Restart -> renders hero.alert_dialog
+    update_model(mut h.model, .RequestServiceAction { unit: "pipewire.service", action: .Restart }, mut cmds)
+    h.redraw()
+    assert(h.model.overlay == .ServiceConfirmDialog)
+    assert(h.find("root/svc_confirm_dlg").is_some())
+    update_model(mut h.model, .ConfirmServiceAction, mut cmds)
+    h.redraw()
+    assert(h.model.overlay == .None)
+
+    // Open ServiceDrawer for a System service -> read-only notice ONLY (no Restart/Stop buttons)
+    update_model(mut h.model, .InspectService { unit: "NetworkManager.service", scope: .System }, mut cmds)
+    h.redraw()
+    assert(h.model.overlay == .ServiceDrawer)
+    assert(h.find("root/svc_drawer/place/panel/svc_ro_box").is_some())
+    assert(h.find("root/svc_drawer/place/panel/svc_actions").is_none())
+    update_model(mut h.model, .CloseOverlay, mut cmds)
+
+    // Switch to Startup Apps sub-view -> renders Startup KPIs and virtualized Startup table
+    update_model(mut h.model, .SetServicesMode { nav: hero.Navigation { index: 1, target: ui.Id.none(), from_key: false } }, mut cmds)
+    h.redraw()
+    assert(h.model.services_tab_mode == .Startup)
+    assert(h.find("root/shell/services_full/services_tab_col/svc_hero/svc_kpis/k_tot").is_some())
+    assert(h.find("root/shell/services_full/services_tab_col/svc_tbl_card/svc_frame/start_vp/start_list").is_some())
+
+    // Render educational tooltips introduced by HU-3.3
+    let tips: [TipId; 4] = [.TabServices, .SvcScope, .SvcState, .StartupSource]
+    for tip in tips {
+        update_model(mut h.model, .HoverTip { tip, event: .Enter { rect: ui.Rect.new(180.0, 120.0, 90.0, 18.0) } }, mut cmds)
+        h.redraw()
+    }
+    update_model(mut h.model, .DismissTip, mut cmds)
+
+    // 2. Single-pane half-screen width (940pt) -> 5-tab Topbar renders cleanly with Services active
+    let m_tiled = Model.new_demo()
+    update_model(mut m_tiled, .JumpToServices, mut cmds)
+    let h_tiled = hero.scene.Harness.open<Model, Msg>(move m_tiled, 940.0, 860.0, false)
+    h_tiled.redraw()
+    assert(h_tiled.find("root/shell/topbar_wrap/topbar/tb_center/main_nav").is_some())
+    assert(h_tiled.find("root/shell/services_full/services_tab_col/svc_tbl_card").is_some())
+}
+
+test "native UI harness verifies table tabs have no global scroll and fit cleanly above statusbar" {
+    let cmds = ui.Cmds.new<Msg>()
+    let sizes: [(f32, f32); 2] = [(940.0, 1148.0), (1080.0, 760.0)]
+    for (w, ht) in sizes {
+        let h = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), w, ht, false)
+        h.redraw()
+        // Summary keeps its vertical page scroll container
+        assert(h.find("root/shell/metrics_scroll").is_some())
+
+        // Processes: fills cleanly down to statusbar with no outer scroll
+        update_model(mut h.model, .JumpToProcesses, mut cmds)
+        h.redraw()
+        let sb_p = h.find("root/shell/statusbar")
+        let card_p = h.find("root/shell/procs_full/proc_card")
+        let vp_p = h.find("root/shell/procs_full/proc_card/proc_frame/proc_vp_outer/hclip/apps_vp")
+        assert(card_p.is_some() && vp_p.is_some() && sb_p.is_some())
+        if card_p is .Some(cr) {
+            if sb_p is .Some(sr) {
+                assert(cr.y + cr.h <= sr.y + 0.5)
+                assert(cr.y + cr.h >= sr.y - 16.0)
+            }
+        }
+        if vp_p is .Some(vr) { assert(vr.h >= 200.0) }
+
+        // Disk: no outer scroll, table card fits strictly above statusbar
+        update_model(mut h.model, .JumpToDisk, mut cmds)
+        h.redraw()
+        assert(h.find("root/shell/disk_full/disk_tab_scroll").is_none())
+        let sb_d = h.find("root/shell/statusbar")
+        let card_d = h.find("root/shell/disk_full/disk_tab_col/disk_tbl_card")
+        let vp_d = h.find("root/shell/disk_full/disk_tab_col/disk_tbl_card/disk_frame/disk_vp_outer/hclip/disk_vp")
+        assert(card_d.is_some() && vp_d.is_some() && sb_d.is_some())
+        if card_d is .Some(cr) {
+            if sb_d is .Some(sr) {
+                assert(cr.y + cr.h <= sr.y + 0.5)
+                assert(cr.y + cr.h >= sr.y - 16.0)
+            }
+        }
+        if vp_d is .Some(vr) { assert(vr.h >= 100.0) }
+
+        // Network: no outer scroll, Connections table fits strictly above statusbar
+        update_model(mut h.model, .JumpToNetwork, mut cmds)
+        h.redraw()
+        assert(h.find("root/shell/net_full/net_tab_scroll").is_none())
+        let sb_n = h.find("root/shell/statusbar")
+        let card_n = h.find("root/shell/net_full/net_tab_col/net_tbl_card")
+        let vp_n = h.find("root/shell/net_full/net_tab_col/net_tbl_card/net_frame/conn_vp_outer/hclip/conn_vp")
+        assert(card_n.is_some() && vp_n.is_some() && sb_n.is_some())
+        if card_n is .Some(cr) {
+            if sb_n is .Some(sr) {
+                assert(cr.y + cr.h <= sr.y + 0.5)
+                assert(cr.y + cr.h >= sr.y - 16.0)
+            }
+        }
+        if vp_n is .Some(vr) { assert(vr.h >= 100.0) }
+
+        // Services: no outer scroll, hero pinned at top and Services table fits strictly above statusbar
+        update_model(mut h.model, .JumpToServices, mut cmds)
+        h.redraw()
+        assert(h.find("root/shell/services_full/services_tab_scroll").is_none())
+        let sb_s = h.find("root/shell/statusbar")
+        let card_s = h.find("root/shell/services_full/services_tab_col/svc_tbl_card")
+        let vp_s = h.find("root/shell/services_full/services_tab_col/svc_tbl_card/svc_frame/svc_vp")
+        assert(card_s.is_some() && vp_s.is_some() && sb_s.is_some())
+        if card_s is .Some(cr) {
+            if sb_s is .Some(sr) {
+                assert(cr.y + cr.h <= sr.y + 0.5)
+                assert(cr.y + cr.h >= sr.y - 16.0)
+            }
+        }
+        if vp_s is .Some(vr) { assert(vr.h >= 180.0) }
+    }
+
+    // Wide split mode (1480x880): Summary keeps metrics_scroll while right Processes pane fills cleanly above statusbar
+    let hw = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), 1480.0, 880.0, false)
+    hw.redraw()
+    assert(hw.find("root/shell/split_ws/metrics_scroll").is_some())
+    let sb_w = hw.find("root/shell/statusbar")
+    let card_w = hw.find("root/shell/split_ws/procs_pane/proc_card")
+    let vp_w = hw.find("root/shell/split_ws/procs_pane/proc_card/proc_frame/proc_vp_outer/hclip/apps_vp")
+    assert(card_w.is_some() && vp_w.is_some() && sb_w.is_some())
+    if card_w is .Some(cr) {
+        if sb_w is .Some(sr) {
+            assert(cr.y + cr.h <= sr.y + 0.5)
+            assert(cr.y + cr.h >= sr.y - 16.0)
+        }
+    }
+    if vp_w is .Some(vr) { assert(vr.h >= 500.0) }
+}
+
+test "build_table_layout computes horizontal overflow cleanly and prevents flex collapse" {
+    let pref = default_table_pref(.Apps)
+    // Default Apps columns fit comfortably inside 892pt -> no horizontal scroll, name remains .Fr
+    let fit = build_table_layout(.Apps, pref, 892.0, 6.0, 36.0)
+    assert(fit.max_scroll_x == 0.0)
+    assert(fit.content_w == 892.0)
+    assert(fit.tracks[0] is .Fr { .. })
+
+    // Widening several columns past 892pt activates horizontal overflow and locks flex columns at >= min_width
+    let tc = default_table_configs()
+    apply_table_preset(mut tc, .Apps, .Full)
+    set_table_col_width(mut tc, .Apps, "origin", 240.0)
+    set_table_col_width(mut tc, .Apps, "cpu", 160.0)
+    set_table_col_width(mut tc, .Apps, "ram", 170.0)
+    let over = build_table_layout(.Apps, get_table_pref(tc, .Apps), 892.0, 6.0, 36.0)
+    assert(over.max_scroll_x > 100.0)
+    assert(over.content_w > 992.0)
+    // Unresized flex column (`name`) is locked to Fixed(min_width = 120.0) instead of collapsing to 0
+    if over.tracks[0] is .Fixed { pt } {
+        assert(pt == 120.0)
+    } else {
+        assert(false)
+    }
+}
+
+test "native UI harness verifies horizontal table scrolling when columns overflow viewport" {
+    let cmds = ui.Cmds.new<Msg>()
+    let h = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), 940.0, 1148.0, false)
+    update_model(mut h.model, .JumpToProcesses, mut cmds)
+    h.redraw()
+
+    // Default widths fit inside 940pt -> no horizontal scrollbar rendered
+    assert(h.find("root/shell/procs_full/proc_card/proc_frame/hscroll_bar").is_none())
+
+    // Widen columns manually so total width exceeds viewport
+    set_table_col_width(mut h.model.table_configs, .Apps, "name", 520.0)
+    set_table_col_width(mut h.model.table_configs, .Apps, "origin", 240.0)
+    set_table_col_width(mut h.model.table_configs, .Apps, "cpu", 160.0)
+    set_table_col_width(mut h.model.table_configs, .Apps, "ram", 170.0)
+    h.redraw()
+
+    // Horizontal scrollbar appears, card stays strictly inside window and above statusbar
+    assert(h.find("root/shell/procs_full/proc_card/proc_frame/hscroll_bar").is_some())
+    let card = h.find("root/shell/procs_full/proc_card")
+    let sb = h.find("root/shell/statusbar")
+    let clip0 = h.find("root/shell/procs_full/proc_card/proc_frame/proc_vp_outer/hclip")
+    let inner0 = h.find("root/shell/procs_full/proc_card/proc_frame/proc_vp_outer/hclip/h_inner")
+    assert(card.is_some() && sb.is_some() && clip0.is_some() && inner0.is_some())
+    if card is .Some(cr) {
+        assert(cr.w <= 940.0 - 23.0)
+        if sb is .Some(sr) { assert(cr.y + cr.h <= sr.y + 0.5) }
+    }
+    let start_x: f32 = 0.0
+    if clip0 is .Some(cl) {
+        if inner0 is .Some(inn) {
+            assert(std.f32.abs(inn.x - cl.x) <= 2.0)
+            assert(inn.w > cl.w + 150.0)
+            start_x = inn.x
+        }
+    }
+
+    // Pan horizontally by 220pt -> header + rows shift left by 220pt so off-screen right columns enter view
+    update_model(mut h.model, .ScrollTableX { table: .Apps, offset: 220.0 }, mut cmds)
+    h.redraw()
+    let inner1 = h.find("root/shell/procs_full/proc_card/proc_frame/proc_vp_outer/hclip/h_inner")
+    assert(inner1.is_some())
+    if inner1 is .Some(inn) {
+        assert(std.f32.abs((start_x - inn.x) - 220.0) <= 2.0)
+    }
+
+    // Dragging the horizontal scrollbar thumb updates offset cleanly
+    update_model(mut h.model, .HScrollDragStart { table: .Apps, base_x: 220.0, ratio: 1.5, max_x: 400.0 }, mut cmds)
+    update_model(mut h.model, .HScrollDragMove { dx: 40.0 }, mut cmds)
+    update_model(mut h.model, .HScrollDragEnd, mut cmds)
+    assert(std.f32.abs(h.model.apps_scroll_x - 280.0) <= 0.5)
+
+    // Resetting columns restores offset to 0 and hides the horizontal scrollbar
+    update_model(mut h.model, .ResetTableConfig { table: .Apps }, mut cmds)
+    h.redraw()
+    assert(h.model.apps_scroll_x == 0.0)
+    assert(h.find("root/shell/procs_full/proc_card/proc_frame/hscroll_bar").is_none())
+
+    // Also verify Network -> Connections table horizontal overflow & panning
+    update_model(mut h.model, .JumpToNetwork, mut cmds)
+    set_table_col_width(mut h.model.table_configs, .Connections, "remote", 540.0)
+    set_table_col_width(mut h.model.table_configs, .Connections, "process", 280.0)
+    h.redraw()
+    assert(h.find("root/shell/net_full/net_tab_col/net_tbl_card/net_frame/hscroll_bar").is_some())
+    let cclip = h.find("root/shell/net_full/net_tab_col/net_tbl_card/net_frame/conn_vp_outer/hclip")
+    let c0 = h.find("root/shell/net_full/net_tab_col/net_tbl_card/net_frame/conn_vp_outer/hclip/h_inner")
+    assert(cclip.is_some() && c0.is_some())
+    update_model(mut h.model, .ScrollTableX { table: .Connections, offset: 180.0 }, mut cmds)
+    h.redraw()
+    let c1 = h.find("root/shell/net_full/net_tab_col/net_tbl_card/net_frame/conn_vp_outer/hclip/h_inner")
+    if c0 is .Some(r0) {
+        if c1 is .Some(r1) {
+            assert(std.f32.abs((r0.x - r1.x) - 180.0) <= 2.0)
+        }
+    }
+}
+
+test "HU-4.1 lazy polling scope skips ss off Network/ProcDrawer and triggers immediate refresh on entry" {
+    assert(!compute_poll_scope(.Summary, .None, false).include_net_sockets)
+    assert(!compute_poll_scope(.Processes, .None, false).include_net_sockets)
+    assert(!compute_poll_scope(.Disk, .None, false).include_net_sockets)
+    assert(!compute_poll_scope(.Services, .None, false).include_net_sockets)
+    assert(compute_poll_scope(.Network, .None, false).include_net_sockets)
+    assert(compute_poll_scope(.Summary, .ProcDrawer, false).include_net_sockets)
+    assert(compute_poll_scope(.Processes, .ProcDrawer, false).include_net_sockets)
+
+    let bat_scope = compute_poll_scope(.Summary, .BatteryDrawer, true)
+    assert(!bat_scope.include_net_sockets)
+    assert(bat_scope.force_upower_refresh)
+
+    let cmds = ui.Cmds.new<Msg>()
+    let host_m = Model.from_snapshot(sample_demo_snapshot(), resolve_builtin_theme(.TokyoNight), true)
+    assert(!host_m.needs_poll)
+    assert(!host_m.needs_upower_refresh)
+
+    // Switching to Processes or Disk does NOT force an out-of-band poll
+    update_model(mut host_m, .JumpToProcesses, mut cmds)
+    assert(!host_m.needs_poll)
+    update_model(mut host_m, .JumpToDisk, mut cmds)
+    assert(!host_m.needs_poll)
+
+    // Switching to Network triggers immediate poll so ss sockets appear right away
+    update_model(mut host_m, .JumpToNetwork, mut cmds)
+    assert(host_m.main_view == .Network)
+    assert(host_m.needs_poll)
+    host_m.needs_poll = false
+
+    // Selecting Network via Topbar tabs from Summary also triggers immediate poll
+    update_model(mut host_m, .SelectMainView { nav: hero.Navigation { index: 0, target: ui.Id.none(), from_key: false }, is_split: false }, mut cmds)
+    assert(host_m.main_view == .Summary)
+    assert(!host_m.needs_poll)
+    update_model(mut host_m, .SelectMainView { nav: hero.Navigation { index: 3, target: ui.Id.none(), from_key: false }, is_split: false }, mut cmds)
+    assert(host_m.main_view == .Network)
+    assert(host_m.needs_poll)
+    host_m.needs_poll = false
+
+    // Opening ProcDrawer from Summary triggers immediate poll for fresh sockets
+    update_model(mut host_m, .SelectMainView { nav: hero.Navigation { index: 0, target: ui.Id.none(), from_key: false }, is_split: false }, mut cmds)
+    update_model(mut host_m, .InspectPid { pid: 4120 }, mut cmds)
+    assert(host_m.overlay == .ProcDrawer)
+    assert(host_m.needs_poll)
+    host_m.needs_poll = false
+
+    // Opening BatteryDrawer triggers immediate upower refresh once
+    update_model(mut host_m, .OpenOverlay { kind: .BatteryDrawer, owner: ui.Id.none() }, mut cmds)
+    assert(host_m.overlay == .BatteryDrawer)
+    assert(host_m.needs_upower_refresh)
+    assert(host_m.needs_poll)
+    host_m.needs_poll = false
+
+    // Opening SensorsDrawer triggers immediate poll with include_all_sensors = true
+    update_model(mut host_m, .OpenOverlay { kind: .SensorsDrawer, owner: ui.Id.none() }, mut cmds)
+    assert(host_m.overlay == .SensorsDrawer)
+    assert(host_m.needs_poll)
+    assert(compute_poll_scope(.Summary, .SensorsDrawer, false).include_all_sensors)
+    assert(!compute_poll_scope(.Summary, .None, false).include_all_sensors)
+
+    // Lossless /proc/<pid>/io permission gate: skips guaranteed-EACCES opens for non-root while preserving root + own UID
+    assert(should_attempt_proc_io(.Some(1000), 1000, false))
+    assert(!should_attempt_proc_io(.Some(1000), 0, false))
+    assert(!should_attempt_proc_io(.Some(1000), 1000, true))
+    assert(should_attempt_proc_io(.Some(0), 0, true))
+    assert(should_attempt_proc_io(.Some(0), 1000, false))
 }

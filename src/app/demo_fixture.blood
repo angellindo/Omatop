@@ -3,79 +3,100 @@ namespace omatop
 
 pub fn sample_demo_snapshot() -> SystemSnapshot {
     let procs: Vec<ProcEntry> = [
-        ProcEntry { pid: 1, ppid: 0, name: "systemd", cmdline: "/sbin/init splash", user: "root", uid: 0, is_root: true, kind: .System, cgroup_app: "systemd", state: "S", cpu_pct: 0.2, res_mb: 18.0, virt_mb: 170.0, shr_mb: 11.0, nice: 0, threads: 1, io_mbs: 0.0, disk_readable: false, cpu_ticks: 100, proc_count: 1 },
-        ProcEntry { pid: 2, ppid: 0, name: "kthreadd", cmdline: "[kthreadd]", user: "root", uid: 0, is_root: true, kthread: true, kind: .System, cgroup_app: "kthreadd", state: "S", cpu_pct: 0.1, res_mb: 0.0, virt_mb: 0.0, shr_mb: 0.0, nice: 0, threads: 1, io_mbs: 0.0, disk_readable: false, cpu_ticks: 10, proc_count: 1 },
-        ProcEntry { pid: 640, ppid: 1, name: "NetworkManager", cmdline: "/usr/bin/NetworkManager --no-daemon", user: "root", uid: 0, is_root: true, kind: .SystemService, cgroup_app: "NetworkManager", state: "S", cpu_pct: 0.3, res_mb: 24.0, virt_mb: 310.0, shr_mb: 14.0, nice: 0, threads: 4, io_mbs: 0.0, disk_readable: false, net_readable: false, net_conns: 2, net_proto: "UDP :68", cpu_ticks: 120, proc_count: 1 },
-        ProcEntry { pid: 1084, ppid: 1, name: "Hyprland", cmdline: "/usr/bin/Hyprland", user: "angel", uid: 1000, kind: .UserService, cgroup_app: "Hyprland", state: "S", cpu_pct: 1.9, res_mb: 315.0, virt_mb: 2450.0, shr_mb: 112.0, nice: -5, threads: 8, io_mbs: 0.3, disk_readable: true, disk_read_mbs: 0.21, disk_write_mbs: 0.09, disk_total_mb: 31.0, disk_syscalls: 4, cpu_ticks: 400, proc_count: 1 },
+        ProcEntry { pid: 1, ppid: 0, start_time: 10, name: "systemd", cmdline: "/sbin/init splash", user: "root", uid: 0, is_root: true, kind: .System, cgroup_app: "systemd", state: "S", cpu_pct: 0.2, res_mb: 18.0, virt_mb: 170.0, shr_mb: 11.0, nice: 0, threads: 1, io_mbs: 0.0, disk_readable: false, ctxt_switches_s: 40.0, energy_impact: compute_energy_impact(0.2, 40.0, 0.0), energy_readable: true, cpu_ticks: 100, proc_count: 1 },
+        ProcEntry { pid: 2, ppid: 0, start_time: 20, name: "kthreadd", cmdline: "[kthreadd]", user: "root", uid: 0, is_root: true, kthread: true, kind: .System, cgroup_app: "kthreadd", state: "S", cpu_pct: 0.1, res_mb: 0.0, virt_mb: 0.0, shr_mb: 0.0, nice: 0, threads: 1, io_mbs: 0.0, disk_readable: false, ctxt_switches_s: 20.0, energy_impact: compute_energy_impact(0.1, 20.0, 0.0), energy_readable: true, cpu_ticks: 10, proc_count: 1 },
+        ProcEntry { pid: 640, ppid: 1, start_time: 1400, name: "NetworkManager", cmdline: "/usr/bin/NetworkManager --no-daemon", user: "root", uid: 0, is_root: true, kind: .SystemService, cgroup_app: "NetworkManager", state: "S", cpu_pct: 0.3, res_mb: 24.0, virt_mb: 310.0, shr_mb: 14.0, nice: 0, threads: 4, io_mbs: 0.0, disk_readable: false, net_readable: false, net_conns: 2, net_proto: "UDP :68", ctxt_switches_s: 80.0, energy_impact: compute_energy_impact(0.3, 80.0, 0.0), energy_readable: true, cpu_ticks: 120, proc_count: 1 },
+        ProcEntry { pid: 1084, ppid: 1, start_time: 2800, name: "Hyprland", cmdline: "/usr/bin/Hyprland", user: "angel", uid: 1000, kind: .UserService, cgroup_app: "Hyprland", state: "S", cpu_pct: 1.9, res_mb: 315.0, virt_mb: 2450.0, shr_mb: 112.0, nice: -5, threads: 8, io_mbs: 0.3, disk_readable: true, disk_read_mbs: 0.21, disk_write_mbs: 0.09, disk_total_mb: 31.0, disk_syscalls: 4, ctxt_switches_s: 460.0, energy_impact: compute_energy_impact(1.9, 460.0, 0.3), energy_readable: true, cpu_ticks: 400, proc_count: 1 },
         ProcEntry {
-            pid: 4120, ppid: 1084, name: "zen-bin", cmdline: "/usr/lib/zen-browser/zen-bin --enable-wayland-ime", user: "angel", uid: 1000, kind: .App, cgroup_app: "Zen Browser", state: "R", cpu_pct: 11.4, res_mb: 1966.0, virt_mb: 18400.0, shr_mb: 310.0, nice: 0, threads: 42, io_mbs: 14.2,
+            pid: 4120, ppid: 1084, start_time: 9100, name: "zen-bin", cmdline: "/usr/lib/zen-browser/zen-bin --enable-wayland-ime", user: "angel", uid: 1000, kind: .App, cgroup_app: "Zen Browser", state: "R", cpu_pct: 11.4, res_mb: 1966.0, virt_mb: 18400.0, shr_mb: 310.0, nice: 0, threads: 42, io_mbs: 14.2,
             disk_readable: true, disk_read_mbs: 9.8, disk_write_mbs: 4.4, disk_total_mb: 980.0, disk_syscalls: 162,
             net_readable: true, net_rx_mbs: 2.65, net_tx_mbs: 0.18, net_total_mb: 740.0, net_conns: 14, net_proto: "TCP :443",
             net_sockets: [
                 ProcSocket { proto: "TCP", peer: "142.250.190.46:443", state: "ESTAB", rx_mb: 512.0, tx_mb: 24.0 },
                 ProcSocket { proto: "UDP", peer: "104.18.32.7:443", state: "UNCONN", rx_mb: 0.0, tx_mb: 0.0 }
             ],
+            ctxt_switches_s: 1500.0, energy_impact: compute_energy_impact(11.4, 1500.0, 14.2), energy_readable: true,
             cpu_ticks: 1200, proc_count: 1
         },
         ProcEntry {
-            pid: 4188, ppid: 4120, name: "Web Content", cmdline: "/usr/lib/zen-browser/zen-bin -contentproc -tab", user: "angel", uid: 1000, kind: .App, cgroup_app: "Zen Browser", state: "R", cpu_pct: 7.1, res_mb: 1120.0, virt_mb: 11200.0, shr_mb: 180.0, nice: 0, threads: 18, io_mbs: 6.8,
+            pid: 4188, ppid: 4120, start_time: 9120, name: "Web Content", cmdline: "/usr/lib/zen-browser/zen-bin -contentproc -tab", user: "angel", uid: 1000, kind: .App, cgroup_app: "Zen Browser", state: "R", cpu_pct: 7.1, res_mb: 1120.0, virt_mb: 11200.0, shr_mb: 180.0, nice: 0, threads: 18, io_mbs: 6.8,
             disk_readable: true, disk_read_mbs: 4.4, disk_write_mbs: 2.4, disk_total_mb: 440.0, disk_syscalls: 83,
             net_readable: true, net_rx_mbs: 0.47, net_tx_mbs: 0.06, net_total_mb: 244.0, net_conns: 4, net_proto: "TCP :443",
+            ctxt_switches_s: 900.0, energy_impact: compute_energy_impact(7.1, 900.0, 6.8), energy_readable: true,
             cpu_ticks: 820, proc_count: 1
         },
         ProcEntry {
-            pid: 5381, ppid: 1084, name: "t3-code", cmdline: "/opt/t3-code/t3-code --ozone-platform=wayland", user: "angel", uid: 1000, kind: .App, cgroup_app: "T3 Code", state: "S", cpu_pct: 6.2, res_mb: 1208.0, virt_mb: 9200.0, shr_mb: 185.0, nice: 0, threads: 24, io_mbs: 15.7,
+            pid: 5381, ppid: 1084, start_time: 11200, name: "t3-code", cmdline: "/opt/t3-code/t3-code --ozone-platform=wayland", user: "angel", uid: 1000, kind: .App, cgroup_app: "T3 Code", state: "S", cpu_pct: 6.2, res_mb: 1208.0, virt_mb: 9200.0, shr_mb: 185.0, nice: 0, threads: 24, io_mbs: 15.7,
             disk_readable: true, disk_read_mbs: 11.6, disk_write_mbs: 4.1, disk_total_mb: 860.0, disk_syscalls: 184,
             net_readable: true, net_rx_mbs: 0.64, net_tx_mbs: 0.31, net_total_mb: 312.0, net_conns: 7, net_proto: "TCP :443",
             net_sockets: [
                 ProcSocket { proto: "TCP", peer: "172.64.155.209:443", state: "ESTAB", rx_mb: 210.0, tx_mb: 102.0 }
             ],
+            ctxt_switches_s: 1150.0, energy_impact: compute_energy_impact(6.2, 1150.0, 15.7), energy_readable: true,
             cpu_ticks: 700, proc_count: 1
         },
         ProcEntry {
-            pid: 2904, ppid: 1084, name: "ghostty", cmdline: "/usr/bin/ghostty", user: "angel", uid: 1000, kind: .App, cgroup_app: "Ghostty", state: "S", cpu_pct: 2.1, res_mb: 240.0, virt_mb: 1800.0, shr_mb: 62.0, nice: 0, threads: 5, io_mbs: 0.6,
+            pid: 2904, ppid: 1084, start_time: 6400, name: "ghostty", cmdline: "/usr/bin/ghostty", user: "angel", uid: 1000, kind: .App, cgroup_app: "Ghostty", state: "S", cpu_pct: 2.1, res_mb: 240.0, virt_mb: 1800.0, shr_mb: 62.0, nice: 0, threads: 5, io_mbs: 0.6,
             disk_readable: true, disk_read_mbs: 0.42, disk_write_mbs: 0.18, disk_total_mb: 48.0, disk_syscalls: 8,
             net_readable: true, net_rx_mbs: 0.41, net_tx_mbs: 0.08, net_total_mb: 96.0, net_conns: 2, net_proto: "TCP :22",
             net_sockets: [
                 ProcSocket { proto: "TCP", peer: "100.84.12.9:22", state: "ESTAB", rx_mb: 72.0, tx_mb: 24.0 }
             ],
+            ctxt_switches_s: 570.0, energy_impact: compute_energy_impact(2.1, 570.0, 0.6), energy_readable: true,
             cpu_ticks: 310, proc_count: 1
         },
         ProcEntry {
-            pid: 6102, ppid: 1084, name: "spotify", cmdline: "/usr/bin/spotify", user: "angel", uid: 1000, kind: .Flatpak, cgroup_app: "Spotify", state: "S", cpu_pct: 1.8, res_mb: 410.0, virt_mb: 4100.0, shr_mb: 94.0, nice: 5, threads: 14, io_mbs: 1.82,
+            pid: 6102, ppid: 1084, start_time: 12400, name: "spotify", cmdline: "/usr/bin/spotify", user: "angel", uid: 1000, kind: .Flatpak, cgroup_app: "Spotify", state: "S", cpu_pct: 1.8, res_mb: 410.0, virt_mb: 4100.0, shr_mb: 94.0, nice: 5, threads: 14, io_mbs: 1.82,
             disk_readable: true, disk_read_mbs: 1.1, disk_write_mbs: 0.72, disk_total_mb: 295.0, disk_syscalls: 26,
             net_readable: true, net_rx_mbs: 0.42, net_tx_mbs: 0.03, net_total_mb: 218.0, net_conns: 4, net_proto: "TCP :4070",
             net_sockets: [
                 ProcSocket { proto: "TCP", peer: "35.186.224.25:4070", state: "ESTAB", rx_mb: 214.0, tx_mb: 4.0 }
             ],
+            ctxt_switches_s: 740.0, energy_impact: compute_energy_impact(1.8, 740.0, 1.82), energy_readable: true,
             cpu_ticks: 290, proc_count: 1
         },
         ProcEntry {
-            pid: 8821, ppid: 1, name: "postgres", cmdline: "postgres -D /var/lib/postgresql/data", user: "root", uid: 0, is_root: true, kind: .Container, cgroup_app: "postgres", state: "S", cpu_pct: 1.2, res_mb: 180.0, virt_mb: 890.0, shr_mb: 42.0, nice: 0, threads: 6, io_mbs: 1.46,
+            pid: 8821, ppid: 1, start_time: 15800, name: "postgres", cmdline: "postgres -D /var/lib/postgresql/data", user: "root", uid: 0, is_root: true, kind: .Container, cgroup_app: "postgres", state: "S", cpu_pct: 1.2, res_mb: 180.0, virt_mb: 890.0, shr_mb: 42.0, nice: 0, threads: 6, io_mbs: 1.46,
             disk_readable: true, disk_read_mbs: 0.85, disk_write_mbs: 0.61, disk_total_mb: 412.0, disk_syscalls: 29,
             net_readable: true, net_rx_mbs: 0.14, net_tx_mbs: 0.11, net_total_mb: 64.0, net_conns: 3, net_proto: "TCP :5432",
             net_sockets: [
                 ProcSocket { proto: "TCP", peer: "127.0.0.1:5432", state: "LISTEN", rx_mb: 34.0, tx_mb: 30.0 }
             ],
+            ctxt_switches_s: 240.0, energy_impact: compute_energy_impact(1.2, 240.0, 1.46), energy_readable: true,
             cpu_ticks: 210, proc_count: 1
         },
-        ProcEntry { pid: 7821, ppid: 1, name: "updater-helper", cmdline: "[updater-helper] <defunct>", user: "angel", uid: 1000, kind: .App, cgroup_app: "updater-helper", state: "Z", cpu_pct: 0.0, res_mb: 0.0, virt_mb: 0.0, shr_mb: 0.0, nice: 10, threads: 1, io_mbs: 0.0, disk_readable: true, cpu_ticks: 0, proc_count: 1 }
+        ProcEntry { pid: 7420, ppid: 1084, start_time: 17200, name: "omatop", cmdline: "/usr/bin/omatop", user: "angel", uid: 1000, kind: .App, cgroup_app: "omatop", state: "S", cpu_pct: 0.4, res_mb: 28.0, virt_mb: 420.0, shr_mb: 16.0, nice: 0, threads: 4, io_mbs: 0.0, disk_readable: true, ctxt_switches_s: 60.0, energy_impact: compute_energy_impact(0.4, 60.0, 0.0), energy_readable: true, cpu_ticks: 90, proc_count: 1 },
+        ProcEntry { pid: 7821, ppid: 1, start_time: 18900, name: "updater-helper", cmdline: "[updater-helper] <defunct>", user: "angel", uid: 1000, kind: .App, cgroup_app: "updater-helper", state: "Z", cpu_pct: 0.0, res_mb: 0.0, virt_mb: 0.0, shr_mb: 0.0, nice: 10, threads: 1, io_mbs: 0.0, disk_readable: true, ctxt_switches_s: 0.0, energy_impact: 0.0, energy_readable: true, cpu_ticks: 0, proc_count: 1 }
     ]
     let apps = group_processes_by_app(procs.view_of())
     SystemSnapshot {
         hostname: "omarchy"
         uptime_secs: 15720
+        sampled_at_ms: 15720000
+        sys_info: SystemInfo {
+            os_name: "Omarchy (Arch Linux)"
+            kernel: "6.18.2-arch1-1"
+            compositor: "Hyprland 0.57.2 (Wayland)"
+            sys_vendor: "Lenovo"
+            product_name: "ThinkPad Z13 Gen 2"
+            board_name: "21JVCTO1WW"
+            bios_version: "N3WET45W (1.20)"
+            bios_date: "08/14/2025"
+        }
         cpu: CpuSnapshot {
             model_name: "AMD Ryzen 7 7840U"
             core_count: 8
-            usage: CpuSample { total_pct: 24.0, user_pct: 19.0, sys_pct: 4.0, iowait_pct: 1.0, nice_pct: 0.0 }
-            core_pcts: [22.0, 18.0, 41.0, 15.0, 29.0, 20.0, 14.0, 31.0]
+            usage: .Measured(CpuSample { total_pct: 24.0, user_pct: 19.0, sys_pct: 4.0, iowait_pct: 1.0, nice_pct: 0.0 })
+            core_pcts: [
+                .Measured(22.0), .Measured(18.0), .Measured(41.0), .Measured(15.0),
+                .Measured(29.0), .Measured(20.0), .Measured(14.0), .Measured(31.0)
+            ]
             load_1m: 1.42
             load_5m: 1.28
             load_15m: 1.05
-            freq_ghz: 3.2
-            temp_c: .Some(54.0)
-            watts: .Some(9.2)
+            freq_ghz: .Measured(3.2)
+            temp_c: .Measured(54.0)
+            watts: .Measured(9.2)
         }
         mem: MemorySnapshot {
             total_kb: 16777216
@@ -91,14 +112,46 @@ pub fn sample_demo_snapshot() -> SystemSnapshot {
             name: "AMD Radeon 780M"
             card_id: "card0"
             suspended: false
-            busy_pct: .Some(14.0)
-            temp_c: .Some(49.0)
-            watts: .Some(4.1)
+            busy_pct: .Measured(14.0)
+            temp_c: .Measured(49.0)
+            watts: .Measured(4.1)
             vram_used_mb: .Some(1126)
             vram_total_mb: .Some(4096)
             gtt_used_mb: .Some(307)
         }]
         disks: [DiskInfo { device: "nvme0n1", read_mbs: 28.0, write_mbs: 12.0, iops: 420, active_pct: 6.0, used_gb: .Some(184.0), total_gb: .Some(476.0) }]
+        mounts: [
+            MountInfo {
+                source: "/dev/mapper/root"
+                fs_type: "btrfs"
+                mountpoint: "/"
+                used_gb: 184.0
+                avail_gb: 292.0
+                total_gb: 476.0
+                used_pct: 38.7
+                extra_subvols: ["/home", "/var/log", "/var/cache/pacman/pkg"]
+            },
+            MountInfo {
+                source: "/dev/nvme0n1p1"
+                fs_type: "vfat"
+                mountpoint: "/boot"
+                used_gb: 1.3
+                avail_gb: 0.7
+                total_gb: 2.0
+                used_pct: 65.0
+                extra_subvols: []
+            },
+            MountInfo {
+                source: "/dev/sda1"
+                fs_type: "ext4"
+                mountpoint: "/run/media/angel/Backup"
+                used_gb: 412.0
+                avail_gb: 519.0
+                total_gb: 931.0
+                used_pct: 44.3
+                extra_subvols: []
+            }
+        ]
         nets: [
             NetInfo { iface: "wlan0", operstate: "up", physical: true, rx_mbs: 4.2, tx_mbs: 0.6, total_rx_mb: 1240.0, total_tx_mb: 180.0 },
             NetInfo { iface: "tailscale0", operstate: "unknown", physical: false, rx_mbs: 0.08, tx_mbs: 0.02, total_rx_mb: 42.0, total_tx_mb: 11.0 },
@@ -158,6 +211,23 @@ pub fn sample_demo_snapshot() -> SystemSnapshot {
         }
         procs
         apps
+        services: [
+            ServiceEntry { unit: "backup-sync.service", scope: .User, load_state: "loaded", active_state: "failed", sub_state: "failed", description: "Local backup sync timer unit" },
+            ServiceEntry { unit: "pipewire.service", scope: .User, load_state: "loaded", active_state: "active", sub_state: "running", description: "PipeWire Multimedia Service" },
+            ServiceEntry { unit: "wireplumber.service", scope: .User, load_state: "loaded", active_state: "active", sub_state: "running", description: "Multimedia Service Session Manager" },
+            ServiceEntry { unit: "omatop-preview.service", scope: .User, load_state: "loaded", active_state: "active", sub_state: "running", description: "OmaTop live preview" },
+            ServiceEntry { unit: "NetworkManager.service", scope: .System, load_state: "loaded", active_state: "active", sub_state: "running", description: "Network Manager" },
+            ServiceEntry { unit: "bluetooth.service", scope: .System, load_state: "loaded", active_state: "active", sub_state: "running", description: "Bluetooth service" },
+            ServiceEntry { unit: "systemd-resolved.service", scope: .System, load_state: "loaded", active_state: "active", sub_state: "running", description: "Network Name Resolution" },
+            ServiceEntry { unit: "docker.service", scope: .System, load_state: "loaded", active_state: "inactive", sub_state: "dead", description: "Docker Application Container Engine" }
+        ]
+        startup_apps: [
+            StartupEntry { name: "omarchy-shell", source: "Hyprland (autostart.lua)", command: "uwsm-app -- omarchy-shell", running: true },
+            StartupEntry { name: "hyprsunset", source: "Hyprland (autostart.lua)", command: "uwsm-app -- hyprsunset", running: true },
+            StartupEntry { name: "fcitx5", source: "XDG Autostart (.desktop)", command: "/usr/bin/fcitx5 -d", running: true },
+            StartupEntry { name: "tailscale-systray", source: "systemd --user (enabled)", command: "tailscale-systray.service", running: false }
+        ]
+        self_metrics: SelfMetrics { pid: 7420, cpu_pct: 0.4, rss_mb: 28.0, poll_ms: 3.8 }
         net_conns: [
             NetConnEntry {
                 id: 1, proto: "TCP", state: "ESTAB", scope: .Internet,

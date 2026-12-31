@@ -106,6 +106,7 @@ pub fn table_col_specs(id: TableId) -> Vec<ColSpec> {
             ColSpec { id: "state", label: "State", default_visible: true, compact_visible: false, required: false, default_width: 88.0, min_width: 64.0, max_width: 160.0, flex: 0.0 },
             ColSpec { id: "cpu", label: "CPU %", default_visible: true, compact_visible: true, required: false, default_width: 72.0, min_width: 54.0, max_width: 160.0, flex: 0.0 },
             ColSpec { id: "ram", label: "RAM", default_visible: true, compact_visible: true, required: false, default_width: 86.0, min_width: 64.0, max_width: 170.0, flex: 0.0 },
+            ColSpec { id: "energy", label: "Energy", default_visible: false, compact_visible: false, required: false, default_width: 84.0, min_width: 68.0, max_width: 170.0, flex: 0.0 },
             ColSpec { id: "virt", label: "VIRT", default_visible: false, compact_visible: false, required: false, default_width: 74.0, min_width: 56.0, max_width: 160.0, flex: 0.0 },
             ColSpec { id: "nice", label: "NI", default_visible: true, compact_visible: false, required: false, default_width: 46.0, min_width: 38.0, max_width: 100.0, flex: 0.0 }
         ]
@@ -125,6 +126,7 @@ pub fn table_col_specs(id: TableId) -> Vec<ColSpec> {
             ColSpec { id: "state", label: "State", default_visible: true, compact_visible: false, required: false, default_width: 84.0, min_width: 64.0, max_width: 160.0, flex: 0.0 },
             ColSpec { id: "cpu", label: "CPU %", default_visible: true, compact_visible: true, required: false, default_width: 68.0, min_width: 54.0, max_width: 160.0, flex: 0.0 },
             ColSpec { id: "ram", label: "RAM", default_visible: true, compact_visible: true, required: false, default_width: 78.0, min_width: 64.0, max_width: 170.0, flex: 0.0 },
+            ColSpec { id: "energy", label: "Energy", default_visible: false, compact_visible: false, required: false, default_width: 84.0, min_width: 68.0, max_width: 170.0, flex: 0.0 },
             ColSpec { id: "virt", label: "VIRT", default_visible: true, compact_visible: false, required: false, default_width: 72.0, min_width: 56.0, max_width: 160.0, flex: 0.0 },
             ColSpec { id: "nice", label: "NI", default_visible: true, compact_visible: false, required: false, default_width: 42.0, min_width: 36.0, max_width: 100.0, flex: 0.0 }
         ]

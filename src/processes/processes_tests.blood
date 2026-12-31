@@ -278,3 +278,45 @@ nonvoluntary_ctxt_switches:\t1500
     } else { false }
     assert(zen_ok)
 }
+
+test "ProcSortKey.Energy sorts desc/asc with unreadable rows always last and consistent watt formatting" {
+    let snap = sample_demo_snapshot()
+    let list = snap.apps.clone()
+    // Mark NetworkManager as unreadable energy ("—") to verify it ALWAYS sorts last in both directions
+    let nm_marked = false
+    for i in 0..list.len() {
+        if list[i].name == "NetworkManager" {
+            list[i].energy_readable = false
+            list[i].energy_impact = 0.0
+            nm_marked = true
+        }
+    }
+    assert(nm_marked)
+
+    let by_desc = list.clone()
+    sort_procs(mut by_desc, ProcSort { key: .Energy, desc: true })
+    assert(by_desc[0].name == "Zen Browser")
+    assert(by_desc[0].energy_readable)
+    assert(by_desc[1].name == "T3 Code")
+    assert(!by_desc[by_desc.len() - 1].energy_readable)
+    assert(by_desc[by_desc.len() - 1].name == "NetworkManager")
+
+    let by_asc = list.clone()
+    sort_procs(mut by_asc, ProcSort { key: .Energy, desc: false })
+    assert(by_asc[0].energy_readable)
+    assert(by_asc[0].energy_impact <= by_asc[1].energy_impact)
+    assert(!by_asc[by_asc.len() - 1].energy_readable)
+    assert(by_asc[by_asc.len() - 1].name == "NetworkManager")
+
+    // Watt estimates match Battery & Power drawer (`rank_top_energy_consumers`)
+    let total_imp = sum_measurable_energy_impact(snap.apps.view_of())
+    let top = rank_top_energy_consumers(snap.apps.view_of(), snap.power.total_watts, 1)
+    assert(top.len() == 1)
+    let table_val_w = format_energy_impact_value(top[0].impact, total_imp, snap.power.total_watts)
+    assert(table_val_w == format_energy_consumer_value(top[0]))
+    assert(table_val_w.starts_with("~") && table_val_w.ends_with(" W"))
+
+    // Without measured watts, falls back cleanly to relative index (`Idx N`)
+    let table_val_idx = format_energy_impact_value(top[0].impact, total_imp, .None)
+    assert(table_val_idx == "Idx 67")
+}

@@ -38,4 +38,5 @@ test "tooltips catalog provides concise Spanish definitions" {
     assert(!tip_text(.RamCache).is_empty())
     assert(!tip_text(.BatHealth).is_empty())
     assert(!tip_text(.ColNice).is_empty())
+    assert(!tip_text(.ColEnergy).is_empty())
 }

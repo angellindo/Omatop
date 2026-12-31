@@ -30,6 +30,7 @@ pub enum ProcSortKey {
     State
     Cpu
     Ram
+    Energy
     Virt
     Nice
     DiskRead
@@ -437,6 +438,35 @@ pub fn format_energy_consumer_value(c: EnergyConsumer) -> str {
     }
 }
 
+/// Sum measurable `energy_impact` across a process/app list (`energy_readable && >= 0.1`).
+/// Shared by `Battery & Power` drawer and the optional `Energy` table column for consistent watt estimates.
+pub fn sum_measurable_energy_impact(entries: [ProcEntry]) -> f64 {
+    let total = 0.0
+    for e in entries {
+        if e.energy_readable && e.energy_impact >= 0.1 {
+            total += e.energy_impact
+        }
+    }
+    total
+}
+
+/// Estimate proportional watts for a process/app given total measurable impact and measured system watts.
+pub fn estimate_energy_watts(impact: f64, total_impact: f64, total_watts: Option<f64>) -> Option<f64> {
+    if total_impact <= 0.0 { return .None }
+    match total_watts {
+        .Some(w) => if w > 0.0 { .Some(w * (impact / total_impact)) } else { .None }
+        .None => .None
+    }
+}
+
+/// Format an energy impact reading as proportional watts (`~X.X W`) when measured, else relative index (`Idx N`).
+pub fn format_energy_impact_value(impact: f64, total_impact: f64, total_watts: Option<f64>) -> str {
+    match estimate_energy_watts(impact, total_impact, total_watts) {
+        .Some(w) => "~${fmt_f1(w)} W"
+        .None => "Idx ${(impact + 0.5).to_u64()}"
+    }
+}
+
 /// Rank top applications by estimated `energy_impact` descending, excluding unreadable or near-zero
 /// entries (`< 0.1`). When `total_watts` is measured (`Some(w)` with `w > 0.0`), estimates proportional
 /// watts across all measurable apps; otherwise leaves `est_watts` as `None` (never inventing watts).
@@ -480,19 +510,12 @@ pub fn rank_top_energy_consumers(
 
     let max_impact = measurable[0].energy_impact
     let bar_denom = std.f64.max(max_impact, 80.0)
-    let measured_w: Option<f64> = match total_watts {
-        .Some(w) => if w > 0.0 && total_impact > 0.0 { .Some(w) } else { .None }
-        .None => .None
-    }
 
     let take_n = std.num.min(n, limit)
     let out: Vec<EnergyConsumer> = []
     for idx in 0..take_n {
         let a = measurable[idx]
-        let est_w: Option<f64> = match measured_w {
-            .Some(w) => .Some(w * (a.energy_impact / total_impact))
-            .None => .None
-        }
+        let est_w = estimate_energy_watts(a.energy_impact, total_impact, total_watts)
         let frac = std.f32.clamp((a.energy_impact / bar_denom).to_f32(), 0.04, 1.0)
         out.push(EnergyConsumer {
             pid: a.pid
@@ -604,9 +627,12 @@ pub fn group_processes_by_app(procs: [ProcEntry]) -> Vec<ProcEntry> {
 }
 
 /// Compare two process entries for sorting by any column.
-/// Unreadable (`—`) Disk/Network rows ALWAYS sort last regardless of ascending or descending order.
+/// Unreadable (`—`) Energy/Disk/Network rows ALWAYS sort last regardless of ascending or descending order.
 pub fn proc_comes_before(a: ProcEntry, b: ProcEntry, sort: ProcSort) -> bool {
     match sort.key {
+        .Energy => {
+            if a.energy_readable != b.energy_readable { return a.energy_readable }
+        }
         .DiskRead | .DiskWrite | .DiskTotal | .DiskSyscalls => {
             if a.disk_readable != b.disk_readable { return a.disk_readable }
         }
@@ -630,6 +656,7 @@ pub fn proc_comes_before(a: ProcEntry, b: ProcEntry, sort: ProcSort) -> bool {
         .State => if a.state < b.state { -1 } else if a.state > b.state { 1 } else { 0 }
         .Cpu => if a.cpu_pct < b.cpu_pct - 0.01 { -1 } else if a.cpu_pct > b.cpu_pct + 0.01 { 1 } else { 0 }
         .Ram => if a.res_mb < b.res_mb - 0.05 { -1 } else if a.res_mb > b.res_mb + 0.05 { 1 } else { 0 }
+        .Energy => if a.energy_impact < b.energy_impact - 0.0001 { -1 } else if a.energy_impact > b.energy_impact + 0.0001 { 1 } else { 0 }
         .Virt => if a.virt_mb < b.virt_mb - 0.05 { -1 } else if a.virt_mb > b.virt_mb + 0.05 { 1 } else { 0 }
         .Nice => if a.nice < b.nice { -1 } else if a.nice > b.nice { 1 } else { 0 }
         .DiskRead => if a.disk_read_mbs < b.disk_read_mbs - 0.0001 { -1 } else if a.disk_read_mbs > b.disk_read_mbs + 0.0001 { 1 } else { 0 }

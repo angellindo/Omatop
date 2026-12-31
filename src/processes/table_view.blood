@@ -102,6 +102,7 @@ priv fn draw_proc_header_col(
         "state" => ("State", .ColState, false, .State)
         "cpu" => ("CPU %", .ColCpu, true, .Cpu)
         "ram" => ("RAM", .ColRes, true, .Ram)
+        "energy" => ("Energy", .ColEnergy, true, .Energy)
         "virt" => ("VIRT", .ColVirt, true, .Virt)
         "nice" => ("NI", .ColNice, true, .Nice)
         _ => (cid.clone(), .ProcTitle, false, .Name)
@@ -206,22 +207,28 @@ pub fn draw_empty_procs(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme) {
     }
 }
 
+priv struct FlatRowContext {
+    pub is_app_mode: bool
+    pub mem_tot_mb: f64
+    pub total_energy_impact: f64
+    pub max_energy_impact: f64
+    pub total_watts: Option<f64>
+    pub cpu_bar_col: hero.core.RgbaColor
+    pub ram_bar_col: hero.core.RgbaColor
+}
+
 priv fn draw_proc_flat_cell(
     mut v: ui.View<Msg>,
     cid: str,
     p: ProcEntry,
-    is_app_mode: bool,
-    cpu_frac: f32,
-    ram_frac: f32,
-    cpu_bar_col: hero.core.RgbaColor,
-    ram_bar_col: hero.core.RgbaColor,
+    ctx: FlatRowContext,
     t: hero.theme.Theme,
 ) {
     let ni_s = if p.nice > 0 { "+${p.nice}" } else { "${p.nice}" }
     match cid {
         "name" => {
-            let count_tag = if is_app_mode && p.proc_count > 1 { " (${p.proc_count})" } else { "" }
-            let inspect_msg: Msg = if is_app_mode {
+            let count_tag = if ctx.is_app_mode && p.proc_count > 1 { " (${p.proc_count})" } else { "" }
+            let inspect_msg: Msg = if ctx.is_app_mode {
                 .InspectApp { pid: p.pid, app: p.cgroup_app.clone() }
             } else {
                 .InspectPid { pid: p.pid }
@@ -241,13 +248,28 @@ priv fn draw_proc_flat_cell(
         }
         "state" => draw_state_cell(mut v, p.state, t)
         "cpu" => {
+            let cpu_frac = (p.cpu_pct / 100.0).to_f32()
             v.row("cc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
-                num_with_bar(mut v, "cpu", "${fmt_f1(p.cpu_pct)}%", cpu_frac, cpu_bar_col, t)
+                num_with_bar(mut v, "cpu", "${fmt_f1(p.cpu_pct)}%", cpu_frac, ctx.cpu_bar_col, t)
             }
         }
         "ram" => {
+            let ram_frac = (p.res_mb / ctx.mem_tot_mb).to_f32()
             v.row("rc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
-                num_with_bar(mut v, "ram", fmt_mb(p.res_mb), ram_frac, ram_bar_col, t)
+                num_with_bar(mut v, "ram", fmt_mb(p.res_mb), ram_frac, ctx.ram_bar_col, t)
+            }
+        }
+        "energy" => {
+            v.row("ec", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                if !p.energy_readable || p.energy_impact < 0.1 {
+                    tabular_num(mut v, "en", "—", true, t)
+                } else {
+                    let val_txt = format_energy_impact_value(p.energy_impact, ctx.total_energy_impact, ctx.total_watts)
+                    let energy_frac = (p.energy_impact / ctx.max_energy_impact).to_f32()
+                    let tier = classify_energy_tier(p.energy_impact)
+                    let energy_bar_col = rgba_with_alpha(tone_rgba(t, energy_tier_color(tier)), 0.22)
+                    num_with_bar(mut v, "en", val_txt, energy_frac, energy_bar_col, t)
+                }
             }
         }
         "virt" => {
@@ -283,11 +305,33 @@ priv fn draw_virtual_flat_rows(
     let (at, max_off) = flat_list_at(total, scroll_off, list_h)
     let cur_off = std.f32.clamp(scroll_off, 0.0, max_off)
     let mem_tot_mb = std.f64.max(1024.0, s.snapshot.mem.total_kb.to_f64() / 1024.0)
-    let cpu_bar_col = rgba_with_alpha(t.accent, 0.22)
-    let ram_bar_col = rgba_with_alpha(t.success, 0.20)
     let list_st = ui.Style { clip_children: true }
     let pref = get_table_pref(s.table_configs, tid)
     let (cols, tracks) = build_table_tracks(tid, pref, 36.0)
+    let show_energy = col_is_visible(pref, "energy")
+    let total_energy_impact = if show_energy {
+        let active_src = if is_app_mode { s.snapshot.apps.view_of() } else { s.snapshot.procs.view_of() }
+        sum_measurable_energy_impact(active_src)
+    } else {
+        0.0
+    }
+    let max_energy_impact = 1.0
+    if show_energy {
+        for p in items {
+            if p.energy_readable && p.energy_impact > max_energy_impact {
+                max_energy_impact = p.energy_impact
+            }
+        }
+    }
+    let row_ctx = FlatRowContext {
+        is_app_mode
+        mem_tot_mb
+        total_energy_impact
+        max_energy_impact
+        total_watts: s.snapshot.power.total_watts
+        cpu_bar_col: rgba_with_alpha(t.accent, 0.22)
+        ram_bar_col: rgba_with_alpha(t.success, 0.20)
+    }
     let vp_key = if is_app_mode { "apps_vp" } else { "pids_vp" }
     let list_key = if is_app_mode { "apps_list" } else { "pids_list" }
     let sb_key = if is_app_mode { "apps_sb" } else { "pids_sb" }
@@ -298,13 +342,11 @@ priv fn draw_virtual_flat_rows(
                 let p = items[i]
                 let selected = s.selected_pid == p.pid
                 let st = row_surface_style(t, selected)
-                let cpu_frac = (p.cpu_pct / 100.0).to_f32()
-                let ram_frac = (p.res_mb / mem_tot_mb).to_f32()
 
                 v.col_ix(p.pid, ui.Box { w: .Fill, h: .Fixed(stride), style: v.style(st) }) { mut v =>
                     v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tracks.view_of()) { mut v =>
                         for cid in cols {
-                            draw_proc_flat_cell(mut v, cid, p, is_app_mode, cpu_frac, ram_frac, cpu_bar_col, ram_bar_col, t)
+                            draw_proc_flat_cell(mut v, cid, p, row_ctx, t)
                         }
                         draw_row_menu_trigger(s, mut v, p.pid, t)
                     }

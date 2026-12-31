@@ -98,6 +98,14 @@ test "app state transitions: views, drawers, priority modal, confirmation dialog
     update_model(mut m, .ResetAllTables, mut cmds)
     assert(col_is_visible(get_table_pref(m.table_configs, .Connections), "local"))
 
+    // Energy column default hidden + descending default sort when selected
+    assert(!col_is_visible(get_table_pref(m.table_configs, .Apps), "energy"))
+    assert(!col_is_visible(get_table_pref(m.table_configs, .Pids), "energy"))
+    update_model(mut m, .SortProcs { key: .Energy }, mut cmds)
+    assert(m.proc_sort.key == .Energy && m.proc_sort.desc)
+    update_model(mut m, .SortProcs { key: .Energy }, mut cmds)
+    assert(m.proc_sort.key == .Energy && !m.proc_sort.desc)
+
     // Verify PID recycling blocks ConfirmAction when start_time changed before confirmation
     update_model(mut m, .RequestAction { kind: .Close, pid: 4120 }, mut cmds)
     assert(m.confirm_pid == 4120 && m.confirm_start_time == 9100)
@@ -193,4 +201,28 @@ test "native UI harness renders responsive split, Processes tab, Tree view, Popo
     update_model(mut h.model, .SetNetMode { nav: hero.Navigation { index: 0, target: ui.Id.none(), from_key: false } }, mut cmds)
     h.redraw()
     assert(h.model.net_tab_mode == .Apps)
+
+    // HU-2.2: enable optional Energy column in Apps & PIDs, sort by .Energy, and render both ~W and Idx + "—" rows
+    update_model(mut h.model, .JumpToProcesses, mut cmds)
+    update_model(mut h.model, .SelectProcTab { nav: hero.Navigation { index: 0, target: ui.Id.none(), from_key: false } }, mut cmds)
+    update_model(mut h.model, .ToggleTableCol { table: .Apps, col: "energy" }, mut cmds)
+    update_model(mut h.model, .ToggleTableCol { table: .Pids, col: "energy" }, mut cmds)
+    assert(col_is_visible(get_table_pref(h.model.table_configs, .Apps), "energy"))
+    assert(col_is_visible(get_table_pref(h.model.table_configs, .Pids), "energy"))
+    if !h.model.snapshot.apps.is_empty() {
+        h.model.snapshot.apps[0].energy_readable = false
+    }
+    if !h.model.snapshot.procs.is_empty() {
+        h.model.snapshot.procs[0].energy_readable = false
+    }
+    update_model(mut h.model, .SortProcs { key: .Energy }, mut cmds)
+    assert(h.model.proc_sort.key == .Energy && h.model.proc_sort.desc)
+    h.model.snapshot.power.total_watts = .Some(14.8)
+    h.redraw()
+    // Render PIDs tab with Energy column sorted ascending and Idx fallback (no total_watts)
+    update_model(mut h.model, .SelectProcTab { nav: hero.Navigation { index: 2, target: ui.Id.none(), from_key: false } }, mut cmds)
+    update_model(mut h.model, .SortProcs { key: .Energy }, mut cmds)
+    assert(h.model.proc_sort.key == .Energy && !h.model.proc_sort.desc)
+    h.model.snapshot.power.total_watts = .None
+    h.redraw()
 }

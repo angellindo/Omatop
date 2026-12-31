@@ -254,12 +254,7 @@ pub fn draw_battery_drawer(s: Model, mut v: ui.View<Msg>) {
                                         },
                                     )
                                 }
-                                v.on_input { move e =>
-                                    match e.kind {
-                                        .Down { button: .Left, .. } => .Send(.InspectApp { pid, app: app_key.clone() })
-                                        _ => .Pass
-                                    }
-                                }
+                                v.on_click(.InspectApp { pid, app: app_key.clone() })
                             }
                         }
                     }

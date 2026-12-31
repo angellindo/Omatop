@@ -90,6 +90,17 @@ priv fn drain_host_work(mut s: Model, mut collector: TelemetryCollector) -> bool
     changed
 }
 
+priv fn sync_window_cursor(mut r: ui.app.Runner<ui.app.Main, Msg>, t: hero.theme.Theme) needs { ui.WindowHost } {
+    if r.find_slot(ui.app.MAIN) is .Some(slot) {
+        let leased = r.take_slot(slot)
+        if move leased is .Some(lw) {
+            defer r.restore_slot(slot, move lw)
+            let cursor = hero.resolve_cursor(lw.session.scene, t)
+            let _ = lw.sh.set_cursor(cursor)
+        }
+    }
+}
+
 /// Launch the native OmaTop desktop window on Linux/Omarchy.
 /// Pass `--demo` to preview all sensors, fans, battery telemetry, and process views with sample data.
 pub fn main() -> u8 {
@@ -134,13 +145,17 @@ pub fn main() -> u8 {
             loop {
                 match move pump {
                     .Done => {
-                        if r.is_post_route() { break }
+                        if r.is_post_route() {
+                            sync_window_cursor(mut r, s.theme)
+                            break
+                        }
                         if r.check_quit_after_step() { clean = true; return 0u8 }
                         let qp = r.maybe_queue_quit()
                         if !(qp is .Done) {
                             pump = move qp
                             continue
                         }
+                        sync_window_cursor(mut r, s.theme)
                         r.reconcile_wakes()
                         r.begin_post_route()
                         pump = r.poll_and_begin_route()

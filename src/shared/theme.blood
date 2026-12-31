@@ -169,6 +169,7 @@ pub fn parse_omarchy_colors_toml(text: str) -> Option<hero.theme.ThemeDocument> 
     let out = hero.theme.ThemeDocument {
         appearance: if is_light { .Light } else { .Dark }
         preset: .Default
+        cursor_policy: .Pointer
         radius: .Some(6.0)
         tooltip_delay_ms: .Some(450u64)
     }
@@ -297,6 +298,7 @@ pub fn resolve_builtin_theme(choice: ThemeChoice) -> ThemeResolution {
         }
     }
     let fallback = hero.theme.Theme.skin(.Dark, .BloodRed)
+    fallback.cursor_policy = .Pointer
     ThemeResolution { theme: move fallback, label: theme_choice_label(choice), source_path: "fallback" }
 }
 

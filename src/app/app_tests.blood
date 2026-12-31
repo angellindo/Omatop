@@ -339,7 +339,7 @@ test "HU-2.5 native UI harness renders Self-Monitor OFF and ON across Topbar wid
     update_model(mut h_wide.model, .SelectProcTab { nav: hero.Navigation { index: 2, target: ui.Id.none(), from_key: false } }, mut cmds)
     h_wide.redraw()
 
-    // 2. Geometric Topbar verification across all widths (no clipping or overlap, both On AC and Discharging)
+    // 2. Geometric Topbar & bottom Status Bar verification across all widths (no clipping or overlap, both On AC and Discharging)
     let widths: [f32; 10] = [640.0, 740.0, 760.0, 800.0, 840.0, 920.0, 980.0, 1080.0, 1200.0, 1480.0]
     let ac_modes: [bool; 2] = [false, true]
     for on_ac in ac_modes {
@@ -352,35 +352,44 @@ test "HU-2.5 native UI harness renders Self-Monitor OFF and ON across Topbar wid
             h.redraw()
 
             let nav_path = if w >= 1400.0 { "root/shell/topbar/main_nav_split" } else { "root/shell/topbar/main_nav" }
+            let left_r = h.find("root/shell/topbar/tb_left")
             let nav_r = h.find(nav_path)
-            let energy_r = h.find("root/shell/topbar/energy_btn")
-            let settings_r = h.find("root/shell/topbar/settings_btn")
-            let pill_r = h.find("root/shell/topbar/self_mon_pill")
+            let energy_r = h.find("root/shell/topbar/tb_right/energy_btn")
+            let settings_r = h.find("root/shell/topbar/tb_right/settings_btn")
+            let host_r = h.find("root/shell/statusbar/host")
+            let pill_r = h.find("root/shell/statusbar/self_mon_pill")
 
+            assert(left_r.is_some())
             assert(nav_r.is_some())
             assert(energy_r.is_some())
             assert(settings_r.is_some())
-            if settings_r is .Some(sr) {
-                assert(sr.x + sr.w <= w + 0.5)
+            assert(host_r.is_some())
+            assert(pill_r.is_some())
+
+            if left_r is .Some(lr) {
+                if nav_r is .Some(nr) {
+                    assert(lr.x + lr.w <= nr.x + 0.5)
+                }
+            }
+            if nav_r is .Some(nr) {
+                if energy_r is .Some(er) {
+                    assert(nr.x + nr.w <= er.x + 0.5)
+                }
             }
             if energy_r is .Some(er) {
                 if settings_r is .Some(sr) {
                     assert(er.x + er.w <= sr.x + 0.5)
                 }
             }
-            if w >= 760.0 {
-                assert(pill_r.is_some())
+            if settings_r is .Some(sr) {
+                assert(sr.x + sr.w <= w + 0.5)
+            }
+            if host_r is .Some(hr) {
                 if pill_r is .Some(pr) {
                     assert(pr.w > 20.0 && pr.h > 10.0)
-                    if nav_r is .Some(nr) {
-                        assert(nr.x + nr.w <= pr.x + 0.5)
-                    }
-                    if energy_r is .Some(er) {
-                        assert(pr.x + pr.w <= er.x + 0.5)
-                    }
+                    assert(hr.x + hr.w <= pr.x + 0.5)
+                    assert(pr.x + pr.w <= w + 0.5)
                 }
-            } else {
-                assert(pill_r.is_none())
             }
         }
     }
@@ -428,32 +437,31 @@ test "HU-3.2 native UI harness renders Topbar host trigger and System Info drawe
     let h = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), 1480.0, 880.0, false)
     h.redraw()
 
-    // Clickable hostname · uptime trigger sits in Topbar without overlapping main_nav
-    let host_r = h.find("root/shell/topbar/host")
-    let nav_r = h.find("root/shell/topbar/main_nav_split")
+    // Clickable hostname · uptime · compositor trigger sits in the bottom Status Bar
+    let host_r = h.find("root/shell/statusbar/host")
     assert(host_r.is_some())
     if host_r is .Some(hr) {
-        assert(hr.w > 40.0 && hr.h >= 24.0)
-        if nav_r is .Some(nr) {
-            assert(hr.x + hr.w <= nr.x + 0.5)
-        }
+        assert(hr.w > 60.0 && hr.h >= 20.0)
+        assert(hr.y >= 840.0)
     }
 
-    // Half-screen tiled laptop width (940pt) with Self-Monitor ON still shows host trigger with zero overlap
+    // Half-screen tiled laptop width (940pt) with Self-Monitor ON shows clean centered Topbar + full Status Bar with zero overlap
     let m_half = Model.new_demo()
     update_model(mut m_half, .ToggleSelfMonitor, mut cmds)
     let h_half = hero.scene.Harness.open<Model, Msg>(move m_half, 940.0, 900.0, false)
     h_half.redraw()
-    let half_host = h_half.find("root/shell/topbar/host")
+    let half_host = h_half.find("root/shell/statusbar/host")
+    let half_pill = h_half.find("root/shell/statusbar/self_mon_pill")
     let half_nav = h_half.find("root/shell/topbar/main_nav")
-    let half_pill = h_half.find("root/shell/topbar/self_mon_pill")
-    let half_settings = h_half.find("root/shell/topbar/settings_btn")
+    let half_settings = h_half.find("root/shell/topbar/tb_right/settings_btn")
     assert(half_host.is_some())
+    assert(half_pill.is_some())
+    assert(half_nav.is_some())
     if half_host is .Some(hr) {
-        if half_nav is .Some(nr) { assert(hr.x + hr.w <= nr.x + 0.5) }
-    }
-    if half_nav is .Some(nr) {
-        if half_pill is .Some(pr) { assert(nr.x + nr.w <= pr.x + 0.5) }
+        if half_pill is .Some(pr) {
+            assert(hr.x + hr.w <= pr.x + 0.5)
+            assert(pr.x + pr.w <= 940.5)
+        }
     }
     if half_settings is .Some(sr) {
         assert(sr.x + sr.w <= 940.5)

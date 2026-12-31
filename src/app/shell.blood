@@ -1,5 +1,6 @@
-/// Application shell: restrained Topbar with navigation tabs (`Summary | Processes | Disk | Network`),
-/// responsive 2-pane split (`>=1400pt`) or tabbed single-scroll workspace, and root overlay stack.
+/// Application shell: clean 3-zone Topbar (`OmaTop` | centered tabs | `Battery` + `Settings`),
+/// responsive 2-pane split (`>=1400pt`) or tabbed workspace, slim 26pt bottom Status Bar
+/// (`hostname · uptime · compositor` -> System Info drawer, and optional `Self-Monitor`), and root overlay stack.
 namespace omatop
 
 priv fn energy_pill_icon(s: Model) -> hero.theme.IconName {
@@ -11,11 +12,11 @@ priv fn energy_pill_icon(s: Model) -> hero.theme.IconName {
     }
 }
 
-priv fn energy_pill_label(s: Model) -> str {
+priv fn energy_pill_label(s: Model, compact: bool) -> str {
     let pwr = s.snapshot.power
     if !pwr.batteries.is_empty() {
         let bat = pwr.batteries[0]
-        if pwr.on_ac {
+        if pwr.on_ac || compact {
             return "${bat.capacity_pct}%"
         }
         if pwr.total_watts is .Some(w) {
@@ -31,40 +32,30 @@ priv fn energy_pill_label(s: Model) -> str {
     "Power"
 }
 
-priv fn draw_self_monitor_pill(s: Model, mut v: ui.View<Msg>) {
-    if !s.self_monitor || v.width() < 760.0 { return }
+priv fn draw_self_monitor_status(s: Model, mut v: ui.View<Msg>) {
+    if !s.self_monitor { return }
     let t = s.theme
     let sm = s.snapshot.self_metrics
-    let full = v.width() >= 980.0
-    let show_name = v.width() >= 840.0
-    let pill_st = ui.Style {
-        bg: .Some(hero.ink(t.surface))
-        border: .Some(hero.ink(rgba_with_alpha(t.accent, 0.45)))
-        border_w: 1.0
-        radius: t.radius
-    }
+    let show_name = v.width() >= 720.0
     let sep_spec = hero.Text { size: t.font_xs, muted: true }
     v.row(
         "self_mon_pill",
         ui.Box {
             w: .Hug
-            h: .Fixed(28.0)
+            h: .Fixed(22.0)
             gap: 5.0
             align: .Center
-            pad: ui.Insets { top: 0.0, bottom: 0.0, left: 8.0, right: 8.0 }
-            style: v.style(pill_st)
+            pad: ui.Insets { top: 0.0, bottom: 0.0, left: 6.0, right: 2.0 }
         },
     ) { mut v =>
         swatch_dot(mut v, "dot", t.success, 6.0, true)
         if show_name {
-            hero.text(mut v, "lbl", "OmaTop", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
+            hero.text(mut v, "lbl", "OmaTop", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
             hero.text(mut v, "s1", "·", t, sep_spec)
         }
         hero.text(mut v, "cpu", "${fmt_f1(sm.cpu_pct)}%", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
-        if full {
-            hero.text(mut v, "s2", "·", t, sep_spec)
-            hero.text(mut v, "ram", fmt_mb(sm.rss_mb), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
-        }
+        hero.text(mut v, "s2", "·", t, sep_spec)
+        hero.text(mut v, "ram", fmt_mb(sm.rss_mb), t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO })
         hero.text(mut v, "s3", "·", t, sep_spec)
         hero.text(mut v, "ms", "${fmt_f1(sm.poll_ms)} ms", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
     }
@@ -73,85 +64,30 @@ priv fn draw_self_monitor_pill(s: Model, mut v: ui.View<Msg>) {
 
 priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
-    let owner_base = v.scope_id()
     let is_split = v.width() >= 1400.0
-    let show_host_full = if s.self_monitor { v.width() >= 900.0 } else { v.width() >= 760.0 }
-    let show_host_compact = !show_host_full && (if s.self_monitor { v.width() >= 820.0 } else { v.width() >= 680.0 })
-    let show_host = show_host_full || show_host_compact
-    let bar_gap: f32 = if v.width() < 860.0 { 8.0 } else { 10.0 }
-    let bar_st = ui.Style {
-        bg: .Some(hero.ink(t.surface_secondary))
-        border: .Some(hero.ink(t.border))
-        border_w: 1.0
-    }
+    let compact_energy = v.width() < 700.0
+    let bar_st = ui.Style { bg: .Some(hero.ink(t.surface_secondary)) }
+    let tracks: [ui.GridTrack; 3] = [
+        ui.GridTrack.Fr { n: 1.0 },
+        ui.GridTrack.Auto,
+        ui.GridTrack.Fr { n: 1.0 }
+    ]
 
-    v.row(
+    v.grid(
         "topbar",
         ui.Box {
             w: .Fill
-            h: .Fixed(48.0)
-            gap: bar_gap
+            h: .Fixed(44.0)
+            gap: 8.0
             align: .Center
             pad: ui.Insets { top: 0.0, left: 14.0, right: 14.0, bottom: 0.0 }
             style: v.style(bar_st)
         },
+        tracks,
     ) { mut v =>
-        let sys_open = s.overlay == .SystemInfoDrawer
-        hero.hero_icon(mut v, "logo", .Activity, 18.0, t.accent, "OmaTop")
-        if show_host {
+        v.row("tb_left", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            hero.hero_icon(mut v, "logo", .Activity, 18.0, t.accent, "OmaTop")
             hero.text(mut v, "brand", "OmaTop", t, hero.Text { size: t.font_sm, face: ui.FACE_BOLD })
-            let host_owner = v.scope_id().child("host")
-            let host_lbl = if show_host_full {
-                "${s.snapshot.hostname} · ${fmt_uptime(s.snapshot.uptime_secs)}"
-            } else {
-                s.snapshot.hostname.clone()
-            }
-            let host_st = ui.Style {
-                font: ui.Font { size_pt: t.font_xs, face: ui.FACE_TABULAR_MONO, explicit_face: true }
-                color: .Some(hero.ink(if sys_open { t.accent } else { t.muted }))
-                hover_color: .Some(hero.ink(if sys_open { t.accent } else { t.foreground }))
-                pressed_color: .Some(hero.ink(t.foreground))
-                bg: .Some(hero.ink(if sys_open { rgba_with_alpha(t.accent, 0.14) } else { t.fill }))
-                hover_bg: .Some(hero.ink(if sys_open { rgba_with_alpha(t.accent, 0.18) } else { t.fill_hover }))
-                pressed_bg: .Some(hero.ink(t.segment))
-                border: .Some(hero.ink(if sys_open { rgba_with_alpha(t.accent, 0.45) } else { t.border }))
-                hover_border: .Some(hero.ink(rgba_with_alpha(t.accent, 0.45)))
-                border_w: 1.0
-                radius: t.radius
-                pad: ui.Insets { left: 7.0, right: 7.0, top: 0.0, bottom: 0.0 }
-                text_trim: .Cap
-            }
-            v.button_box(
-                "host",
-                host_lbl,
-                .Hug,
-                .Fixed(26.0),
-                v.style(host_st),
-                .OpenOverlay { kind: .SystemInfoDrawer, owner: host_owner },
-            )
-            hero.hover_target(mut v, s.active_tip == .Some(.SystemInfo)) { e => .HoverTip { tip: .SystemInfo, event: e } }
-        } else {
-            let brand_owner = v.scope_id().child("brand")
-            let brand_st = ui.Style {
-                font: ui.Font { size_pt: t.font_sm, face: ui.FACE_BOLD, explicit_face: true }
-                color: .Some(hero.ink(if sys_open { t.accent } else { t.foreground }))
-                hover_color: .Some(hero.ink(t.accent))
-                bg: .Some(if sys_open { hero.ink(rgba_with_alpha(t.accent, 0.14)) } else { ui.Color.clear() })
-                hover_bg: .Some(hero.ink(t.fill_hover))
-                pressed_bg: .Some(hero.ink(t.segment))
-                radius: t.radius
-                pad: ui.Insets { left: 4.0, right: 4.0, top: 0.0, bottom: 0.0 }
-                text_trim: .Cap
-            }
-            v.button_box(
-                "brand",
-                "OmaTop",
-                .Hug,
-                .Fixed(26.0),
-                v.style(brand_st),
-                .OpenOverlay { kind: .SystemInfoDrawer, owner: brand_owner },
-            )
-            hero.hover_target(mut v, s.active_tip == .Some(.SystemInfo)) { e => .HoverTip { tip: .SystemInfo, event: e } }
         }
 
         if is_split {
@@ -182,42 +118,93 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
             hero.tabs(mut v, "main_nav", nav_items, nav_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectMainView { nav, is_split: false } }
         }
 
-        v.spacer("gap", .Fill, .Hug)
+        v.row("tb_right", ui.Box { w: .Fill, gap: 8.0, align: .Center, justify: .End }) { mut v =>
+            let right_base = v.scope_id()
+            if !s.snapshot.power.batteries.is_empty() || s.snapshot.power.total_watts.is_some() {
+                let icon = energy_pill_icon(s)
+                hero.button(
+                    mut v,
+                    "energy_btn",
+                    energy_pill_label(s, compact_energy),
+                    t,
+                    hero.Button {
+                        variant: if s.overlay == .BatteryDrawer { .Secondary } else { .Outline }
+                        size: .Sm
+                        icon: .Some(icon)
+                        expanded: s.overlay == .BatteryDrawer
+                    },
+                    .OpenOverlay { kind: .BatteryDrawer, owner: right_base.child("energy_btn").child("action") },
+                )
+                hero.hover_target(mut v, s.active_tip == .Some(.BatteryHeader)) { e => .HoverTip { tip: .BatteryHeader, event: e } }
+            }
 
-        draw_self_monitor_pill(s, mut v)
-
-        if !s.snapshot.power.batteries.is_empty() || s.snapshot.power.total_watts.is_some() {
-            let icon = energy_pill_icon(s)
             hero.button(
                 mut v,
-                "energy_btn",
-                energy_pill_label(s),
+                "settings_btn",
+                "Settings",
                 t,
                 hero.Button {
-                    variant: if s.overlay == .BatteryDrawer { .Secondary } else { .Outline }
+                    variant: if s.overlay == .Settings { .Secondary } else { .Outline }
                     size: .Sm
-                    icon: .Some(icon)
-                    expanded: s.overlay == .BatteryDrawer
+                    icon: .Some(.Settings)
+                    icon_only: true
+                    expanded: s.overlay == .Settings
                 },
-                .OpenOverlay { kind: .BatteryDrawer, owner: owner_base.child("energy_btn").child("action") },
+                .OpenOverlay { kind: .Settings, owner: right_base.child("settings_btn").child("action") },
             )
-            hero.hover_target(mut v, s.active_tip == .Some(.BatteryHeader)) { e => .HoverTip { tip: .BatteryHeader, event: e } }
         }
+    }
+    hero.separator(mut v, "tb_sep", .Horizontal, t)
+}
 
-        hero.button(
-            mut v,
-            "settings_btn",
-            "Settings",
-            t,
-            hero.Button {
-                variant: if s.overlay == .Settings { .Secondary } else { .Outline }
-                size: .Sm
-                icon: .Some(.Settings)
-                icon_only: true
-                expanded: s.overlay == .Settings
-            },
-            .OpenOverlay { kind: .Settings, owner: owner_base.child("settings_btn").child("action") },
+priv fn draw_statusbar(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let sb_st = ui.Style { bg: .Some(hero.ink(t.surface_secondary)) }
+    let sys_open = s.overlay == .SystemInfoDrawer
+    let show_comp = !s.snapshot.sys_info.compositor.is_empty() && v.width() >= 760.0
+    let host_lbl = if show_comp {
+        "${s.snapshot.hostname} · up ${fmt_uptime(s.snapshot.uptime_secs)} · ${s.snapshot.sys_info.compositor}"
+    } else {
+        "${s.snapshot.hostname} · up ${fmt_uptime(s.snapshot.uptime_secs)}"
+    }
+
+    hero.separator(mut v, "sb_sep", .Horizontal, t)
+    v.row(
+        "statusbar",
+        ui.Box {
+            w: .Fill
+            h: .Fixed(26.0)
+            gap: 10.0
+            align: .Center
+            pad: ui.Insets { top: 0.0, left: 10.0, right: 14.0, bottom: 0.0 }
+            style: v.style(sb_st)
+        },
+    ) { mut v =>
+        let host_owner = v.scope_id().child("host")
+        let host_st = ui.Style {
+            font: ui.Font { size_pt: t.font_xs, face: ui.FACE_TABULAR_MONO, explicit_face: true }
+            color: .Some(hero.ink(if sys_open { t.accent } else { t.muted }))
+            hover_color: .Some(hero.ink(if sys_open { t.accent } else { t.foreground }))
+            pressed_color: .Some(hero.ink(t.foreground))
+            bg: .Some(if sys_open { hero.ink(rgba_with_alpha(t.accent, 0.14)) } else { ui.Color.clear() })
+            hover_bg: .Some(hero.ink(if sys_open { rgba_with_alpha(t.accent, 0.18) } else { t.fill_hover }))
+            pressed_bg: .Some(hero.ink(t.segment))
+            radius: 4.0
+            pad: ui.Insets { left: 6.0, right: 6.0, top: 0.0, bottom: 0.0 }
+            text_trim: .Cap
+        }
+        v.button_box(
+            "host",
+            host_lbl,
+            .Hug,
+            .Fixed(22.0),
+            v.style(host_st),
+            .OpenOverlay { kind: .SystemInfoDrawer, owner: host_owner },
         )
+        hero.hover_target(mut v, s.active_tip == .Some(.SystemInfo)) { e => .HoverTip { tip: .SystemInfo, event: e } }
+
+        v.spacer("sb_gap", .Fill, .Hug)
+        draw_self_monitor_status(s, mut v)
     }
 }
 
@@ -285,12 +272,17 @@ priv fn draw_overlay_stack(s: Model, mut v: ui.View<Msg>) {
         .None => ()
     }
     if s.active_tip is .Some(tip_id) {
+        let tip_place: hero.core.Placement = match tip_id {
+            .SystemInfo => .TopStart
+            .SelfMonitor => .TopEnd
+            _ => .BottomStart
+        }
         hero.tooltip(
             mut v,
             "edu_tip",
             tip_text(tip_id),
             t,
-            hero.Popover { anchor: s.tip_rect, placement: .BottomStart },
+            hero.Popover { anchor: s.tip_rect, placement: tip_place },
             .DismissTip,
         )
     }
@@ -333,6 +325,7 @@ pub fn draw_app(s: Model, mut v: ui.View<Msg>) {
                     }
                 }
             }
+            draw_statusbar(s, mut v)
         }
         draw_overlay_stack(s, mut v)
     }

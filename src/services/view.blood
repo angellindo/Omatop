@@ -189,8 +189,8 @@ priv fn draw_virtual_services_rows(
     let cur_off = std.f32.clamp(s.services_scroll, 0.0, max_off)
     let list_st = ui.Style { clip_children: true }
 
-    v.stack("svc_vp", ui.Box { w: .Fill, h: .Fixed(list_h) }) { mut v =>
-        v.list("svc_list", ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
+    v.stack("svc_vp", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.list("svc_list", ui.Box { w: .Fill, h: .Fill, style: v.style(list_st) }, at) { mut v =>
             for i in at.first..at.end {
                 let svc = s.snapshot.services[indices[i]]
                 let selected = s.selected_service_unit == svc.unit && s.selected_service_scope == svc.scope
@@ -226,7 +226,8 @@ priv fn draw_virtual_services_rows(
                 }
             }
         }
-        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fixed(list_h), justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        let sb_st = ui.Style { clip_children: true }
+        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(sb_st) }) { mut v =>
             draw_list_scrollbar(mut v, "svc_sb", cur_off, max_off, list_h, t)
         }
     }
@@ -250,8 +251,8 @@ priv fn draw_virtual_startup_rows(
     let cur_off = std.f32.clamp(s.services_scroll, 0.0, max_off)
     let list_st = ui.Style { clip_children: true }
 
-    v.stack("start_vp", ui.Box { w: .Fill, h: .Fixed(list_h) }) { mut v =>
-        v.list("start_list", ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
+    v.stack("start_vp", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.list("start_list", ui.Box { w: .Fill, h: .Fill, style: v.style(list_st) }, at) { mut v =>
             for i in at.first..at.end {
                 let entry = s.snapshot.startup_apps[indices[i]]
                 let st = row_surface_style(t, false)
@@ -291,7 +292,8 @@ priv fn draw_virtual_startup_rows(
                 }
             }
         }
-        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fixed(list_h), justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        let sb_st = ui.Style { clip_children: true }
+        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(sb_st) }) { mut v =>
             draw_list_scrollbar(mut v, "start_sb", cur_off, max_off, list_h, t)
         }
     }
@@ -331,14 +333,14 @@ pub fn draw_services_tab_view(s: Model, mut v: ui.View<Msg>) {
         hero.Item { key: "svc", label: "Systemd Services" },
         hero.Item { key: "startup", label: "Startup Apps" }
     ]
-    let chrome_h: f32 = if !wide_hero { 370.0 } else if !wide_tb { 318.0 } else { 278.0 }
-    let list_h = std.f32.max(220.0, v.height() - chrome_h)
+    let chrome_h: f32 = if !wide_hero { 470.0 } else if !wide_tb { 398.0 } else { 358.0 }
+    let list_h = std.f32.max(96.0, v.height() - chrome_h)
 
     let total_shown = if is_svc_mode { svc_indices.len() } else { start_indices.len() }
     let total_all = if is_svc_mode { s.snapshot.services.len() } else { s.snapshot.startup_apps.len() }
     let search_ph = if is_svc_mode { "Filter unit or description..." } else { "Filter startup app or command..." }
 
-    v.scroll("services_tab_scroll", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+    v.col("services_tab_col", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
         hero.card(mut v, "svc_hero", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
             v.row("sh_hd", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                 let hd_icon: hero.theme.IconName = if is_svc_mode { .Server } else { .Rocket }
@@ -376,7 +378,7 @@ pub fn draw_services_tab_view(s: Model, mut v: ui.View<Msg>) {
             )
         }
 
-        hero.card(mut v, "svc_tbl_card", t, hero.Card { padding: 12.0, gap: 8.0 }) { mut v =>
+        fill_card(mut v, "svc_tbl_card", t, 12.0, 8.0) { mut v =>
             if wide_tb {
                 v.row("st_tb", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     hero.tabs(mut v, "svc_mode", mode_items, mode_idx, t, hero.Tabs { size: .Sm }) { nav => .SetServicesMode { nav } }
@@ -405,7 +407,7 @@ pub fn draw_services_tab_view(s: Model, mut v: ui.View<Msg>) {
 
             let frame_st = ui.Style { bg: .Some(hero.ink(t.surface_secondary)), border: .Some(hero.ink(t.border)), border_w: 1.0, radius: t.radius, clip_children: true }
             let head_st = ui.Style { bg: .Some(hero.ink(t.surface)), border: .Some(hero.ink(t.border)), border_w: 1.0 }
-            v.col("svc_frame", ui.Box { w: .Fill, style: v.style(frame_st) }) { mut v =>
+            v.col("svc_frame", ui.Box { w: .Fill, h: .Fill, style: v.style(frame_st) }) { mut v =>
                 if is_svc_mode {
                     let svc_tracks: [ui.GridTrack; 4] = [
                         ui.GridTrack.Fr { n: 1.5 },

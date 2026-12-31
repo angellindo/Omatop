@@ -195,11 +195,11 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
     } else {
         s.snapshot.mounts.len().to_f32()
     }
-    let mounts_h: f32 = if mount_rows > 0.0 { 44.0 + mount_rows * 72.0 } else { 0.0 }
-    let chrome_h: f32 = (if !wide_hero { 500.0 } else if !wide_tb { 422.0 } else { 384.0 }) + mounts_h
-    let list_h = std.f32.max(200.0, v.height() - chrome_h)
+    let mounts_h: f32 = if mount_rows > 0.0 { 60.0 + mount_rows * 82.0 } else { 0.0 }
+    let chrome_h: f32 = (if !wide_hero { 660.0 } else if !wide_tb { 542.0 } else { 502.0 }) + mounts_h
+    let list_h = std.f32.max(72.0, v.height() - chrome_h)
 
-    v.scroll("disk_tab_scroll", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+    v.col("disk_tab_col", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
         hero.card(mut v, "disk_hero", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
             v.row("dh_hd", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                 hero.hero_icon(mut v, "ico", .HardDrive, 15.0, t.accent, "Disk")
@@ -236,7 +236,7 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
             draw_disk_mounts_panel(s, mut v, wide_hero, t)
         }
 
-        hero.card(mut v, "disk_tbl_card", t, hero.Card { padding: 12.0, gap: 8.0 }) { mut v =>
+        fill_card(mut v, "disk_tbl_card", t, 12.0, 8.0) { mut v =>
             let table_w = std.f32.max(400.0, v.width() - 48.0)
             if wide_tb {
                 v.row("dt_tb", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
@@ -271,7 +271,7 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
             let (cols, tracks) = build_table_tracks(.Disk, pref, 34.0)
             let frame_st = ui.Style { bg: .Some(hero.ink(t.surface_secondary)), border: .Some(hero.ink(t.border)), border_w: 1.0, radius: t.radius, clip_children: true }
             let head_st = ui.Style { bg: .Some(hero.ink(t.surface)), border: .Some(hero.ink(t.border)), border_w: 1.0 }
-            v.col("disk_frame", ui.Box { w: .Fill, style: v.style(frame_st) }) { mut v =>
+            v.col("disk_frame", ui.Box { w: .Fill, h: .Fill, style: v.style(frame_st) }) { mut v =>
                 v.grid("th", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 14.0, bottom: 6.0 }, style: v.style(head_st) }, tracks.view_of()) { mut v =>
                     for cid in cols {
                         let base_w = estimate_col_width(.Disk, pref, cid, table_w, 6.0, 34.0)
@@ -336,8 +336,8 @@ priv fn draw_virtual_disk_rows(
     let w_col = rgba_with_alpha(t.warning, 0.22)
     let list_st = ui.Style { clip_children: true }
 
-    v.stack("disk_vp", ui.Box { w: .Fill, h: .Fixed(list_h) }) { mut v =>
-        v.list("disk_list", ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
+    v.stack("disk_vp", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.list("disk_list", ui.Box { w: .Fill, h: .Fill, style: v.style(list_st) }, at) { mut v =>
             for i in at.first..at.end {
                 let p = src[indices[i]]
                 let selected = s.selected_pid == p.pid
@@ -388,7 +388,8 @@ priv fn draw_virtual_disk_rows(
                 }
             }
         }
-        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fixed(list_h), justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        let sb_st = ui.Style { clip_children: true }
+        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(sb_st) }) { mut v =>
             draw_list_scrollbar(mut v, "disk_sb", cur_off, max_off, list_h, t)
         }
     }

@@ -281,8 +281,8 @@ pub fn draw_net_conns_table(
     let cur_off = std.f32.clamp(s.net_scroll, 0.0, max_off)
     let list_st = ui.Style { clip_children: true }
 
-    v.stack("conn_vp", ui.Box { w: .Fill, h: .Fixed(list_h) }) { mut v =>
-        v.list("conn_list", ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
+    v.stack("conn_vp", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.list("conn_list", ui.Box { w: .Fill, h: .Fill, style: v.style(list_st) }, at) { mut v =>
             for i in at.first..at.end {
                 let c = s.snapshot.net_conns[conn_indices[i]]
                 let selected = c.pid > 0 && s.selected_pid == c.pid
@@ -337,7 +337,8 @@ pub fn draw_net_conns_table(
                 }
             }
         }
-        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fixed(list_h), justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        let sb_st = ui.Style { clip_children: true }
+        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(sb_st) }) { mut v =>
             draw_list_scrollbar(mut v, "conn_sb", cur_off, max_off, list_h, t)
         }
     }

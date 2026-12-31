@@ -114,10 +114,10 @@ priv fn tree_list_at(total: u64, raw_offset: f32, view_h: f32) -> (ui.ListAt, f3
     let stride = tree_row_stride()
     let max_off = std.f32.max(0.0, total.to_f32() * stride - view_h)
     let offset = std.f32.clamp(raw_offset, 0.0, max_off)
-    let visible = (view_h / stride).to_u64() + 2
+    let visible = (view_h / stride).to_u64() + 4
     let anchor = std.num.min(total, (offset / stride).to_u64())
     let first = if anchor > 0 { anchor - 1 } else { 0 }
-    let end = std.num.min(total, anchor + visible + 1)
+    let end = std.num.min(total, anchor + visible + 2)
     let at = ui.ListAt {
         first
         end
@@ -160,8 +160,8 @@ pub fn draw_virtual_tree_rows(s: Model, mut v: ui.View<Msg>, list_h: f32, t: her
     let pref = get_table_pref(s.table_configs, .Tree)
     let (cols, tracks) = build_table_tracks(.Tree, pref, 36.0)
 
-    v.stack("tree_vp", ui.Box { w: .Fill, h: .Fixed(list_h) }) { mut v =>
-        v.list("proc_tree_list", ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
+    v.stack("tree_vp", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.list("proc_tree_list", ui.Box { w: .Fill, h: .Fill, style: v.style(list_st) }, at) { mut v =>
             for i in at.first..at.end {
                 let r = rows[i]
                 let p = s.snapshot.procs[r.proc_index]
@@ -222,7 +222,8 @@ pub fn draw_virtual_tree_rows(s: Model, mut v: ui.View<Msg>, list_h: f32, t: her
                 }
             }
         }
-        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fixed(list_h), justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        let sb_st = ui.Style { clip_children: true }
+        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(sb_st) }) { mut v =>
             draw_list_scrollbar(mut v, "tree_sb", cur_off, max_off, list_h, t)
         }
     }

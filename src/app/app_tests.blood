@@ -673,9 +673,9 @@ test "HU-3.3 native UI harness renders Services tab, Startup Apps, ServiceDrawer
     h.redraw()
 
     assert(h.model.main_view == .Services)
-    assert(h.find("root/shell/services_full/services_tab_scroll/svc_hero").is_some())
-    assert(h.find("root/shell/services_full/services_tab_scroll/svc_tbl_card").is_some())
-    assert(h.find("root/shell/services_full/services_tab_scroll/svc_tbl_card/svc_frame/svc_vp/svc_list").is_some())
+    assert(h.find("root/shell/services_full/services_tab_col/svc_hero").is_some())
+    assert(h.find("root/shell/services_full/services_tab_col/svc_tbl_card").is_some())
+    assert(h.find("root/shell/services_full/services_tab_col/svc_tbl_card/svc_frame/svc_vp/svc_list").is_some())
 
     // Scope filter toggle and search rendering
     update_model(mut h.model, .SetServiceScopeFilter { filter: .Failed }, mut cmds)
@@ -715,8 +715,8 @@ test "HU-3.3 native UI harness renders Services tab, Startup Apps, ServiceDrawer
     update_model(mut h.model, .SetServicesMode { nav: hero.Navigation { index: 1, target: ui.Id.none(), from_key: false } }, mut cmds)
     h.redraw()
     assert(h.model.services_tab_mode == .Startup)
-    assert(h.find("root/shell/services_full/services_tab_scroll/svc_hero/svc_kpis/k_tot").is_some())
-    assert(h.find("root/shell/services_full/services_tab_scroll/svc_tbl_card/svc_frame/start_vp/start_list").is_some())
+    assert(h.find("root/shell/services_full/services_tab_col/svc_hero/svc_kpis/k_tot").is_some())
+    assert(h.find("root/shell/services_full/services_tab_col/svc_tbl_card/svc_frame/start_vp/start_list").is_some())
 
     // Render educational tooltips introduced by HU-3.3
     let tips: [TipId; 4] = [.TabServices, .SvcScope, .SvcState, .StartupSource]
@@ -732,7 +732,97 @@ test "HU-3.3 native UI harness renders Services tab, Startup Apps, ServiceDrawer
     let h_tiled = hero.scene.Harness.open<Model, Msg>(move m_tiled, 940.0, 860.0, false)
     h_tiled.redraw()
     assert(h_tiled.find("root/shell/topbar_wrap/topbar/tb_center/main_nav").is_some())
-    assert(h_tiled.find("root/shell/services_full/services_tab_scroll/svc_tbl_card").is_some())
+    assert(h_tiled.find("root/shell/services_full/services_tab_col/svc_tbl_card").is_some())
+}
+
+test "native UI harness verifies table tabs have no global scroll and fit cleanly above statusbar" {
+    let cmds = ui.Cmds.new<Msg>()
+    let sizes: [(f32, f32); 2] = [(940.0, 1148.0), (1080.0, 760.0)]
+    for (w, ht) in sizes {
+        let h = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), w, ht, false)
+        h.redraw()
+        // Summary keeps its vertical page scroll container
+        assert(h.find("root/shell/metrics_scroll").is_some())
+
+        // Processes: fills cleanly down to statusbar with no outer scroll
+        update_model(mut h.model, .JumpToProcesses, mut cmds)
+        h.redraw()
+        let sb_p = h.find("root/shell/statusbar")
+        let card_p = h.find("root/shell/procs_full/proc_card")
+        let vp_p = h.find("root/shell/procs_full/proc_card/proc_frame/apps_vp")
+        assert(card_p.is_some() && vp_p.is_some() && sb_p.is_some())
+        if card_p is .Some(cr) {
+            if sb_p is .Some(sr) {
+                assert(cr.y + cr.h <= sr.y + 0.5)
+                assert(cr.y + cr.h >= sr.y - 16.0)
+            }
+        }
+        if vp_p is .Some(vr) { assert(vr.h >= 200.0) }
+
+        // Disk: no outer scroll, table card fits strictly above statusbar
+        update_model(mut h.model, .JumpToDisk, mut cmds)
+        h.redraw()
+        assert(h.find("root/shell/disk_full/disk_tab_scroll").is_none())
+        let sb_d = h.find("root/shell/statusbar")
+        let card_d = h.find("root/shell/disk_full/disk_tab_col/disk_tbl_card")
+        let vp_d = h.find("root/shell/disk_full/disk_tab_col/disk_tbl_card/disk_frame/disk_vp")
+        assert(card_d.is_some() && vp_d.is_some() && sb_d.is_some())
+        if card_d is .Some(cr) {
+            if sb_d is .Some(sr) {
+                assert(cr.y + cr.h <= sr.y + 0.5)
+                assert(cr.y + cr.h >= sr.y - 16.0)
+            }
+        }
+        if vp_d is .Some(vr) { assert(vr.h >= 100.0) }
+
+        // Network: no outer scroll, Connections table fits strictly above statusbar
+        update_model(mut h.model, .JumpToNetwork, mut cmds)
+        h.redraw()
+        assert(h.find("root/shell/net_full/net_tab_scroll").is_none())
+        let sb_n = h.find("root/shell/statusbar")
+        let card_n = h.find("root/shell/net_full/net_tab_col/net_tbl_card")
+        let vp_n = h.find("root/shell/net_full/net_tab_col/net_tbl_card/net_frame/conn_vp")
+        assert(card_n.is_some() && vp_n.is_some() && sb_n.is_some())
+        if card_n is .Some(cr) {
+            if sb_n is .Some(sr) {
+                assert(cr.y + cr.h <= sr.y + 0.5)
+                assert(cr.y + cr.h >= sr.y - 16.0)
+            }
+        }
+        if vp_n is .Some(vr) { assert(vr.h >= 100.0) }
+
+        // Services: no outer scroll, hero pinned at top and Services table fits strictly above statusbar
+        update_model(mut h.model, .JumpToServices, mut cmds)
+        h.redraw()
+        assert(h.find("root/shell/services_full/services_tab_scroll").is_none())
+        let sb_s = h.find("root/shell/statusbar")
+        let card_s = h.find("root/shell/services_full/services_tab_col/svc_tbl_card")
+        let vp_s = h.find("root/shell/services_full/services_tab_col/svc_tbl_card/svc_frame/svc_vp")
+        assert(card_s.is_some() && vp_s.is_some() && sb_s.is_some())
+        if card_s is .Some(cr) {
+            if sb_s is .Some(sr) {
+                assert(cr.y + cr.h <= sr.y + 0.5)
+                assert(cr.y + cr.h >= sr.y - 16.0)
+            }
+        }
+        if vp_s is .Some(vr) { assert(vr.h >= 180.0) }
+    }
+
+    // Wide split mode (1480x880): Summary keeps metrics_scroll while right Processes pane fills cleanly above statusbar
+    let hw = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), 1480.0, 880.0, false)
+    hw.redraw()
+    assert(hw.find("root/shell/split_ws/metrics_scroll").is_some())
+    let sb_w = hw.find("root/shell/statusbar")
+    let card_w = hw.find("root/shell/split_ws/procs_pane/proc_card")
+    let vp_w = hw.find("root/shell/split_ws/procs_pane/proc_card/proc_frame/apps_vp")
+    assert(card_w.is_some() && vp_w.is_some() && sb_w.is_some())
+    if card_w is .Some(cr) {
+        if sb_w is .Some(sr) {
+            assert(cr.y + cr.h <= sr.y + 0.5)
+            assert(cr.y + cr.h >= sr.y - 16.0)
+        }
+    }
+    if vp_w is .Some(vr) { assert(vr.h >= 500.0) }
 }
 
 test "HU-4.1 lazy polling scope skips ss off Network/ProcDrawer and triggers immediate refresh on entry" {

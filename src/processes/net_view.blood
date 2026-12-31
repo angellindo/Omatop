@@ -124,10 +124,17 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
         hero.Item { key: "pids", label: "By PID" },
         hero.Item { key: "conns", label: "Connections" }
     ]
-    let chrome_h: f32 = if !wide_hero { 540.0 } else if !wide_tb { 462.0 } else { 422.0 }
-    let list_h = std.f32.max(200.0, v.height() - chrome_h)
+    let virt_rows: f32 = if other_nets.is_empty() {
+        0.0
+    } else {
+        let shown_v = if s.show_inactive_nets || other_nets.len() <= 4 { other_nets.len() } else { 4u64 }
+        ((shown_v + 1) / 2).to_f32()
+    }
+    let virt_h: f32 = if virt_rows > 0.0 { 52.0 + virt_rows * 32.0 } else { 0.0 }
+    let chrome_h: f32 = (if !wide_hero { 660.0 } else if !wide_tb { 542.0 } else { 502.0 }) + virt_h
+    let list_h = std.f32.max(72.0, v.height() - chrome_h)
 
-    v.scroll("net_tab_scroll", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+    v.col("net_tab_col", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
         hero.card(mut v, "net_hero", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
             v.row("nh_hd", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                 hero.hero_icon(mut v, "ico", .Wifi, 15.0, t.accent, "Network")
@@ -194,7 +201,7 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
             }
         }
 
-        hero.card(mut v, "net_tbl_card", t, hero.Card { padding: 12.0, gap: 8.0 }) { mut v =>
+        fill_card(mut v, "net_tbl_card", t, 12.0, 8.0) { mut v =>
             let active_tid: TableId = if is_conns_mode { .Connections } else { .Network }
             let table_w = std.f32.max(400.0, v.width() - 48.0)
             let tbl_title = if is_conns_mode { "Network connections" } else { "Per-process network usage" }
@@ -242,7 +249,7 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
 
             let frame_st = ui.Style { bg: .Some(hero.ink(t.surface_secondary)), border: .Some(hero.ink(t.border)), border_w: 1.0, radius: t.radius, clip_children: true }
             let head_st = ui.Style { bg: .Some(hero.ink(t.surface)), border: .Some(hero.ink(t.border)), border_w: 1.0 }
-            v.col("net_frame", ui.Box { w: .Fill, style: v.style(frame_st) }) { mut v =>
+            v.col("net_frame", ui.Box { w: .Fill, h: .Fill, style: v.style(frame_st) }) { mut v =>
                 if is_conns_mode {
                     draw_net_conns_table(s, mut v, conn_indices, table_w, list_h, t)
                 } else {
@@ -313,8 +320,8 @@ priv fn draw_virtual_net_rows(
     let tx_col = rgba_with_alpha(t.accent, 0.22)
     let list_st = ui.Style { clip_children: true }
 
-    v.stack("net_vp", ui.Box { w: .Fill, h: .Fixed(list_h) }) { mut v =>
-        v.list("net_list", ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
+    v.stack("net_vp", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.list("net_list", ui.Box { w: .Fill, h: .Fill, style: v.style(list_st) }, at) { mut v =>
             for i in at.first..at.end {
                 let p = src[indices[i]]
                 let selected = s.selected_pid == p.pid
@@ -365,7 +372,8 @@ priv fn draw_virtual_net_rows(
                 }
             }
         }
-        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fixed(list_h), justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        let sb_st = ui.Style { clip_children: true }
+        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(sb_st) }) { mut v =>
             draw_list_scrollbar(mut v, "net_sb", cur_off, max_off, list_h, t)
         }
     }

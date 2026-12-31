@@ -25,6 +25,28 @@ pub fn inset_style(t: hero.theme.Theme) -> ui.Style {
     }
 }
 
+/// Full-height card matching `hero.card` surface/border/radius with `h: .Fill` so table views
+/// fill the remaining viewport down to the status bar without creating an outer page scrollbar.
+pub fn fill_card<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    t: hero.theme.Theme,
+    padding: f32,
+    gap: f32,
+    body: |mut ui.View<Msg>| -> (),
+) {
+    let r = t.capped(t.radius * 3.0)
+    let st = ui.Style {
+        bg: .Some(hero.ink(t.surface))
+        border: .Some(hero.ink(t.border))
+        border_w: t.border_width
+        radius: r
+    }
+    v.col(key, ui.Box { w: .Fill, h: .Fill, gap, pad: ui.Insets.all(padding), style: v.style(st) }) { mut v =>
+        body(mut v)
+    }
+}
+
 /// Small solid color swatch square or dot for legends, origin indicators, and quiet statuses.
 pub fn swatch_dot<Msg>(mut v: ui.View<Msg>, key: str, color: hero.core.RgbaColor, size: f32, circle: bool) {
     let st = ui.Style {

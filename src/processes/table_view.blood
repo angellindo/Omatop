@@ -213,10 +213,10 @@ pub fn flat_list_at(total: u64, raw_offset: f32, view_h: f32) -> (ui.ListAt, f32
     let stride = table_row_stride()
     let max_off = std.f32.max(0.0, total.to_f32() * stride - view_h)
     let offset = std.f32.clamp(raw_offset, 0.0, max_off)
-    let visible = (view_h / stride).to_u64() + 2
+    let visible = (view_h / stride).to_u64() + 4
     let anchor = std.num.min(total, (offset / stride).to_u64())
     let first = if anchor > 0 { anchor - 1 } else { 0 }
-    let end = std.num.min(total, anchor + visible + 1)
+    let end = std.num.min(total, anchor + visible + 2)
     let at = ui.ListAt {
         first
         end
@@ -392,8 +392,8 @@ priv fn draw_virtual_flat_rows(
         ""
     }
 
-    v.stack(vp_key, ui.Box { w: .Fill, h: .Fixed(list_h) }) { mut v =>
-        v.list(list_key, ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
+    v.stack(vp_key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.list(list_key, ui.Box { w: .Fill, h: .Fill, style: v.style(list_st) }, at) { mut v =>
             for i in at.first..at.end {
                 let p = src[indices[i]]
                 let selected = s.selected_pid == p.pid
@@ -418,7 +418,8 @@ priv fn draw_virtual_flat_rows(
                 }
             }
         }
-        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fixed(list_h), justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        let sb_st = ui.Style { clip_children: true }
+        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(sb_st) }) { mut v =>
             draw_list_scrollbar(mut v, sb_key, cur_off, max_off, list_h, t)
         }
     }
@@ -539,15 +540,15 @@ pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>, full_height: bool) {
     }
     let count_lbl = if shown_cnt == total_cnt { "$total_cnt" } else { "$shown_cnt of $total_cnt" }
 
-    // Adaptive full-height list viewport based on actual window height
-    let chrome_h: f32 = if wide_bar { 154.0 } else { 196.0 }
+    // Adaptive list viewport height (matches flex `h: .Fill` inside `fill_card`)
+    let chrome_h: f32 = if wide_bar { 202.0 } else { 242.0 }
     let list_h = if full_height {
-        std.f32.max(240.0, v.height() - chrome_h)
+        std.f32.max(120.0, v.height() - chrome_h)
     } else {
         360.0
     }
 
-    hero.card(mut v, "proc_card", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
+    fill_card(mut v, "proc_card", t, 12.0, 10.0) { mut v =>
         if wide_bar {
             v.row("proc_toolbar", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                 tip_text_label(s, mut v, "proc_t", "Processes", .ProcTitle, t, true)
@@ -602,7 +603,7 @@ pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>, full_height: bool) {
             radius: t.radius
             clip_children: true
         }
-        v.col("proc_frame", ui.Box { w: .Fill, style: v.style(frame_st) }) { mut v =>
+        v.col("proc_frame", ui.Box { w: .Fill, h: .Fill, style: v.style(frame_st) }) { mut v =>
             draw_table_header_row(s, mut v, active_tid, table_w, t)
             match s.proc_tab {
                 .Tree => draw_virtual_tree_rows(s, mut v, list_h, t)

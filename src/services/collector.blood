@@ -1,0 +1,748 @@
+/// Services & Startup slice: pure parsers for systemd units, Omarchy 4.0 Lua / Hyprland 3.x `.conf`
+/// autostart entries, XDG `.desktop` autostart files, enabled user unit-files, and host lazy collectors.
+namespace omatop
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ServiceScope {
+    User
+    System
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ServiceScopeFilter {
+    All
+    User
+    System
+    Failed
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ServicesTabMode {
+    Services
+    Startup
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ServiceActionKind {
+    Restart
+    Stop
+    Start
+}
+
+pub struct ServiceEntry {
+    pub unit: str
+    pub scope: ServiceScope
+    pub load_state: str
+    pub active_state: str
+    pub sub_state: str
+    pub description: str
+}
+
+pub struct StartupEntry {
+    pub name: str
+    pub source: str
+    pub command: str
+    pub running: bool = false
+}
+
+priv fn is_ws_byte(b: u8) -> bool {
+    b == 32 || b == 9 || b == 13 || b == 10
+}
+
+priv fn strip_unit_bullet(line: str) -> str {
+    let t = line.trim()
+    if t.starts_with("●") {
+        let blen = "●".len()
+        if t.len() >= blen {
+            return t[blen..t.len()].trim()
+        }
+    }
+    if t.starts_with("*") {
+        return t[1..t.len()].trim()
+    }
+    t
+}
+
+/// Parse `systemctl list-units --type=service --all --no-pager --no-legend --plain` output.
+/// Preserves multi-word descriptions and strips leading `●`/`*` markers on failed units.
+pub fn parse_systemctl_units(text: str, scope: ServiceScope) -> Vec<ServiceEntry> {
+    let out: Vec<ServiceEntry> = []
+    for raw_line in text.lines() {
+        let line = strip_unit_bullet(raw_line)
+        if line.is_empty() { continue }
+        let n = line.len()
+        let i: u64 = 0
+        let cols: Vec<str> = []
+        while i < n && cols.len() < 4 {
+            while i < n && is_ws_byte(line.byte(i)) { i += 1 }
+            let start = i
+            while i < n && !is_ws_byte(line.byte(i)) { i += 1 }
+            if i > start {
+                cols.push(line[start..i].clone())
+            }
+        }
+        if cols.len() < 4 { continue }
+        let unit = cols[0].clone()
+        if !unit.ends_with(".service") { continue }
+        while i < n && is_ws_byte(line.byte(i)) { i += 1 }
+        let desc = if i < n { line[i..n].trim() } else { "" }
+        out.push(ServiceEntry {
+            unit
+            scope
+            load_state: cols[1].clone()
+            active_state: cols[2].clone()
+            sub_state: cols[3].clone()
+            description: desc
+        })
+    }
+    out
+}
+
+/// Strip comments outside quotes (`--` for Lua, `#` for `.conf`).
+priv fn strip_line_comment(line: str, lua_style: bool) -> str {
+    let n = line.len()
+    let in_sq = false
+    let in_dq = false
+    let escaped = false
+    let i: u64 = 0
+    while i < n {
+        let b = line.byte(i)
+        if escaped {
+            escaped = false
+            i += 1
+            continue
+        }
+        if (in_sq || in_dq) && b == 92 { // '\'
+            escaped = true
+            i += 1
+            continue
+        }
+        if !in_dq && b == 39 { // '\''
+            in_sq = !in_sq
+            i += 1
+            continue
+        }
+        if !in_sq && b == 34 { // '"'
+            in_dq = !in_dq
+            i += 1
+            continue
+        }
+        if !in_sq && !in_dq {
+            if lua_style && b == 45 && i + 1 < n && line.byte(i + 1) == 45 { // "--"
+                return line[0..i].trim()
+            }
+            if !lua_style && b == 35 { // '#'
+                return line[0..i].trim()
+            }
+        }
+        i += 1
+    }
+    line.trim()
+}
+
+/// Extract all single- or double-quoted string literals from a Lua snippet.
+priv fn extract_quoted_strings(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = s.len()
+    let i: u64 = 0
+    while i < n {
+        let b = s.byte(i)
+        if b == 34 || b == 39 {
+            let quote = b
+            i += 1
+            let start = i
+            let buf: Vec<u8> = []
+            while i < n {
+                let c = s.byte(i)
+                if c == 92 && i + 1 < n {
+                    i += 1
+                    buf.push(s.byte(i))
+                    i += 1
+                    continue
+                }
+                if c == quote {
+                    i += 1
+                    break
+                }
+                buf.push(c)
+                i += 1
+            }
+            if i > start {
+                let decoded: Option<str> = try std.text.from_utf8(buf)
+                if decoded is .Some(val) {
+                    let tr = val.trim()
+                    if !tr.is_empty() {
+                        out.push(tr)
+                    }
+                }
+            }
+        } else {
+            i += 1
+        }
+    }
+    out
+}
+
+priv fn basename_of(path: str) -> str {
+    let cleaned = path.trim()
+    if cleaned.len() >= 2 {
+        let f = cleaned.byte(0)
+        let l = cleaned.byte(cleaned.len() - 1)
+        if (f == 34 && l == 34) || (f == 39 && l == 39) {
+            cleaned = cleaned[1..(cleaned.len() - 1)].trim()
+        }
+    }
+    let idx = cleaned.len()
+    while idx > 0 {
+        idx -= 1
+        if cleaned.byte(idx) == 47 { // '/'
+            if idx + 1 < cleaned.len() {
+                return cleaned[(idx + 1)..cleaned.len()].clone()
+            }
+            break
+        }
+    }
+    cleaned
+}
+
+priv fn is_env_assignment(tok: str) -> bool {
+    if tok.is_empty() || tok.starts_with("-") { return false }
+    let eq = try tok.find("=")
+    match eq {
+        .Ok(pos) => pos > 0
+        .Err(_) => false
+    }
+}
+
+/// Derive a clean human-readable application name from a Hyprland/XDG launch command.
+pub fn derive_startup_name(command: str) -> str {
+    let cmd = command.trim()
+    if cmd.is_empty() { return "" }
+
+    // Strip leading Hyprland window rule prefix `[workspace 1 silent] ...`
+    if cmd.starts_with("[") {
+        let close = try cmd.find("]")
+        if close is .Ok(pos) {
+            if pos + 1 < cmd.len() {
+                cmd = cmd[(pos + 1)..cmd.len()].trim()
+            }
+        }
+    }
+
+    let parts = split_ws(cmd)
+    if parts.is_empty() { return "" }
+
+    let idx: u64 = 0
+    while idx < parts.len() {
+        let tok = basename_of(parts[idx])
+        if tok == "env" || tok == "setsid" || tok == "nohup" || tok == "dbus-launch" || tok == "--" || is_env_assignment(parts[idx]) {
+            idx += 1
+            continue
+        }
+        if tok == "uwsm-app" {
+            idx += 1
+            while idx < parts.len() {
+                let sub = parts[idx]
+                if sub == "--" {
+                    idx += 1
+                    break
+                }
+                if sub.starts_with("-") {
+                    // Skip flag and optional short-flag value like `-s b`
+                    idx += 1
+                    if (sub == "-s" || sub == "-t" || sub == "-d") && idx < parts.len() {
+                        idx += 1
+                    }
+                    continue
+                }
+                break
+            }
+            continue
+        }
+        if tok == "uwsm" && idx + 1 < parts.len() && parts[idx + 1] == "app" {
+            idx += 2
+            while idx < parts.len() {
+                let sub = parts[idx]
+                if sub == "--" {
+                    idx += 1
+                    break
+                }
+                if sub.starts_with("-") {
+                    idx += 1
+                    continue
+                }
+                break
+            }
+            continue
+        }
+        if tok == "flatpak" && idx + 1 < parts.len() && parts[idx + 1] == "run" {
+            idx += 2
+            while idx < parts.len() && parts[idx].starts_with("-") {
+                idx += 1
+            }
+            if idx < parts.len() {
+                return basename_of(parts[idx])
+            }
+            break
+        }
+        if (tok == "sh" || tok == "bash") && idx + 2 < parts.len() && parts[idx + 1] == "-c" {
+            let quoted = extract_quoted_strings(cmd)
+            if !quoted.is_empty() {
+                let inner = split_ws(quoted[0])
+                if !inner.is_empty() {
+                    return basename_of(inner[0])
+                }
+            }
+            return basename_of(parts[idx + 2])
+        }
+        return tok
+    }
+
+    basename_of(parts[0])
+}
+
+priv fn push_unique_startup(mut dst: Vec<StartupEntry>, name: str, source: str, command: str) {
+    let clean_cmd = command.trim()
+    if clean_cmd.is_empty() { return }
+    let clean_name = if name.trim().is_empty() { derive_startup_name(clean_cmd) } else { name.trim() }
+    if clean_name.is_empty() { return }
+    for existing in dst {
+        if existing.command == clean_cmd && existing.source == source {
+            return
+        }
+    }
+    dst.push(StartupEntry {
+        name: clean_name
+        source: source.clone()
+        command: clean_cmd
+        running: false
+    })
+}
+
+priv fn is_lua_exec_once_line(line: str) -> bool {
+    if line.starts_with("exec_once") {
+        let rest = line[9..line.len()].trim()
+        return rest.starts_with("(") || rest.starts_with("{") || rest.starts_with("\"") || rest.starts_with("'") || rest.starts_with("=")
+    }
+    let dot_pos = try line.find(".exec_once")
+    if dot_pos is .Ok(pos) {
+        let tail = line[(pos + 10)..line.len()].trim()
+        return tail.starts_with("(") || tail.starts_with("{") || tail.starts_with("\"") || tail.starts_with("'") || tail.starts_with("=")
+    }
+    if line.contains("[\"exec-once\"]") || line.contains("['exec-once']") {
+        return line.contains("=")
+    }
+    false
+}
+
+/// Parse both Omarchy 4.0 Lua (`autostart.lua` / `hyprland.lua`) and Hyprland 3.x `.conf` (`exec-once = ...`).
+/// Ignores `--` Lua comments and `#` `.conf` comments.
+pub fn parse_hyprland_autostart(text: str) -> Vec<StartupEntry> {
+    let out: Vec<StartupEntry> = []
+    let in_lua_block_comment = false
+    let in_lua_exec_table = false
+
+    for raw_line in text.lines() {
+        let trimmed = raw_line.trim()
+        if trimmed.is_empty() { continue }
+
+        if in_lua_block_comment {
+            if trimmed.contains("]]") {
+                in_lua_block_comment = false
+            }
+            continue
+        }
+        if trimmed.starts_with("--[[") {
+            if !trimmed.contains("]]") {
+                in_lua_block_comment = true
+            }
+            continue
+        }
+        if trimmed.starts_with("--") || trimmed.starts_with("#") {
+            continue
+        }
+
+        if in_lua_exec_table {
+            let code = strip_line_comment(trimmed, true)
+            let cmds = extract_quoted_strings(code)
+            for c in cmds {
+                push_unique_startup(mut out, "", "Hyprland (autostart.lua)", c)
+            }
+            if code.contains("}") {
+                in_lua_exec_table = false
+            }
+            continue
+        }
+
+        let lua_code = strip_line_comment(trimmed, true)
+        if is_lua_exec_once_line(lua_code) {
+            let rhs = lua_code.clone()
+            if lua_code.contains("[\"exec-once\"]") || lua_code.contains("['exec-once']") {
+                let eq = try lua_code.find("=")
+                if eq is .Ok(pos) {
+                    if pos + 1 < lua_code.len() {
+                        rhs = lua_code[(pos + 1)..lua_code.len()].trim()
+                    }
+                }
+            }
+            let cmds = extract_quoted_strings(rhs)
+            for c in cmds {
+                push_unique_startup(mut out, "", "Hyprland (autostart.lua)", c)
+            }
+            if rhs.contains("{") && !rhs.contains("}") {
+                in_lua_exec_table = true
+            }
+            continue
+        }
+
+        let conf_code = strip_line_comment(trimmed, false)
+        if conf_code.starts_with("exec-once") {
+            let rest = conf_code[9..conf_code.len()].trim()
+            if rest.starts_with("=") && !rest.starts_with("==") {
+                let cmd = rest[1..rest.len()].trim()
+                if !cmd.is_empty() {
+                    push_unique_startup(mut out, "", "Hyprland (autostart.conf)", cmd)
+                }
+            }
+        }
+    }
+
+    out
+}
+
+/// Parse an XDG autostart `.desktop` file (`Name=`, `Exec=`), respecting `Hidden=true`
+/// and `X-GNOME-Autostart-enabled=false`.
+pub fn parse_xdg_desktop_entry(text: str, filename: str) -> Option<StartupEntry> {
+    let in_entry = true
+    let name = ""
+    let exec_cmd = ""
+    let hidden = false
+    let gnome_disabled = false
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        if line.starts_with("[") && line.ends_with("]") {
+            in_entry = line == "[Desktop Entry]"
+            continue
+        }
+        if !in_entry { continue }
+
+        if line.starts_with("Name=") {
+            if name.is_empty() {
+                name = line[5..line.len()].trim()
+            }
+        } else if line.starts_with("Exec=") {
+            if exec_cmd.is_empty() {
+                exec_cmd = line[5..line.len()].trim()
+            }
+        } else if line.starts_with("Hidden=") {
+            let v = line[7..line.len()].trim().lower()
+            if v == "true" || v == "1" {
+                hidden = true
+            }
+        } else if line.starts_with("X-GNOME-Autostart-enabled=") {
+            let v = line[26..line.len()].trim().lower()
+            if v == "false" || v == "0" {
+                gnome_disabled = true
+            }
+        }
+    }
+
+    if hidden || gnome_disabled || exec_cmd.is_empty() {
+        return .None
+    }
+
+    let fallback_name = if !filename.is_empty() {
+        let base = basename_of(filename)
+        if base.ends_with(".desktop") && base.len() > 8 {
+            base[0..(base.len() - 8)].clone()
+        } else {
+            base
+        }
+    } else {
+        derive_startup_name(exec_cmd)
+    }
+
+    let final_name = if !name.is_empty() { name } else { fallback_name }
+    .Some(StartupEntry {
+        name: final_name
+        source: "XDG Autostart (.desktop)"
+        command: exec_cmd
+        running: false
+    })
+}
+
+/// Parse `systemctl --user list-unit-files --type=service --state=enabled --no-pager --no-legend --plain`.
+pub fn parse_systemctl_enabled_units(text: str) -> Vec<StartupEntry> {
+    let out: Vec<StartupEntry> = []
+    for raw_line in text.lines() {
+        let line = raw_line.trim()
+        if line.is_empty() { continue }
+        let parts = split_ws(line)
+        if parts.len() < 2 { continue }
+        let unit = parts[0].clone()
+        let state = parts[1].clone()
+        if !unit.ends_with(".service") { continue }
+        if state != "enabled" && state != "enabled-runtime" { continue }
+        let base = unit[0..(unit.len() - 8)].clone()
+        let clean_name = if base.ends_with("@") && base.len() > 1 {
+            base[0..(base.len() - 1)].clone()
+        } else {
+            base
+        }
+        out.push(StartupEntry {
+            name: clean_name
+            source: "systemd --user (enabled)"
+            command: unit
+            running: false
+        })
+    }
+    out
+}
+
+priv fn strip_service_suffix(s: str) -> str {
+    let low = s.trim().lower()
+    if low.ends_with(".service") && low.len() > 8 {
+        return low[0..(low.len() - 8)].clone()
+    }
+    low
+}
+
+priv fn token_matches_proc(tok: str, p: ProcEntry) -> bool {
+    if tok.is_empty() { return false }
+    let p_name = p.name.trim().lower()
+    let p_app = p.cgroup_app.trim().lower()
+    if p_name == tok || p_app == tok {
+        return true
+    }
+    // Linux `/proc/<pid>/comm` truncates names to 15 bytes.
+    if tok.len() > 15 && p_name.len() == 15 && tok.starts_with(p_name) {
+        return true
+    }
+    let cmd_bin = derive_startup_name(p.cmdline).lower()
+    if !cmd_bin.is_empty() && cmd_bin == tok {
+        return true
+    }
+    let p_cmd = p.cmdline.lower()
+    if tok.len() >= 4 && (p_cmd.contains("/$tok") || p_cmd.contains(" $tok")) {
+        return true
+    }
+    false
+}
+
+/// Mark `running = true` for each startup entry whose executable or name matches any live process.
+pub fn mark_running_startup_apps(mut entries: Vec<StartupEntry>, procs: [ProcEntry]) {
+    for i in 0..entries.len() {
+        let exe_tok = strip_service_suffix(derive_startup_name(entries[i].command))
+        let name_tok = strip_service_suffix(entries[i].name)
+        let is_up = for p in procs {
+            if p.state == "Z" || p.state == "X" { continue }
+            if token_matches_proc(exe_tok, p) || token_matches_proc(name_tok, p) {
+                break true
+            }
+        } else { false }
+        entries[i].running = is_up
+    }
+}
+
+priv fn service_sort_rank(s: ServiceEntry) -> u64 {
+    if s.active_state == "failed" || s.sub_state == "failed" { return 0 }
+    if s.active_state == "active" { return 1 }
+    if s.active_state == "activating" || s.active_state == "reloading" { return 2 }
+    3
+}
+
+priv fn service_comes_before(a: ServiceEntry, b: ServiceEntry) -> bool {
+    let ra = service_sort_rank(a)
+    let rb = service_sort_rank(b)
+    if ra != rb { return ra < rb }
+    a.unit.lower() < b.unit.lower()
+}
+
+priv fn sort_services(mut items: Vec<ServiceEntry>) {
+    let n = items.len()
+    if n < 2 { return }
+    for i in 1..n {
+        let key = items[i].clone()
+        let j = i
+        while j > 0 && service_comes_before(key, items[j - 1]) {
+            items[j] = items[j - 1].clone()
+            j -= 1
+        }
+        items[j] = move key
+    }
+}
+
+/// Collect user and system systemd service units on demand (called ONLY when Services tab is active).
+pub fn collect_services() -> Vec<ServiceEntry> needs { std.sys.Process } {
+    let all: Vec<ServiceEntry> = []
+
+    let u_cmd = std.sys.command("systemctl")
+    u_cmd.args = ["--user", "list-units", "--type=service", "--all", "--no-pager", "--no-legend", "--plain"]
+    u_cmd.timeout_ns = 2500000000
+    let u_out: Option<std.sys.Output> = try std.sys.Process.run(u_cmd)
+    if u_out is .Some(res) {
+        let parsed = parse_systemctl_units(res.stdout, .User)
+        for item in parsed {
+            all.push(item.clone())
+        }
+    }
+
+    let s_cmd = std.sys.command("systemctl")
+    s_cmd.args = ["list-units", "--type=service", "--all", "--no-pager", "--no-legend", "--plain"]
+    s_cmd.timeout_ns = 2500000000
+    let s_out: Option<std.sys.Output> = try std.sys.Process.run(s_cmd)
+    if s_out is .Some(res) {
+        let parsed = parse_systemctl_units(res.stdout, .System)
+        for item in parsed {
+            all.push(item.clone())
+        }
+    }
+
+    sort_services(mut all)
+    all
+}
+
+/// Collect Omarchy/Hyprland autostart, XDG autostart `.desktop` entries, and enabled `systemd --user` units.
+/// Called ONLY when Services tab is active (strict lazy polling).
+pub fn collect_startup_apps(procs: [ProcEntry]) -> Vec<StartupEntry> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let entries: Vec<StartupEntry> = []
+
+    if std.sys.Env.var("HOME") is .Some(home) {
+        let hypr_files = [
+            "$home/.config/hypr/autostart.lua",
+            "$home/.config/hypr/hyprland.lua",
+            "$home/.config/hypr/autostart.conf",
+            "$home/.config/hypr/hyprland.conf"
+        ]
+        for path in hypr_files {
+            if read_file_trimmed(path) is .Some(txt) {
+                let parsed = parse_hyprland_autostart(txt)
+                for item in parsed {
+                    push_unique_startup(mut entries, item.name, item.source, item.command)
+                }
+            }
+        }
+
+        let xdg_dir = "$home/.config/autostart"
+        let listed = try std.sys.Fs.list(xdg_dir)
+        if listed is .Ok(files) {
+            for f in files {
+                if !f.name.ends_with(".desktop") { continue }
+                if read_file_trimmed("$xdg_dir/${f.name}") is .Some(txt) {
+                    if parse_xdg_desktop_entry(txt, f.name) is .Some(item) {
+                        push_unique_startup(mut entries, item.name, item.source, item.command)
+                    }
+                }
+            }
+        }
+    }
+
+    let en_cmd = std.sys.command("systemctl")
+    en_cmd.args = ["--user", "list-unit-files", "--type=service", "--state=enabled", "--no-pager", "--no-legend", "--plain"]
+    en_cmd.timeout_ns = 2500000000
+    let en_out: Option<std.sys.Output> = try std.sys.Process.run(en_cmd)
+    if en_out is .Some(res) {
+        let parsed = parse_systemctl_enabled_units(res.stdout)
+        for item in parsed {
+            push_unique_startup(mut entries, item.name, item.source, item.command)
+        }
+    }
+
+    mark_running_startup_apps(mut entries, procs)
+    entries
+}
+
+/// Fetch the last 40 journalctl log lines for a service unit on demand (when opening ServiceDrawer).
+pub fn collect_service_logs(unit: str, scope: ServiceScope) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("journalctl")
+    cmd.args = match scope {
+        .User => ["--user", "-u", unit.clone(), "-n", "40", "--no-pager"]
+        .System => ["-u", unit.clone(), "-n", "40", "--no-pager"]
+    }
+    cmd.timeout_ns = 3000000000
+    let out: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    match out {
+        .Some(res) => {
+            let stdout_t = res.stdout.trim()
+            if !stdout_t.is_empty() { return stdout_t }
+            let stderr_t = res.stderr.trim()
+            if !stderr_t.is_empty() { return stderr_t }
+            "No recent journal entries for $unit."
+        }
+        .None => "Could not execute journalctl for $unit."
+    }
+}
+
+pub fn service_action_verb(action: ServiceActionKind) -> str {
+    match action {
+        .Restart => "restart"
+        .Stop => "stop"
+        .Start => "start"
+    }
+}
+
+/// Safely execute a `systemctl --user <restart|stop|start> <unit>` action.
+/// System services are NEVER controlled here (strictly read-only).
+pub fn run_user_service_action(unit: str, action: ServiceActionKind) -> ControlResult needs { std.sys.Process } {
+    let verb = service_action_verb(action)
+    let cmd = std.sys.command("systemctl")
+    cmd.args = ["--user", verb.clone(), unit.clone()]
+    cmd.timeout_ns = 8000000000
+    let out: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    match out {
+        .Some(res) => {
+            let exited_ok = match res.status {
+                .Code { code } => code == 0
+                _ => false
+            }
+            if !res.timed_out && exited_ok {
+                let past = match action {
+                    .Restart => "Restarted"
+                    .Stop => "Stopped"
+                    .Start => "Started"
+                }
+                ControlResult {
+                    ok: true
+                    title: "$past: $unit"
+                    detail: "systemctl --user $verb $unit completed."
+                }
+            } else {
+                let err_msg = res.stderr.trim()
+                let detail = if !err_msg.is_empty() {
+                    err_msg
+                } else if res.timed_out {
+                    "Timed out running systemctl --user $verb $unit."
+                } else {
+                    "systemctl --user $verb $unit exited with an error."
+                }
+                ControlResult {
+                    ok: false
+                    title: "Service action failed: $unit"
+                    detail
+                }
+            }
+        }
+        .None => ControlResult {
+            ok: false
+            title: "Service action failed: $unit"
+            detail: "Could not execute systemctl --user $verb $unit."
+        }
+    }
+}
+
+/// Realistic sample journalctl logs for `--demo` mode and UI harness tests.
+pub fn demo_service_logs(unit: str) -> str {
+    match unit {
+        "pipewire.service" => "Dec 30 22:10:02 omarchy systemd[1001]: Started PipeWire Multimedia Service.\nDec 30 22:10:02 omarchy pipewire[1120]: mod.rt: RTKit error: ok\nDec 30 22:45:19 omarchy pipewire[1120]: spa.alsa: playback ready"
+        "wireplumber.service" => "Dec 30 22:10:02 omarchy systemd[1001]: Started Multimedia Service Session Manager.\nDec 30 22:10:03 omarchy wireplumber[1148]: default audio sink set to Built-in Audio Analog Stereo"
+        "omatop-preview.service" => "Dec 30 22:58:41 omarchy systemd[1001]: Started OmaTop live preview.\nDec 30 22:58:41 omarchy omatop[7420]: Wayland surface mapped on eDP-1"
+        "backup-sync.service" => "Dec 30 21:00:01 omarchy systemd[1001]: Starting Local backup sync...\nDec 30 21:00:02 omarchy rsync[14201]: target /run/media/angel/Backup not mounted\nDec 30 21:00:02 omarchy systemd[1001]: backup-sync.service: Failed with result 'exit-code'."
+        "NetworkManager.service" => "Dec 30 20:01:11 omarchy NetworkManager[640]: <info> wlan0: state changed to activated\nDec 30 20:01:11 omarchy NetworkManager[640]: <info> policy: set 'HomeWiFi' as default"
+        "bluetooth.service" => "Dec 30 19:47:08 omarchy bluetoothd[712]: Bluetooth management interface 1.22 initialized\nDec 30 19:47:09 omarchy bluetoothd[712]: Endpoint registered: sender=:1.42 path=/MediaEndpoint/A2DPSource"
+        "systemd-resolved.service" => "Dec 30 19:47:05 omarchy systemd-resolved[512]: Positive Trust Anchors configured.\nDec 30 19:47:06 omarchy systemd-resolved[512]: Using system hostname 'omarchy'."
+        "docker.service" => "Dec 30 18:12:04 omarchy systemd[1]: Stopped Docker Application Container Engine."
+        _ => "Dec 30 22:00:00 omarchy systemd[1001]: Unit $unit loaded (demo log preview)."
+    }
+}

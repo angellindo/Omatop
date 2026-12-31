@@ -27,6 +27,8 @@ pub struct SystemSnapshot {
     pub apps: Vec<ProcEntry> = []
     pub net_conns: Vec<NetConnEntry> = []
     pub ss_available: bool = true
+    pub services: Vec<ServiceEntry> = []
+    pub startup_apps: Vec<StartupEntry> = []
     pub self_metrics: SelfMetrics = SelfMetrics {}
 }
 

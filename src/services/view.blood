@@ -1,0 +1,628 @@
+/// Dedicated 5th tab `Services & Startup` (Systemd Services + Omarchy/Hyprland Startup Apps),
+/// right-hand `ServiceDrawer` (`420pt`, `journalctl -n 40`, safe `--user` actions), and confirmation dialog.
+namespace omatop
+
+priv fn service_row_stride() -> f32 { 36.0 }
+
+priv fn service_scope_label(scope: ServiceScope) -> str {
+    match scope {
+        .User => "User"
+        .System => "System"
+    }
+}
+
+priv fn service_scope_tone(scope: ServiceScope) -> hero.core.Color {
+    match scope {
+        .User => .Accent
+        .System => .Warning
+    }
+}
+
+priv fn service_state_tone(svc: ServiceEntry) -> hero.core.Color {
+    if svc.active_state == "failed" || svc.sub_state == "failed" { return .Danger }
+    if svc.active_state == "active" { return .Success }
+    if svc.active_state == "activating" || svc.active_state == "reloading" { return .Warning }
+    .Default
+}
+
+priv fn service_state_label(svc: ServiceEntry) -> str {
+    if svc.active_state == "failed" || svc.sub_state == "failed" { return "failed" }
+    if !svc.sub_state.is_empty() && svc.sub_state != svc.active_state {
+        return svc.sub_state.clone()
+    }
+    svc.active_state.clone()
+}
+
+pub fn find_service(services: [ServiceEntry], unit: str, scope: ServiceScope) -> Option<ServiceEntry> {
+    for svc in services {
+        if svc.unit == unit && svc.scope == scope {
+            return .Some(svc.clone())
+        }
+    }
+    .None
+}
+
+priv fn filter_services(services: [ServiceEntry], filter: ServiceScopeFilter, query: str) -> Vec<ServiceEntry> {
+    let q = query.trim().lower()
+    let out: Vec<ServiceEntry> = []
+    for svc in services {
+        let scope_ok = match filter {
+            .All => true
+            .User => svc.scope == .User
+            .System => svc.scope == .System
+            .Failed => svc.active_state == "failed" || svc.sub_state == "failed"
+        }
+        if !scope_ok { continue }
+        if !q.is_empty() {
+            let hit = svc.unit.lower().contains(q)
+                || svc.description.lower().contains(q)
+                || svc.active_state.lower().contains(q)
+                || svc.sub_state.lower().contains(q)
+                || service_scope_label(svc.scope).lower().contains(q)
+            if !hit { continue }
+        }
+        out.push(svc.clone())
+    }
+    out
+}
+
+priv fn filter_startup_apps(entries: [StartupEntry], query: str) -> Vec<StartupEntry> {
+    let q = query.trim().lower()
+    let out: Vec<StartupEntry> = []
+    for a in entries {
+        if !q.is_empty() {
+            let status_s = if a.running { "running" } else { "configured" }
+            let hit = a.name.lower().contains(q)
+                || a.source.lower().contains(q)
+                || a.command.lower().contains(q)
+                || status_s.contains(q)
+            if !hit { continue }
+        }
+        out.push(a.clone())
+    }
+    out
+}
+
+priv fn draw_services_empty(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme) {
+    let has_filter = s.service_scope_filter != .All || !s.services_search.trim().is_empty()
+    let desc = if s.services_tab_mode == .Services {
+        if has_filter {
+            "No systemd services match the current scope or search filter."
+        } else if s.host_mode && !s.services_loaded {
+            "Loading systemd service units..."
+        } else {
+            "No systemd service units reported."
+        }
+    } else {
+        if has_filter {
+            "No startup entries match your search query."
+        } else {
+            "No Hyprland, XDG, or enabled user startup entries discovered."
+        }
+    }
+    hero.empty_state(
+        mut v,
+        "empty_services",
+        t,
+        hero.EmptyState {
+            title: "No matches"
+            description: desc
+            icon: .Some(.Search)
+        },
+    ) { mut v =>
+        if has_filter {
+            hero.button(mut v, "clr_svc", "Clear filters", t, hero.Button { variant: .Outline, size: .Sm }, .ClearServicesFilters)
+        }
+    }
+}
+
+priv fn draw_services_kpi_strip(
+    s: Model,
+    mut v: ui.View<Msg>,
+    wide_hero: bool,
+    active_cnt: u64,
+    user_cnt: u64,
+    sys_cnt: u64,
+    failed_cnt: u64,
+    hypr_cnt: u64,
+    xdg_cnt: u64,
+    running_cnt: u64,
+    t: hero.theme.Theme,
+) {
+    let total_startup = s.snapshot.startup_apps.len()
+    let kpi_tracks: Vec<ui.GridTrack> = if wide_hero {
+        [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]
+    } else {
+        [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]
+    }
+    v.grid("svc_kpis", ui.Box { w: .Fill, gap: 8.0 }, kpi_tracks.view_of()) { mut v =>
+        if s.services_tab_mode == .Services {
+            metric_tile(s, mut v, "k_act", "Active units", "$active_cnt running", .SvcState, .Some(t.success), t)
+            metric_tile(s, mut v, "k_usr", "User services", "$user_cnt units", .SvcScope, .Some(t.accent), t)
+            metric_tile(s, mut v, "k_sys", "System services", "$sys_cnt units", .SvcScope, .None, t)
+            let fail_col: Option<hero.core.RgbaColor> = if failed_cnt > 0 { .Some(t.danger) } else { .None }
+            metric_tile(s, mut v, "k_fail", "Failed units", "$failed_cnt failed", .SvcState, fail_col, t)
+        } else {
+            metric_tile(s, mut v, "k_tot", "Startup entries", "$total_startup total", .TabServices, .None, t)
+            metric_tile(s, mut v, "k_hyp", "Hyprland exec-once", "$hypr_cnt entries", .StartupSource, .Some(t.accent), t)
+            metric_tile(s, mut v, "k_xdg", "XDG Autostart", "$xdg_cnt entries", .StartupSource, .None, t)
+            metric_tile(s, mut v, "k_run", "Currently running", "$running_cnt active", .SvcState, .Some(t.success), t)
+        }
+    }
+}
+
+priv fn draw_scope_filter_bar(s: Model, mut v: ui.View<Msg>, failed_cnt: u64, t: hero.theme.Theme) {
+    let fail_lbl = if failed_cnt > 0 { "Failed ($failed_cnt)" } else { "Failed" }
+    v.row("scope_filters", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+        hero.toggle_button(mut v, "sf_all", "All", s.service_scope_filter == .All, t, hero.Button { size: .Sm }, .SetServiceScopeFilter { filter: .All })
+        hero.toggle_button(mut v, "sf_usr", "User", s.service_scope_filter == .User, t, hero.Button { size: .Sm, color: .Accent }, .SetServiceScopeFilter { filter: .User })
+        hero.toggle_button(mut v, "sf_sys", "System", s.service_scope_filter == .System, t, hero.Button { size: .Sm }, .SetServiceScopeFilter { filter: .System })
+        hero.toggle_button(
+            mut v,
+            "sf_fail",
+            fail_lbl,
+            s.service_scope_filter == .Failed,
+            t,
+            hero.Button { size: .Sm, color: if failed_cnt > 0 { .Danger } else { .Default } },
+            .SetServiceScopeFilter { filter: .Failed },
+        )
+    }
+}
+
+priv fn draw_virtual_services_rows(
+    s: Model,
+    mut v: ui.View<Msg>,
+    items: [ServiceEntry],
+    tracks: [ui.GridTrack],
+    list_h: f32,
+    t: hero.theme.Theme,
+) {
+    let total = items.len()
+    if total == 0 {
+        draw_services_empty(s, mut v, t)
+        return
+    }
+    let stride = service_row_stride()
+    let (at, max_off) = flat_list_at(total, s.services_scroll, list_h)
+    let cur_off = std.f32.clamp(s.services_scroll, 0.0, max_off)
+    let list_st = ui.Style { clip_children: true }
+
+    v.stack("svc_vp", ui.Box { w: .Fill, h: .Fixed(list_h) }) { mut v =>
+        v.list("svc_list", ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
+            for i in at.first..at.end {
+                let svc = items[i]
+                let selected = s.selected_service_unit == svc.unit && s.selected_service_scope == svc.scope
+                let st = row_surface_style(t, selected)
+                let inspect_msg: Msg = .InspectService { unit: svc.unit.clone(), scope: svc.scope }
+                let desc_txt = if svc.description.is_empty() { "—" } else { svc.description.clone() }
+
+                v.col_ix(i, ui.Box { w: .Fill, h: .Fixed(stride), style: v.style(st) }) { mut v =>
+                    v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tracks) { mut v =>
+                        v.row("uc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                            hero.link(mut v, "u", svc.unit, .Default, false, t, inspect_msg.clone())
+                        }
+                        v.row("sc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                            hero.chip(mut v, "sc_c", service_scope_label(svc.scope), t, hero.Chip { color: service_scope_tone(svc.scope), size: .Sm })
+                        }
+                        v.row("stc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                            hero.chip(mut v, "st_c", service_state_label(svc), t, hero.Chip { color: service_state_tone(svc), size: .Sm })
+                        }
+                        v.row("dc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                            hero.text(mut v, "d", desc_txt, t, hero.Text { size: t.font_xs, muted: true, width: .Fill })
+                        }
+                    }
+                }
+                v.on_input { move e =>
+                    match e.kind {
+                        .Down { button: .Left, .. } => .Send(inspect_msg.clone())
+                        .Wheel { dy, .. } => {
+                            let next = std.f32.clamp(cur_off + dy, 0.0, max_off)
+                            if next != cur_off { .Send(.ScrollServices { offset: next }) } else { .Pass }
+                        }
+                        _ => .Pass
+                    }
+                }
+            }
+        }
+        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fixed(list_h), justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            draw_list_scrollbar(mut v, "svc_sb", cur_off, max_off, list_h, t)
+        }
+    }
+}
+
+priv fn draw_virtual_startup_rows(
+    s: Model,
+    mut v: ui.View<Msg>,
+    items: [StartupEntry],
+    tracks: [ui.GridTrack],
+    list_h: f32,
+    t: hero.theme.Theme,
+) {
+    let total = items.len()
+    if total == 0 {
+        draw_services_empty(s, mut v, t)
+        return
+    }
+    let stride = service_row_stride()
+    let (at, max_off) = flat_list_at(total, s.services_scroll, list_h)
+    let cur_off = std.f32.clamp(s.services_scroll, 0.0, max_off)
+    let list_st = ui.Style { clip_children: true }
+
+    v.stack("start_vp", ui.Box { w: .Fill, h: .Fixed(list_h) }) { mut v =>
+        v.list("start_list", ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
+            for i in at.first..at.end {
+                let entry = items[i]
+                let st = row_surface_style(t, false)
+                let src_tone: hero.core.Color = if entry.source.starts_with("Hyprland") {
+                    .Accent
+                } else {
+                    .Default
+                }
+
+                v.col_ix(1000 + i, ui.Box { w: .Fill, h: .Fixed(stride), style: v.style(st) }) { mut v =>
+                    v.grid("r", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 0.0, bottom: 0.0, left: 10.0, right: 14.0 } }, tracks) { mut v =>
+                        v.row("nc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                            hero.text(mut v, "nm", entry.name, t, hero.Text { size: t.font_xs, face: ui.FACE_MEDIUM })
+                        }
+                        v.row("sc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                            hero.chip(mut v, "src", entry.source, t, hero.Chip { color: src_tone, size: .Sm })
+                        }
+                        v.row("cc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                            hero.text(mut v, "cmd", entry.command, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true, width: .Fill })
+                        }
+                        v.row("stc", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                            hero.chip(
+                                mut v,
+                                "st",
+                                if entry.running { "Running" } else { "Configured" },
+                                t,
+                                hero.Chip { color: if entry.running { .Success } else { .Default }, size: .Sm },
+                            )
+                        }
+                    }
+                }
+                v.on_input { move e =>
+                    if e.kind is .Wheel { dy, .. } {
+                        let next = std.f32.clamp(cur_off + dy, 0.0, max_off)
+                        if next != cur_off { .Send(.ScrollServices { offset: next }) } else { .Pass }
+                    } else { .Pass }
+                }
+            }
+        }
+        v.row("sb_overlay", ui.Box { w: .Fill, h: .Fixed(list_h), justify: .End, pad: ui.Insets { right: 2.0, left: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            draw_list_scrollbar(mut v, "start_sb", cur_off, max_off, list_h, t)
+        }
+    }
+}
+
+/// Dedicated 5th tab `Services & Startup` view with hero KPI strip, sub-view tabs, scope filters, and virtualized table.
+pub fn draw_services_tab_view(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let is_svc_mode = s.services_tab_mode == .Services
+
+    let active_cnt: u64 = 0
+    let user_cnt: u64 = 0
+    let sys_cnt: u64 = 0
+    let failed_cnt: u64 = 0
+    for svc in s.snapshot.services {
+        if svc.active_state == "active" { active_cnt += 1 }
+        if svc.scope == .User { user_cnt += 1 } else { sys_cnt += 1 }
+        if svc.active_state == "failed" || svc.sub_state == "failed" { failed_cnt += 1 }
+    }
+
+    let hypr_cnt: u64 = 0
+    let xdg_cnt: u64 = 0
+    let running_cnt: u64 = 0
+    for app in s.snapshot.startup_apps {
+        if app.source.starts_with("Hyprland") { hypr_cnt += 1 }
+        if app.source.starts_with("XDG") { xdg_cnt += 1 }
+        if app.running { running_cnt += 1 }
+    }
+
+    let svc_items = if is_svc_mode {
+        filter_services(s.snapshot.services.view_of(), s.service_scope_filter, s.services_search)
+    } else {
+        []
+    }
+    let start_items = if !is_svc_mode {
+        filter_startup_apps(s.snapshot.startup_apps.view_of(), s.services_search)
+    } else {
+        []
+    }
+
+    let wide_tb = v.width() >= 960.0
+    let wide_hero = v.width() >= 720.0
+    let mode_idx: u64 = if is_svc_mode { 0 } else { 1 }
+    let mode_items: [hero.Item; 2] = [
+        hero.Item { key: "svc", label: "Systemd Services" },
+        hero.Item { key: "startup", label: "Startup Apps" }
+    ]
+    let chrome_h: f32 = if !wide_hero { 370.0 } else if !wide_tb { 318.0 } else { 278.0 }
+    let list_h = std.f32.max(220.0, v.height() - chrome_h)
+
+    let total_shown = if is_svc_mode { svc_items.len() } else { start_items.len() }
+    let total_all = if is_svc_mode { s.snapshot.services.len() } else { s.snapshot.startup_apps.len() }
+    let search_ph = if is_svc_mode { "Filter unit or description..." } else { "Filter startup app or command..." }
+
+    v.scroll("services_tab_scroll", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+        hero.card(mut v, "svc_hero", t, hero.Card { padding: 12.0, gap: 10.0 }) { mut v =>
+            v.row("sh_hd", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                let hd_icon: hero.theme.IconName = if is_svc_mode { .Server } else { .Rocket }
+                hero.hero_icon(mut v, "ico", hd_icon, 15.0, t.accent, "Services")
+                tip_text_label(s, mut v, "st", "Services & Startup", .TabServices, t, true)
+                hero.chip(
+                    mut v,
+                    "mode_tag",
+                    if is_svc_mode { "systemd" } else { "Omarchy Autostart" },
+                    t,
+                    hero.Chip { color: .Default, size: .Sm },
+                )
+                v.spacer("sp", .Fill, .Hug)
+                hero.text(
+                    mut v,
+                    "cnt_sum",
+                    "${s.snapshot.services.len()} units · ${s.snapshot.startup_apps.len()} startup",
+                    t,
+                    hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true },
+                )
+            }
+
+            draw_services_kpi_strip(
+                s,
+                mut v,
+                wide_hero,
+                active_cnt,
+                user_cnt,
+                sys_cnt,
+                failed_cnt,
+                hypr_cnt,
+                xdg_cnt,
+                running_cnt,
+                t,
+            )
+        }
+
+        hero.card(mut v, "svc_tbl_card", t, hero.Card { padding: 12.0, gap: 8.0 }) { mut v =>
+            if wide_tb {
+                v.row("st_tb", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    hero.tabs(mut v, "svc_mode", mode_items, mode_idx, t, hero.Tabs { size: .Sm }) { nav => .SetServicesMode { nav } }
+                    hero.text(mut v, "st_cnt", "$total_shown of $total_all", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                    if is_svc_mode {
+                        draw_scope_filter_bar(s, mut v, failed_cnt, t)
+                    }
+                    v.spacer("sp", .Fill, .Hug)
+                    hero.search_field(mut v, "svc_search", search_ph, s.services_search, t, hero.Input { width: .Fixed(200.0), size: .Sm }) { move q => .SearchServices { query: move q } }
+                }
+            } else {
+                v.col("st_tb_sm", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    v.row("r1", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        hero.tabs(mut v, "svc_mode", mode_items, mode_idx, t, hero.Tabs { size: .Sm }) { nav => .SetServicesMode { nav } }
+                        hero.text(mut v, "st_cnt", "$total_shown of $total_all", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                        v.spacer("sp", .Fill, .Hug)
+                        hero.search_field(mut v, "svc_search", "Filter...", s.services_search, t, hero.Input { width: .Fixed(156.0), size: .Sm }) { move q => .SearchServices { query: move q } }
+                    }
+                    if is_svc_mode {
+                        v.row("r2", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                            draw_scope_filter_bar(s, mut v, failed_cnt, t)
+                        }
+                    }
+                }
+            }
+
+            let frame_st = ui.Style { bg: .Some(hero.ink(t.surface_secondary)), border: .Some(hero.ink(t.border)), border_w: 1.0, radius: t.radius, clip_children: true }
+            let head_st = ui.Style { bg: .Some(hero.ink(t.surface)), border: .Some(hero.ink(t.border)), border_w: 1.0 }
+            v.col("svc_frame", ui.Box { w: .Fill, style: v.style(frame_st) }) { mut v =>
+                if is_svc_mode {
+                    let svc_tracks: [ui.GridTrack; 4] = [
+                        ui.GridTrack.Fr { n: 1.5 },
+                        ui.GridTrack.Fixed { pt: 88.0 },
+                        ui.GridTrack.Fixed { pt: 112.0 },
+                        ui.GridTrack.Fr { n: 2.0 }
+                    ]
+                    v.grid("th_svc", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 14.0, bottom: 6.0 }, style: v.style(head_st) }, svc_tracks) { mut v =>
+                        hero.text(mut v, "h_unit", "Unit", t, hero.Text { size: t.font_xs, face: ui.FACE_MEDIUM, muted: true })
+                        tip_text_label(s, mut v, "h_scope", "Scope", .SvcScope, t, false)
+                        tip_text_label(s, mut v, "h_state", "State", .SvcState, t, false)
+                        hero.text(mut v, "h_desc", "Description", t, hero.Text { size: t.font_xs, face: ui.FACE_MEDIUM, muted: true })
+                    }
+                    draw_virtual_services_rows(s, mut v, svc_items.view_of(), svc_tracks, list_h, t)
+                } else {
+                    let start_tracks: [ui.GridTrack; 4] = [
+                        ui.GridTrack.Fr { n: 1.1 },
+                        ui.GridTrack.Fixed { pt: 184.0 },
+                        ui.GridTrack.Fr { n: 2.0 },
+                        ui.GridTrack.Fixed { pt: 98.0 }
+                    ]
+                    v.grid("th_start", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 6.0, left: 10.0, right: 14.0, bottom: 6.0 }, style: v.style(head_st) }, start_tracks) { mut v =>
+                        hero.text(mut v, "h_app", "App / Entry", t, hero.Text { size: t.font_xs, face: ui.FACE_MEDIUM, muted: true })
+                        tip_text_label(s, mut v, "h_src", "Source", .StartupSource, t, false)
+                        hero.text(mut v, "h_cmd", "Command", t, hero.Text { size: t.font_xs, face: ui.FACE_MEDIUM, muted: true })
+                        tip_text_label(s, mut v, "h_stat", "Status", .SvcState, t, false)
+                    }
+                    draw_virtual_startup_rows(s, mut v, start_items.view_of(), start_tracks, list_h, t)
+                }
+            }
+
+            let note = if is_svc_mode {
+                "Click any service row to inspect its last 40 journalctl log lines. System services stay read-only (no silent sudo)."
+            } else {
+                "Read-only discovery from ~/.config/hypr/autostart.{lua,conf}, ~/.config/autostart/*.desktop, and enabled systemd --user units."
+            }
+            hero.text(mut v, "svc_note", note, t, hero.Text { size: t.font_xs, muted: true })
+        }
+    }
+}
+
+/// Right-hand `ServiceDrawer` (`420pt`) showing service metadata, safe `--user` controls, and `journalctl -n 40` logs.
+pub fn draw_service_drawer(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let svc_opt = find_service(s.snapshot.services.view_of(), s.selected_service_unit, s.selected_service_scope)
+    let .Some(svc) = svc_opt else { return }
+    let dw = std.f32.min(420.0, std.f32.max(300.0, v.width() - 32.0))
+    let is_user = svc.scope == .User
+    let is_active = svc.active_state == "active"
+
+    hero.drawer(
+        mut v,
+        "svc_drawer",
+        svc.unit,
+        .Right,
+        t,
+        hero.Panel { width: dw, header_icon: .Some(.Server), padding: 16.0, gap: 10.0 },
+        .CloseOverlay,
+    ) { mut v =>
+        v.row("svc_badges", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            hero.chip(
+                mut v,
+                "scope",
+                if is_user { "User (--user)" } else { "System" },
+                t,
+                hero.Chip { color: service_scope_tone(svc.scope), size: .Sm },
+            )
+            hero.chip(mut v, "state", "${svc.active_state} · ${svc.sub_state}", t, hero.Chip { color: service_state_tone(svc), size: .Sm })
+            v.spacer("sp", .Fill, .Hug)
+            hero.text(mut v, "load", svc.load_state, t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+        }
+
+        if !svc.description.is_empty() {
+            hero.text(mut v, "svc_desc", svc.description, t, hero.Text { size: t.font_xs, muted: true, width: .Fill })
+        }
+
+        if is_user {
+            v.row("svc_actions", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                if is_active {
+                    hero.button(
+                        mut v,
+                        "btn_restart",
+                        "Restart",
+                        t,
+                        hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.RotateCw), full_width: true },
+                        .RequestServiceAction { unit: svc.unit.clone(), action: .Restart },
+                    )
+                    hero.button(
+                        mut v,
+                        "btn_stop",
+                        "Stop",
+                        t,
+                        hero.Button { variant: .Outline, size: .Sm, icon: .Some(.Square), full_width: true },
+                        .RequestServiceAction { unit: svc.unit.clone(), action: .Stop },
+                    )
+                } else {
+                    hero.button(
+                        mut v,
+                        "btn_start",
+                        "Start",
+                        t,
+                        hero.Button { variant: .Primary, size: .Sm, icon: .Some(.Play), full_width: true },
+                        .RequestServiceAction { unit: svc.unit.clone(), action: .Start },
+                    )
+                    hero.button(
+                        mut v,
+                        "btn_restart",
+                        "Restart",
+                        t,
+                        hero.Button { variant: .Outline, size: .Sm, icon: .Some(.RotateCw), full_width: true },
+                        .RequestServiceAction { unit: svc.unit.clone(), action: .Restart },
+                    )
+                }
+            }
+        } else {
+            v.row("svc_ro_box", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { top: 8.0, bottom: 8.0, left: 10.0, right: 10.0 }, style: v.style(inset_style(t)) }) { mut v =>
+                hero.hero_icon(mut v, "sh", .Shield, 14.0, t.muted, "Read-only")
+                hero.text(
+                    mut v,
+                    "ro_txt",
+                    "System service · Read-only view (logs only; no silent sudo).",
+                    t,
+                    hero.Text { size: t.font_xs, muted: true, width: .Fill },
+                )
+            }
+        }
+
+        v.row("logs_hd", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            hero.text(mut v, "l_ttl", "Recent logs (journalctl -n 40)", t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+            v.spacer("sp", .Fill, .Hug)
+            hero.button(
+                mut v,
+                "refresh_logs",
+                "Refresh",
+                t,
+                hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.RefreshCw), icon_only: true },
+                .RefreshServiceLogs,
+            )
+            hero.button(
+                mut v,
+                "copy_logs",
+                "Copy logs",
+                t,
+                hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Copy), disabled: s.service_logs.is_empty() },
+                .CopyServiceLogs,
+            )
+        }
+
+        let log_box_st = ui.Style {
+            bg: .Some(hero.ink(t.background))
+            border: .Some(hero.ink(t.border))
+            border_w: 1.0
+            radius: t.radius
+            clip_children: true
+        }
+        v.col("log_frame", ui.Box { w: .Fill, h: .Fill, style: v.style(log_box_st) }) { mut v =>
+            v.scroll("svc_logs_scroll", ui.Box { w: .Fill, h: .Fill, gap: 3.0, pad: ui.Insets.all(10.0) }) { mut v =>
+                if s.service_logs_loading {
+                    hero.text(mut v, "loading", "Loading journalctl logs...", t, hero.Text { size: t.font_xs, face: ui.FACE_MONO, muted: true })
+                } else if s.service_logs.trim().is_empty() {
+                    hero.text(mut v, "empty", "No recent journal entries.", t, hero.Text { size: t.font_xs, face: ui.FACE_MONO, muted: true })
+                } else {
+                    let idx: u64 = 0
+                    for line in s.service_logs.lines() {
+                        v.row_ix(idx, ui.Box { w: .Fill }) { mut v =>
+                            hero.text(
+                                mut v,
+                                "ln",
+                                line,
+                                t,
+                                hero.Text { size: t.font_xs, face: ui.FACE_MONO, width: .Fill },
+                            )
+                        }
+                        idx += 1
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Mandatory `hero.alert_dialog` confirmation before executing any `systemctl --user` control action.
+pub fn draw_service_confirm_dialog(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let unit = s.service_confirm_unit
+    let (title, detail, confirm_lbl, destructive) = match s.service_confirm_action {
+        .Restart => (
+            "Restart $unit?",
+            "Runs `systemctl --user restart $unit`. Active sessions managed by this user service may briefly interrupt.",
+            "Confirm restart",
+            false
+        )
+        .Stop => (
+            "Stop $unit?",
+            "Runs `systemctl --user stop $unit`. The user service will stop until started again or re-triggered.",
+            "Confirm stop",
+            true
+        )
+        .Start => (
+            "Start $unit?",
+            "Runs `systemctl --user start $unit` to launch this user service now.",
+            "Confirm start",
+            false
+        )
+    }
+    hero.alert_dialog(
+        mut v,
+        "svc_confirm_dlg",
+        t,
+        hero.AlertDialog { title, detail, confirm: confirm_lbl, cancel: "Cancel", destructive },
+        .CloseOverlay,
+        .ConfirmServiceAction,
+    )
+}

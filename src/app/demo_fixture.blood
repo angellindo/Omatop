@@ -211,6 +211,22 @@ pub fn sample_demo_snapshot() -> SystemSnapshot {
         }
         procs
         apps
+        services: [
+            ServiceEntry { unit: "backup-sync.service", scope: .User, load_state: "loaded", active_state: "failed", sub_state: "failed", description: "Local backup sync timer unit" },
+            ServiceEntry { unit: "pipewire.service", scope: .User, load_state: "loaded", active_state: "active", sub_state: "running", description: "PipeWire Multimedia Service" },
+            ServiceEntry { unit: "wireplumber.service", scope: .User, load_state: "loaded", active_state: "active", sub_state: "running", description: "Multimedia Service Session Manager" },
+            ServiceEntry { unit: "omatop-preview.service", scope: .User, load_state: "loaded", active_state: "active", sub_state: "running", description: "OmaTop live preview" },
+            ServiceEntry { unit: "NetworkManager.service", scope: .System, load_state: "loaded", active_state: "active", sub_state: "running", description: "Network Manager" },
+            ServiceEntry { unit: "bluetooth.service", scope: .System, load_state: "loaded", active_state: "active", sub_state: "running", description: "Bluetooth service" },
+            ServiceEntry { unit: "systemd-resolved.service", scope: .System, load_state: "loaded", active_state: "active", sub_state: "running", description: "Network Name Resolution" },
+            ServiceEntry { unit: "docker.service", scope: .System, load_state: "loaded", active_state: "inactive", sub_state: "dead", description: "Docker Application Container Engine" }
+        ]
+        startup_apps: [
+            StartupEntry { name: "omarchy-shell", source: "Hyprland (autostart.lua)", command: "uwsm-app -- omarchy-shell", running: true },
+            StartupEntry { name: "hyprsunset", source: "Hyprland (autostart.lua)", command: "uwsm-app -- hyprsunset", running: true },
+            StartupEntry { name: "fcitx5", source: "XDG Autostart (.desktop)", command: "/usr/bin/fcitx5 -d", running: true },
+            StartupEntry { name: "tailscale-systray", source: "systemd --user (enabled)", command: "tailscale-systray.service", running: false }
+        ]
         self_metrics: SelfMetrics { pid: 7420, cpu_pct: 0.4, rss_mb: 28.0, poll_ms: 3.8 }
         net_conns: [
             NetConnEntry {

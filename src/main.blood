@@ -47,6 +47,7 @@ priv fn drain_host_work(mut s: Model, mut collector: TelemetryCollector) -> bool
     if !s.pending_effects.is_empty() {
         let queue = std.mem.take(mut s.pending_effects)
         let had_proc_effect = false
+        let had_svc_effect = false
         for eff in queue {
             match eff {
                 .SaveConfig { toml_text } => {
@@ -66,9 +67,26 @@ priv fn drain_host_work(mut s: Model, mut collector: TelemetryCollector) -> bool
                     let res = copy_to_wayland_clipboard(text)
                     push_toast(mut s, res.title, res.detail, if res.ok { .Success } else { .Danger })
                 }
+                .LoadServiceLogs { unit, scope } => {
+                    let logs = collect_service_logs(unit, scope)
+                    if s.selected_service_unit == unit && s.selected_service_scope == scope {
+                        s.service_logs = move logs
+                        s.service_logs_loading = false
+                    }
+                }
+                .RunUserServiceAction { unit, action } => {
+                    let res = run_user_service_action(unit, action)
+                    push_toast(mut s, res.title, res.detail, if res.ok { .Success } else { .Danger })
+                    had_svc_effect = true
+                    if s.selected_service_unit == unit && s.selected_service_scope == .User {
+                        s.service_logs = collect_service_logs(unit, .User)
+                        s.service_logs_loading = false
+                    }
+                }
             }
         }
         if had_proc_effect { s.needs_poll = true }
+        if had_svc_effect { s.needs_services_poll = true }
         changed = true
     }
 
@@ -85,6 +103,17 @@ priv fn drain_host_work(mut s: Model, mut collector: TelemetryCollector) -> bool
             }
         }
         changed = true
+    }
+
+    // Strict lazy polling: NEVER run `systemctl` when user is on Summary, Processes, Disk, or Network.
+    if s.needs_services_poll {
+        s.needs_services_poll = false
+        if s.main_view == .Services {
+            s.snapshot.services = collect_services()
+            s.snapshot.startup_apps = collect_startup_apps(s.snapshot.procs.view_of())
+            s.services_loaded = true
+            changed = true
+        }
     }
 
     changed

@@ -534,3 +534,197 @@ test "HU-3.2 native UI harness renders Topbar host trigger and System Info drawe
     h.redraw()
     assert(h.model.overlay == .None)
 }
+
+test "HU-3.3 Services & Startup state transitions, strict lazy polling, and safety invariants" {
+    let cmds = ui.Cmds.new<Msg>()
+
+    // 1. Strict lazy polling in host mode: NEVER poll services when on Summary/Processes/Disk/Network
+    let host_m = Model.from_snapshot(sample_demo_snapshot(), resolve_builtin_theme(.TokyoNight), true)
+    assert(host_m.main_view == .Summary)
+    assert(!host_m.needs_services_poll)
+
+    update_model(mut host_m, .Tick, mut cmds)
+    assert(host_m.needs_poll)
+    assert(!host_m.needs_services_poll)
+    host_m.needs_poll = false
+
+    update_model(mut host_m, .JumpToProcesses, mut cmds)
+    update_model(mut host_m, .Tick, mut cmds)
+    assert(!host_m.needs_services_poll)
+
+    update_model(mut host_m, .JumpToDisk, mut cmds)
+    update_model(mut host_m, .Tick, mut cmds)
+    assert(!host_m.needs_services_poll)
+
+    update_model(mut host_m, .JumpToNetwork, mut cmds)
+    update_model(mut host_m, .Tick, mut cmds)
+    assert(!host_m.needs_services_poll)
+
+    // Entering Services triggers lazy polling immediately
+    update_model(mut host_m, .SelectMainView { nav: hero.Navigation { index: 3, target: ui.Id.none(), from_key: false }, is_split: true }, mut cmds)
+    assert(host_m.main_view == .Services)
+    assert(host_m.needs_services_poll)
+    host_m.needs_services_poll = false
+
+    // Tick while in Services triggers services poll
+    update_model(mut host_m, .Tick, mut cmds)
+    assert(host_m.needs_services_poll)
+    host_m.needs_services_poll = false
+
+    // Switching back via single-pane tab index 4 also selects Services
+    update_model(mut host_m, .SelectMainView { nav: hero.Navigation { index: 0, target: ui.Id.none(), from_key: false }, is_split: false }, mut cmds)
+    assert(host_m.main_view == .Summary)
+    update_model(mut host_m, .SelectMainView { nav: hero.Navigation { index: 4, target: ui.Id.none(), from_key: false }, is_split: false }, mut cmds)
+    assert(host_m.main_view == .Services)
+    assert(host_m.needs_services_poll)
+
+    // Regular apply_snapshot preserves cached services & startup_apps when telemetry snap omits them
+    let empty_svc_snap = sample_demo_snapshot()
+    empty_svc_snap.services = []
+    empty_svc_snap.startup_apps = []
+    apply_snapshot(mut host_m, move empty_svc_snap)
+    assert(!host_m.snapshot.services.is_empty())
+    assert(!host_m.snapshot.startup_apps.is_empty())
+
+    // Inspecting a service in host mode opens ServiceDrawer and enqueues LoadServiceLogs
+    update_model(mut host_m, .InspectService { unit: "pipewire.service", scope: .User }, mut cmds)
+    assert(host_m.overlay == .ServiceDrawer)
+    assert(host_m.service_logs_loading)
+    assert(host_m.pending_effects.len() == 1)
+    if host_m.pending_effects[0] is .LoadServiceLogs { unit, scope } {
+        assert(unit == "pipewire.service" && scope == .User)
+    } else {
+        assert(false)
+    }
+
+    // CopyServiceLogs in host mode enqueues CopyClipboard
+    host_m.service_logs = "line1\nline2"
+    update_model(mut host_m, .CopyServiceLogs, mut cmds)
+    assert(host_m.pending_effects.len() == 2)
+    if host_m.pending_effects[1] is .CopyClipboard { text } {
+        assert(text == "line1\nline2")
+    } else {
+        assert(false)
+    }
+
+    // Safety invariant: System services are strictly read-only and CANNOT open ServiceConfirmDialog
+    update_model(mut host_m, .RequestServiceAction { unit: "NetworkManager.service", action: .Restart }, mut cmds)
+    assert(host_m.overlay == .ServiceDrawer)
+
+    // User services MUST pass through ServiceConfirmDialog before enqueuing RunUserServiceAction
+    update_model(mut host_m, .RequestServiceAction { unit: "pipewire.service", action: .Restart }, mut cmds)
+    assert(host_m.overlay == .ServiceConfirmDialog)
+    assert(host_m.service_confirm_unit == "pipewire.service")
+    assert(host_m.service_confirm_action == .Restart)
+    update_model(mut host_m, .ConfirmServiceAction, mut cmds)
+    assert(host_m.overlay == .None)
+    assert(host_m.pending_effects.len() == 3)
+    if host_m.pending_effects[2] is .RunUserServiceAction { unit, action } {
+        assert(unit == "pipewire.service" && action == .Restart)
+    } else {
+        assert(false)
+    }
+
+    // 2. Demo mode state transitions: filters, sub-views, stop/start mutation
+    let demo = Model.new_demo()
+    update_model(mut demo, .JumpToServices, mut cmds)
+    assert(demo.main_view == .Services)
+    assert(!demo.needs_services_poll)
+    update_model(mut demo, .SetServiceScopeFilter { filter: .Failed }, mut cmds)
+    assert(demo.service_scope_filter == .Failed)
+    update_model(mut demo, .SearchServices { query: "backup" }, mut cmds)
+    assert(demo.services_search == "backup")
+    update_model(mut demo, .ClearServicesFilters, mut cmds)
+    assert(demo.service_scope_filter == .All && demo.services_search.is_empty())
+
+    update_model(mut demo, .SetServicesMode { nav: hero.Navigation { index: 1, target: ui.Id.none(), from_key: false } }, mut cmds)
+    assert(demo.services_tab_mode == .Startup)
+    update_model(mut demo, .SetServicesMode { nav: hero.Navigation { index: 0, target: ui.Id.none(), from_key: false } }, mut cmds)
+    assert(demo.services_tab_mode == .Services)
+
+    update_model(mut demo, .InspectService { unit: "pipewire.service", scope: .User }, mut cmds)
+    assert(demo.overlay == .ServiceDrawer)
+    assert(!demo.service_logs_loading)
+    assert(demo.service_logs.contains("PipeWire"))
+
+    update_model(mut demo, .RequestServiceAction { unit: "pipewire.service", action: .Stop }, mut cmds)
+    assert(demo.overlay == .ServiceConfirmDialog)
+    update_model(mut demo, .ConfirmServiceAction, mut cmds)
+    assert(demo.overlay == .None)
+    if find_service(demo.snapshot.services.view_of(), "pipewire.service", .User) is .Some(pw) {
+        assert(pw.active_state == "inactive" && pw.sub_state == "dead")
+    } else {
+        assert(false)
+    }
+}
+
+test "HU-3.3 native UI harness renders Services tab, Startup Apps, ServiceDrawer, and confirmation dialog" {
+    let cmds = ui.Cmds.new<Msg>()
+
+    // 1. Wide split window (1480pt) -> 4-tab Topbar includes Services
+    let h = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), 1480.0, 880.0, false)
+    update_model(mut h.model, .JumpToServices, mut cmds)
+    h.redraw()
+
+    assert(h.model.main_view == .Services)
+    assert(h.find("root/shell/services_full/services_tab_scroll/svc_hero").is_some())
+    assert(h.find("root/shell/services_full/services_tab_scroll/svc_tbl_card").is_some())
+    assert(h.find("root/shell/services_full/services_tab_scroll/svc_tbl_card/svc_frame/svc_vp/svc_list").is_some())
+
+    // Scope filter toggle and search rendering
+    update_model(mut h.model, .SetServiceScopeFilter { filter: .Failed }, mut cmds)
+    h.redraw()
+    update_model(mut h.model, .SetServiceScopeFilter { filter: .All }, mut cmds)
+    h.redraw()
+
+    // Open ServiceDrawer for a User service -> shows action buttons + journalctl logs + Copy logs
+    update_model(mut h.model, .InspectService { unit: "pipewire.service", scope: .User }, mut cmds)
+    h.redraw()
+    assert(h.model.overlay == .ServiceDrawer)
+    assert(h.find("root/svc_drawer").is_some())
+    assert(h.find("root/svc_drawer/place/panel/svc_actions/btn_restart").is_some())
+    assert(h.find("root/svc_drawer/place/panel/svc_actions/btn_stop").is_some())
+    assert(h.find("root/svc_drawer/place/panel/logs_hd/copy_logs").is_some())
+    assert(h.find("root/svc_drawer/place/panel/log_frame/svc_logs_scroll").is_some())
+    assert(h.find("root/svc_drawer/place/panel/svc_ro_box").is_none())
+
+    // Trigger confirmation dialog for User service Restart -> renders hero.alert_dialog
+    update_model(mut h.model, .RequestServiceAction { unit: "pipewire.service", action: .Restart }, mut cmds)
+    h.redraw()
+    assert(h.model.overlay == .ServiceConfirmDialog)
+    assert(h.find("root/svc_confirm_dlg").is_some())
+    update_model(mut h.model, .ConfirmServiceAction, mut cmds)
+    h.redraw()
+    assert(h.model.overlay == .None)
+
+    // Open ServiceDrawer for a System service -> read-only notice ONLY (no Restart/Stop buttons)
+    update_model(mut h.model, .InspectService { unit: "NetworkManager.service", scope: .System }, mut cmds)
+    h.redraw()
+    assert(h.model.overlay == .ServiceDrawer)
+    assert(h.find("root/svc_drawer/place/panel/svc_ro_box").is_some())
+    assert(h.find("root/svc_drawer/place/panel/svc_actions").is_none())
+    update_model(mut h.model, .CloseOverlay, mut cmds)
+
+    // Switch to Startup Apps sub-view -> renders Startup KPIs and virtualized Startup table
+    update_model(mut h.model, .SetServicesMode { nav: hero.Navigation { index: 1, target: ui.Id.none(), from_key: false } }, mut cmds)
+    h.redraw()
+    assert(h.model.services_tab_mode == .Startup)
+    assert(h.find("root/shell/services_full/services_tab_scroll/svc_hero/svc_kpis/k_tot").is_some())
+    assert(h.find("root/shell/services_full/services_tab_scroll/svc_tbl_card/svc_frame/start_vp/start_list").is_some())
+
+    // Render educational tooltips introduced by HU-3.3
+    let tips: [TipId; 4] = [.TabServices, .SvcScope, .SvcState, .StartupSource]
+    for tip in tips {
+        update_model(mut h.model, .HoverTip { tip, event: .Enter { rect: ui.Rect.new(180.0, 120.0, 90.0, 18.0) } }, mut cmds)
+        h.redraw()
+    }
+    update_model(mut h.model, .DismissTip, mut cmds)
+
+    // 2. Single-pane half-screen width (940pt) -> 5-tab Topbar renders cleanly with Services active
+    let m_tiled = Model.new_demo()
+    update_model(mut m_tiled, .JumpToServices, mut cmds)
+    let h_tiled = hero.scene.Harness.open<Model, Msg>(move m_tiled, 940.0, 860.0, false)
+    h_tiled.redraw()
+    assert(h_tiled.find("root/shell/topbar_wrap/topbar/tb_center/main_nav").is_some())
+    assert(h_tiled.find("root/shell/services_full/services_tab_scroll/svc_tbl_card").is_some())
+}

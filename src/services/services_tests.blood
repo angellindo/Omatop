@@ -1,0 +1,150 @@
+/// Unit tests for pure parsers in the `src/services/` vertical slice (HU-3.3).
+namespace omatop
+
+priv fn mk_svc_test_proc(pid: u64, name: str, cmdline: str, cgroup_app: str, state: str) -> ProcEntry {
+    ProcEntry {
+        pid
+        ppid: 1
+        name: name.clone()
+        cmdline: cmdline.clone()
+        user: "angel"
+        cgroup_app: cgroup_app.clone()
+        state: state.clone()
+        cpu_pct: 0.0
+        res_mb: 10.0
+        virt_mb: 50.0
+        shr_mb: 4.0
+        nice: 0
+        threads: 1
+        io_mbs: 0.0
+        cpu_ticks: 1
+    }
+}
+
+test "parse_systemctl_units handles normal rows, multi-word descriptions, and failed bullets" {
+    let raw = "  pipewire.service loaded active running PipeWire Multimedia Service\n● backup-sync.service loaded failed failed Local backup sync timer unit\n* broken-job.service loaded failed failed Custom failing job with spaces\n  minimal.service loaded inactive dead\n  not-a-service.socket loaded active listening Socket line ignored\n\n4 loaded units listed.\n"
+
+    let user_units = parse_systemctl_units(raw, .User)
+    assert(user_units.len() == 4)
+
+    assert(user_units[0].unit == "pipewire.service")
+    assert(user_units[0].scope == .User)
+    assert(user_units[0].load_state == "loaded")
+    assert(user_units[0].active_state == "active")
+    assert(user_units[0].sub_state == "running")
+    assert(user_units[0].description == "PipeWire Multimedia Service")
+
+    assert(user_units[1].unit == "backup-sync.service")
+    assert(user_units[1].active_state == "failed")
+    assert(user_units[1].sub_state == "failed")
+    assert(user_units[1].description == "Local backup sync timer unit")
+
+    assert(user_units[2].unit == "broken-job.service")
+    assert(user_units[2].active_state == "failed")
+    assert(user_units[2].description == "Custom failing job with spaces")
+
+    assert(user_units[3].unit == "minimal.service")
+    assert(user_units[3].active_state == "inactive")
+    assert(user_units[3].sub_state == "dead")
+    assert(user_units[3].description.is_empty())
+
+    let sys_units = parse_systemctl_units("NetworkManager.service loaded active running Network Manager\n", .System)
+    assert(sys_units.len() == 1)
+    assert(sys_units[0].scope == .System)
+    assert(sys_units[0].unit == "NetworkManager.service")
+    assert(sys_units[0].description == "Network Manager")
+}
+
+test "parse_hyprland_autostart supports Omarchy 4.0 Lua and Hyprland 3.x .conf while ignoring comments" {
+    let lua_src = "-- Omarchy 4.0 Hyprland autostart.lua\n--[[ block comment\nexec_once(\"should-not-parse\")\n]]\nexec_once(\"uwsm-app -- omarchy-shell\") -- shell bar\nhl.exec_once('uwsm-app -- hyprsunset')\nhl.exec_once({\n  \"waybar\", -- status bar\n  \"/usr/bin/mako\",\n})\nconfig[\"exec-once\"] = \"uwsm app -- swaybg -i wall.png\"\n-- exec_once(\"commented-out\")\n"
+
+    let lua_entries = parse_hyprland_autostart(lua_src)
+    assert(lua_entries.len() == 5)
+    assert(lua_entries[0].name == "omarchy-shell")
+    assert(lua_entries[0].source == "Hyprland (autostart.lua)")
+    assert(lua_entries[0].command == "uwsm-app -- omarchy-shell")
+    assert(lua_entries[1].name == "hyprsunset")
+    assert(lua_entries[1].command == "uwsm-app -- hyprsunset")
+    assert(lua_entries[2].name == "waybar")
+    assert(lua_entries[3].name == "mako")
+    assert(lua_entries[4].name == "swaybg")
+
+    let conf_src = "# Hyprland 3.x autostart.conf\nexec-once = uwsm-app -- omarchy-shell # primary shell\nexec-once=fcitx5 -d\nexec-once = [workspace 2 silent] /usr/bin/ghostty\n# exec-once = disabled-app\nexec-once = uwsm-app -- omarchy-shell\n"
+
+    let conf_entries = parse_hyprland_autostart(conf_src)
+    assert(conf_entries.len() == 3)
+    assert(conf_entries[0].name == "omarchy-shell")
+    assert(conf_entries[0].source == "Hyprland (autostart.conf)")
+    assert(conf_entries[0].command == "uwsm-app -- omarchy-shell")
+    assert(conf_entries[1].name == "fcitx5")
+    assert(conf_entries[1].command == "fcitx5 -d")
+    assert(conf_entries[2].name == "ghostty")
+    assert(conf_entries[2].command == "[workspace 2 silent] /usr/bin/ghostty")
+}
+
+test "parse_xdg_desktop_entry parses Name and Exec and respects Hidden and X-GNOME-Autostart-enabled" {
+    let valid = "[Desktop Entry]\nType=Application\nName=Fcitx 5\nExec=/usr/bin/fcitx5 -d\nNoDisplay=true\n\n[Desktop Action Configure]\nName=Configure\nExec=/usr/bin/fcitx5-configtool\n"
+
+    let parsed = parse_xdg_desktop_entry(valid, "org.fcitx.Fcitx5.desktop")
+    assert(parsed.is_some())
+    if parsed is .Some(e) {
+        assert(e.name == "Fcitx 5")
+        assert(e.source == "XDG Autostart (.desktop)")
+        assert(e.command == "/usr/bin/fcitx5 -d")
+        assert(!e.running)
+    }
+
+    let hidden_doc = "[Desktop Entry]\nName=Old App\nExec=/usr/bin/old\nHidden=true\n"
+    assert(parse_xdg_desktop_entry(hidden_doc, "old.desktop").is_none())
+
+    let disabled_doc = "[Desktop Entry]\nName=Disabled App\nExec=/usr/bin/dis\nX-GNOME-Autostart-enabled=false\n"
+    assert(parse_xdg_desktop_entry(disabled_doc, "dis.desktop").is_none())
+
+    let no_exec = "[Desktop Entry]\nName=Broken\n"
+    assert(parse_xdg_desktop_entry(no_exec, "broken.desktop").is_none())
+
+    let no_name = "[Desktop Entry]\nExec=/usr/bin/nm-applet\n"
+    let fallback = parse_xdg_desktop_entry(no_name, "nm-applet.desktop")
+    assert(fallback.is_some())
+    if fallback is .Some(e) {
+        assert(e.name == "nm-applet")
+        assert(e.command == "/usr/bin/nm-applet")
+    }
+}
+
+test "parse_systemctl_enabled_units parses enabled user services and skips non-services" {
+    let raw = "tailscale-systray.service   enabled         enabled\nsyncthing@.service          enabled         disabled\npipewire.service            enabled-runtime disabled\ndisabled-unit.service       disabled        disabled\nbackup.timer                enabled         enabled\n"
+
+    let entries = parse_systemctl_enabled_units(raw)
+    assert(entries.len() == 3)
+    assert(entries[0].name == "tailscale-systray")
+    assert(entries[0].source == "systemd --user (enabled)")
+    assert(entries[0].command == "tailscale-systray.service")
+    assert(entries[1].name == "syncthing")
+    assert(entries[1].command == "syncthing@.service")
+    assert(entries[2].name == "pipewire")
+}
+
+test "mark_running_startup_apps matches live processes including 15-char comm truncation and ignores zombies" {
+    let entries: Vec<StartupEntry> = [
+        StartupEntry { name: "omarchy-shell", source: "Hyprland (autostart.lua)", command: "uwsm-app -- omarchy-shell", running: false },
+        StartupEntry { name: "fcitx5", source: "XDG Autostart (.desktop)", command: "/usr/bin/fcitx5 -d", running: false },
+        StartupEntry { name: "tailscale-systray", source: "systemd --user (enabled)", command: "tailscale-systray.service", running: false },
+        StartupEntry { name: "zombie-tool", source: "Hyprland (autostart.conf)", command: "/usr/bin/zombie-tool", running: true },
+        StartupEntry { name: "not-running", source: "Hyprland (autostart.lua)", command: "uwsm-app -- not-running", running: true }
+    ]
+
+    let procs: Vec<ProcEntry> = [
+        mk_svc_test_proc(100, "omarchy-shell", "/usr/bin/omarchy-shell", "omarchy-shell", "S"),
+        mk_svc_test_proc(101, "fcitx5", "/usr/bin/fcitx5 -d", "fcitx5", "S"),
+        mk_svc_test_proc(102, "tailscale-systr", "/usr/bin/tailscale-systray", "tailscale-systray", "S"),
+        mk_svc_test_proc(103, "zombie-tool", "[zombie-tool] <defunct>", "zombie-tool", "Z")
+    ]
+
+    mark_running_startup_apps(mut entries, procs.view_of())
+    assert(entries[0].running)
+    assert(entries[1].running)
+    assert(entries[2].running)
+    assert(!entries[3].running)
+    assert(!entries[4].running)
+}

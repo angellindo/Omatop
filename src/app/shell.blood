@@ -103,12 +103,14 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
                     let nav_idx: u64 = match s.main_view {
                         .Disk => 1
                         .Network => 2
+                        .Services => 3
                         _ => 0
                     }
-                    let nav_items: [hero.Item; 3] = [
+                    let nav_items: [hero.Item; 4] = [
                         hero.Item { key: "summary", label: "Summary" },
                         hero.Item { key: "disk", label: "Disk" },
-                        hero.Item { key: "net", label: "Network" }
+                        hero.Item { key: "net", label: "Network" },
+                        hero.Item { key: "services", label: "Services" }
                     ]
                     hero.tabs(mut v, "main_nav_split", nav_items, nav_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectMainView { nav, is_split: true } }
                 } else {
@@ -117,12 +119,14 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
                         .Processes => 1
                         .Disk => 2
                         .Network => 3
+                        .Services => 4
                     }
-                    let nav_items: [hero.Item; 4] = [
+                    let nav_items: [hero.Item; 5] = [
                         hero.Item { key: "summary", label: "Summary" },
                         hero.Item { key: "procs", label: "Processes" },
                         hero.Item { key: "disk", label: "Disk" },
-                        hero.Item { key: "net", label: "Network" }
+                        hero.Item { key: "net", label: "Network" },
+                        hero.Item { key: "services", label: "Services" }
                     ]
                     hero.tabs(mut v, "main_nav", nav_items, nav_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectMainView { nav, is_split: false } }
                 }
@@ -274,6 +278,8 @@ priv fn draw_overlay_stack(s: Model, mut v: ui.View<Msg>) {
         .ProcDrawer => draw_proc_drawer(s, mut v)
         .SensorsDrawer => draw_all_sensors_drawer(s, mut v)
         .SystemInfoDrawer => draw_system_info_drawer(s, mut v)
+        .ServiceDrawer => draw_service_drawer(s, mut v)
+        .ServiceConfirmDialog => draw_service_confirm_dialog(s, mut v)
         .PriorityModal => draw_priority_modal(s, mut v)
         .ConfirmDialog => draw_confirm_dialog(s, mut v)
         .Settings => draw_settings_modal(s, mut v)
@@ -316,6 +322,11 @@ pub fn draw_app(s: Model, mut v: ui.View<Msg>) {
                 .Network => {
                     v.col("net_full", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0) }) { mut v =>
                         draw_network_tab_view(s, mut v)
+                    }
+                }
+                .Services => {
+                    v.col("services_full", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0) }) { mut v =>
+                        draw_services_tab_view(s, mut v)
                     }
                 }
                 _ => {

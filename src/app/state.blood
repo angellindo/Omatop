@@ -7,6 +7,7 @@ pub enum MainView {
     Processes
     Disk
     Network
+    Services
 }
 
 @derive(Copy, Eq, Hash, Show)
@@ -43,6 +44,8 @@ pub enum OverlayKind {
     ProcDrawer
     SensorsDrawer
     SystemInfoDrawer
+    ServiceDrawer
+    ServiceConfirmDialog
     PriorityModal
     ConfirmDialog
     RowMenu
@@ -72,6 +75,8 @@ pub enum PendingHostEffect {
     SetPriority { pid: u64, start_time: u64, name: str, nice: i32 }
     CopyClipboard { text: str }
     SaveConfig { toml_text: str }
+    LoadServiceLogs { unit: str, scope: ServiceScope }
+    RunUserServiceAction { unit: str, action: ServiceActionKind }
 }
 
 pub enum Msg {
@@ -80,6 +85,17 @@ pub enum Msg {
     JumpToProcesses
     JumpToDisk
     JumpToNetwork
+    JumpToServices
+    SetServicesMode { nav: hero.Navigation }
+    SetServiceScopeFilter { filter: ServiceScopeFilter }
+    SearchServices { query: str }
+    ClearServicesFilters
+    ScrollServices { offset: f32 }
+    InspectService { unit: str, scope: ServiceScope }
+    RefreshServiceLogs
+    CopyServiceLogs
+    RequestServiceAction { unit: str, action: ServiceActionKind }
+    ConfirmServiceAction
     SetHistoryMode { enabled: bool }
     SetRewindMin { minutes: f32 }
     ToggleInactiveNets
@@ -189,6 +205,18 @@ pub struct Model {
     pub net_sort: ProcSort = ProcSort { key: .NetRx, desc: true }
     pub conn_sort: ConnSort = ConnSort {}
     pub net_scroll: f32 = 0.0
+    pub services_tab_mode: ServicesTabMode = .Services
+    pub service_scope_filter: ServiceScopeFilter = .All
+    pub services_search: str = ""
+    pub services_scroll: f32 = 0.0
+    pub selected_service_unit: str = ""
+    pub selected_service_scope: ServiceScope = .User
+    pub service_logs: str = ""
+    pub service_logs_loading: bool = false
+    pub service_confirm_unit: str = ""
+    pub service_confirm_action: ServiceActionKind = .Restart
+    pub services_loaded: bool = false
+    pub needs_services_poll: bool = false
     pub collapsed_tree: Set<u64>
     pub search_query: str = ""
     pub selected_pid: u64 = 0
@@ -659,6 +687,14 @@ pub fn apply_snapshot(mut s: Model, move snap: SystemSnapshot) {
     s.net_rw_chart_data = build_rw_chart_data(s.net_rw_history.view_of(), s.refresh_ms, "Download (RX)", s.theme.success, "Upload (TX)", s.theme.accent)
 
     record_proc_history(mut s, snap.procs.view_of(), ts_ms)
+    let prev_services = std.mem.take(mut s.snapshot.services)
+    let prev_startup = std.mem.take(mut s.snapshot.startup_apps)
+    if snap.services.is_empty() && !prev_services.is_empty() {
+        snap.services = move prev_services
+    }
+    if snap.startup_apps.is_empty() && !prev_startup.is_empty() {
+        snap.startup_apps = move prev_startup
+    }
     s.snapshot = move snap
     if s.selected_pid > 0 { update_proc_spark(mut s, s.selected_pid) }
 }
@@ -803,6 +839,7 @@ priv fn open_overlay(mut s: Model, kind: OverlayKind, owner: ui.Id, mut cmds: ui
         .ProcDrawer => root.child("proc_drawer").child("place").child("panel").child("title").child("close").child("action")
         .SensorsDrawer => root.child("sensors_drawer").child("place").child("panel").child("title").child("close").child("action")
         .SystemInfoDrawer => root.child("sys_info_drawer").child("place").child("panel").child("title").child("close").child("action")
+        .ServiceDrawer => root.child("svc_drawer").child("place").child("panel").child("title").child("close").child("action")
         .PriorityModal => root.child("prio_modal").child("place").child("panel").child("title").child("close").child("action")
         .Settings => root.child("settings_modal").child("place").child("panel").child("title").child("close").child("action")
         _ => owner
@@ -866,14 +903,23 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Tick => {
             if s.host_mode {
                 s.needs_poll = true
+                if s.main_view == .Services {
+                    s.needs_services_poll = true
+                }
                 cmds.after(std.time.Duration { ns: s.refresh_ms.to_i64() * 1000000 }, .Tick)
             }
         }
         .SelectMainView { nav, is_split } => {
             s.main_view = if is_split {
-                match nav.index { 1 => .Disk, 2 => .Network, _ => .Summary }
+                match nav.index { 1 => .Disk, 2 => .Network, 3 => .Services, _ => .Summary }
             } else {
-                match nav.index { 1 => .Processes, 2 => .Disk, 3 => .Network, _ => .Summary }
+                match nav.index { 1 => .Processes, 2 => .Disk, 3 => .Network, 4 => .Services, _ => .Summary }
+            }
+            if s.main_view == .Services {
+                s.services_scroll = 0.0
+                if s.host_mode {
+                    s.needs_services_poll = true
+                }
             }
             if nav.from_key { cmds.focus(nav.target) }
         }
@@ -885,6 +931,109 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .JumpToNetwork => {
             s.main_view = .Network
             s.net_scroll = 0.0
+        }
+        .JumpToServices => {
+            s.main_view = .Services
+            s.services_scroll = 0.0
+            if s.host_mode {
+                s.needs_services_poll = true
+            }
+        }
+        .SetServicesMode { nav } => {
+            s.services_tab_mode = if nav.index == 1 { .Startup } else { .Services }
+            s.services_scroll = 0.0
+            if nav.from_key { cmds.focus(nav.target) }
+        }
+        .SetServiceScopeFilter { filter } => {
+            s.service_scope_filter = filter
+            s.services_scroll = 0.0
+        }
+        .SearchServices { query } => {
+            s.services_search = query.clone()
+            s.services_scroll = 0.0
+        }
+        .ClearServicesFilters => {
+            s.service_scope_filter = .All
+            s.services_search = ""
+            s.services_scroll = 0.0
+        }
+        .ScrollServices { offset } => s.services_scroll = offset
+        .InspectService { unit, scope } => {
+            s.selected_service_unit = unit.clone()
+            s.selected_service_scope = scope
+            if s.host_mode {
+                s.service_logs_loading = true
+                s.service_logs = ""
+                s.pending_effects.push(.LoadServiceLogs { unit: unit.clone(), scope })
+            } else {
+                s.service_logs_loading = false
+                s.service_logs = demo_service_logs(unit)
+            }
+            let owner = s.overlay_state.trigger
+            open_overlay(mut s, .ServiceDrawer, owner, mut cmds)
+        }
+        .RefreshServiceLogs => {
+            if !s.selected_service_unit.is_empty() {
+                if s.host_mode {
+                    s.service_logs_loading = true
+                    s.pending_effects.push(.LoadServiceLogs {
+                        unit: s.selected_service_unit.clone()
+                        scope: s.selected_service_scope
+                    })
+                } else {
+                    s.service_logs = demo_service_logs(s.selected_service_unit)
+                    push_toast_timed(mut s, "Logs refreshed", "Showing latest 40 lines for ${s.selected_service_unit}.", .Accent, mut cmds)
+                }
+            }
+        }
+        .CopyServiceLogs => {
+            if !s.service_logs.is_empty() {
+                if s.host_mode {
+                    s.pending_effects.push(.CopyClipboard { text: s.service_logs.clone() })
+                } else {
+                    push_toast_timed(mut s, "Logs copied", "Copied journalctl output for ${s.selected_service_unit}.", .Success, mut cmds)
+                }
+            }
+        }
+        .RequestServiceAction { unit, action } => {
+            // Strictly allow control actions ONLY on User (--user) units; System units stay read-only.
+            if find_service(s.snapshot.services.view_of(), unit, .User).is_some() {
+                s.service_confirm_unit = unit
+                s.service_confirm_action = action
+                let owner = s.overlay_state.trigger
+                open_overlay(mut s, .ServiceConfirmDialog, owner, mut cmds)
+            }
+        }
+        .ConfirmServiceAction => {
+            let unit = s.service_confirm_unit.clone()
+            let action = s.service_confirm_action
+            if find_service(s.snapshot.services.view_of(), unit, .User).is_some() {
+                if s.host_mode {
+                    s.pending_effects.push(.RunUserServiceAction { unit: unit.clone(), action })
+                } else {
+                    for i in 0..s.snapshot.services.len() {
+                        if s.snapshot.services[i].unit == unit && s.snapshot.services[i].scope == .User {
+                            match action {
+                                .Restart | .Start => {
+                                    s.snapshot.services[i].active_state = "active"
+                                    s.snapshot.services[i].sub_state = "running"
+                                }
+                                .Stop => {
+                                    s.snapshot.services[i].active_state = "inactive"
+                                    s.snapshot.services[i].sub_state = "dead"
+                                }
+                            }
+                        }
+                    }
+                    let (title, tone): (str, hero.core.Color) = match action {
+                        .Restart => ("Restarted: $unit", .Success)
+                        .Stop => ("Stopped: $unit", .Warning)
+                        .Start => ("Started: $unit", .Success)
+                    }
+                    push_toast_timed(mut s, title, "systemctl --user ${service_action_verb(action)} $unit", tone, mut cmds)
+                }
+            }
+            close_overlay(mut s, mut cmds)
         }
         .SetHistoryMode { enabled } => {
             s.history_mode = enabled

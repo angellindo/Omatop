@@ -60,6 +60,10 @@ pub enum TipId {
     ColumnsMenuBtn
     TabDisk
     TabNet
+    TabServices
+    SvcScope
+    SvcState
+    StartupSource
     ColDiskRead
     ColDiskWrite
     ColDiskTotal
@@ -155,6 +159,10 @@ pub fn tip_text(id: TipId) -> str {
         .ColumnsMenuBtn => "Visible Columns: choose which columns to display in this table. Drag column borders to resize, or double-click a border to reset."
         .TabDisk => "Per-Process Disk I/O: shows which applications and processes are actively reading from or writing to storage."
         .TabNet => "Network & Connections: live traffic per app, per PID, and every outbound connection leaving this machine across TCP, UDP, RAW, MPTCP, and SCTP."
+        .TabServices => "Services & Startup: inspects systemd user/system services on demand and discovers Hyprland, XDG, and enabled user startup entries with zero background polling on other tabs."
+        .SvcScope => "Service Scope: User units run inside your desktop session (systemctl --user) with safe actions; System units run globally and stay read-only."
+        .SvcState => "Unit State: systemd lifecycle status (active/running, inactive/dead, or failed) or whether a startup entry matches a currently running process."
+        .StartupSource => "Startup Source: where the autostart entry was discovered — Hyprland autostart.lua/conf, XDG ~/.config/autostart/*.desktop, or enabled systemd --user units."
         .ColDiskRead => "Read/s: physical storage read rate per second for this process."
         .ColDiskWrite => "Write/s: physical storage write rate per second for this process."
         .ColDiskTotal => "Total I/O: cumulative physical bytes read and written by this process."

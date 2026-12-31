@@ -152,10 +152,14 @@ priv fn discover_hwmon_topology(mut tr: HwmonTracker) needs { std.sys.Fs } {
     tr.power_descs = move power_descs
 }
 
-priv fn chip_suspended_cached(rt_path: str, mut cache: Map<str, bool>) -> bool needs { std.sys.Fs } {
+priv fn chip_suspended_cached(
+    rt_path: str,
+    mut scratch: FileScratch,
+    mut cache: Map<str, bool>,
+) -> bool needs { std.sys.Fs } {
     if rt_path.is_empty() { return false }
     if cache.lookup(rt_path) is .Some(v) { return v }
-    let susp = is_hwmon_chip_suspended(read_file_trimmed(rt_path))
+    let susp = is_hwmon_chip_suspended(read_file_scratch(mut scratch, rt_path))
     let _ = cache.insert(rt_path.clone(), susp)
     susp
 }
@@ -165,6 +169,7 @@ priv fn chip_suspended_cached(rt_path: str, mut cache: Map<str, bool>) -> bool n
 /// PCI/GPU `power/runtime_status` so suspended discrete GPUs are never woken.
 pub fn collect_hwmon(
     mut tr: HwmonTracker,
+    mut scratch: FileScratch,
     force_all_sensors: bool,
 ) -> (Vec<FanSensor>, Vec<TempSensor>, Vec<PowerDomain>) needs { std.sys.Fs } {
     if !tr.loaded || (tr.rescan_polls % 30) == 0 {
@@ -178,8 +183,8 @@ pub fn collect_hwmon(
     let susp_cache: Map<str, bool> = Map.new()
 
     for fd in tr.fan_descs {
-        if chip_suspended_cached(fd.rt_status_path, mut susp_cache) { continue }
-        if read_u64_file(fd.input_path) is .Some(rpm) {
+        if chip_suspended_cached(fd.rt_status_path, mut scratch, mut susp_cache) { continue }
+        if read_u64_scratch(mut scratch, fd.input_path) is .Some(rpm) {
             fans.push(FanSensor {
                 name: fd.name.clone()
                 chip: fd.chip.clone()
@@ -195,8 +200,8 @@ pub fn collect_hwmon(
 
     for td in tr.temp_descs {
         if td.is_slow_smc && !refresh_smc { continue }
-        if chip_suspended_cached(td.rt_status_path, mut susp_cache) { continue }
-        if read_i64_file(td.input_path) is .Some(mdeg) {
+        if chip_suspended_cached(td.rt_status_path, mut scratch, mut susp_cache) { continue }
+        if read_i64_scratch(mut scratch, td.input_path) is .Some(mdeg) {
             if mdeg >= 2000 && mdeg <= 125000 {
                 let sensor = TempSensor {
                     name: td.name.clone()
@@ -220,8 +225,8 @@ pub fn collect_hwmon(
     }
 
     for pd in tr.power_descs {
-        if chip_suspended_cached(pd.rt_status_path, mut susp_cache) { continue }
-        if read_u64_file(pd.input_path) is .Some(uw) {
+        if chip_suspended_cached(pd.rt_status_path, mut scratch, mut susp_cache) { continue }
+        if read_u64_scratch(mut scratch, pd.input_path) is .Some(uw) {
             powers.push(PowerDomain {
                 name: pd.name.clone()
                 source: pd.source.clone()

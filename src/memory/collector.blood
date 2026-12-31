@@ -52,8 +52,8 @@ pub fn mem_swap_used_kb(m: MemorySnapshot) -> u64 {
     if m.swap_total_kb > m.swap_free_kb { m.swap_total_kb - m.swap_free_kb } else { 0 }
 }
 
-pub fn collect_memory_snapshot() -> MemorySnapshot needs { std.sys.Fs } {
-    match read_file_trimmed("/proc/meminfo") {
+pub fn collect_memory_snapshot(mut scratch: FileScratch) -> MemorySnapshot needs { std.sys.Fs } {
+    match read_file_scratch_full(mut scratch, "/proc/meminfo") {
         .Some(m) => parse_meminfo(m)
         .None => MemorySnapshot {}
     }

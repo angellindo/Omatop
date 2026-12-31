@@ -183,14 +183,29 @@ priv fn is_self_proc_row(p: ProcEntry, is_app_mode: bool, self_pid: u64, self_ap
     false
 }
 
-priv fn filtered_sorted_list(raw: [ProcEntry], s: Model) -> Vec<ProcEntry> {
-    let out: Vec<ProcEntry> = []
-    for p in raw {
-        if proc_matches_filter(p, s.proc_filter) && proc_matches_query(p, s.search_query) {
-            out.push(p.clone())
+/// Build filtered and sorted indices into `raw` without cloning `ProcEntry` structs.
+pub fn build_proc_indices(
+    raw: [ProcEntry],
+    filter: ProcKindFilter,
+    query: str,
+    sort: ProcSort,
+) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for idx in 0..raw.len() {
+        let p = raw[idx]
+        if proc_matches_filter(p, filter) && proc_matches_query(p, query) {
+            out.push(idx)
         }
     }
-    sort_procs(mut out, s.proc_sort)
+    out.sort_by { ia, ib =>
+        if proc_comes_before(raw[ia], raw[ib], sort) {
+            .Less
+        } else if proc_comes_before(raw[ib], raw[ia], sort) {
+            .Greater
+        } else {
+            .Equal
+        }
+    }
     out
 }
 
@@ -324,12 +339,13 @@ priv fn draw_virtual_flat_rows(
     s: Model,
     mut v: ui.View<Msg>,
     tid: TableId,
-    items: [ProcEntry],
+    src: [ProcEntry],
+    indices: [u64],
     scroll_off: f32,
     list_h: f32,
     t: hero.theme.Theme,
 ) {
-    let total = items.len()
+    let total = indices.len()
     if total == 0 {
         draw_empty_procs(s, mut v, t)
         return
@@ -344,14 +360,14 @@ priv fn draw_virtual_flat_rows(
     let (cols, tracks) = build_table_tracks(tid, pref, 36.0)
     let show_energy = col_is_visible(pref, "energy")
     let total_energy_impact = if show_energy {
-        let active_src = if is_app_mode { s.snapshot.apps.view_of() } else { s.snapshot.procs.view_of() }
-        sum_measurable_energy_impact(active_src)
+        sum_measurable_energy_impact(src)
     } else {
         0.0
     }
     let max_energy_impact = 1.0
     if show_energy {
-        for p in items {
+        for idx in indices {
+            let p = src[idx]
             if p.energy_readable && p.energy_impact > max_energy_impact {
                 max_energy_impact = p.energy_impact
             }
@@ -379,7 +395,7 @@ priv fn draw_virtual_flat_rows(
     v.stack(vp_key, ui.Box { w: .Fill, h: .Fixed(list_h) }) { mut v =>
         v.list(list_key, ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
             for i in at.first..at.end {
-                let p = items[i]
+                let p = src[indices[i]]
                 let selected = s.selected_pid == p.pid
                 let is_self_row = is_self_proc_row(p, is_app_mode, self_pid, self_app_key)
                 let st = if is_self_row { self_row_surface_style(t, selected) } else { row_surface_style(t, selected) }
@@ -516,11 +532,9 @@ pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>, full_height: bool) {
     let wide_bar = v.width() >= 880.0
     let has_filter = s.proc_filter != .All || !s.search_query.trim().is_empty()
 
-    let apps_items = if s.proc_tab == .Apps { filtered_sorted_list(s.snapshot.apps.view_of(), s) } else { [] }
-    let pids_items = if s.proc_tab == .Pids { filtered_sorted_list(s.snapshot.procs.view_of(), s) } else { [] }
     let (shown_cnt, total_cnt): (u64, u64) = match s.proc_tab {
-        .Apps => (apps_items.len(), s.snapshot.apps.len())
-        .Pids => (pids_items.len(), s.snapshot.procs.len())
+        .Apps => (s.cached_apps_idx.len(), s.snapshot.apps.len())
+        .Pids => (s.cached_pids_idx.len(), s.snapshot.procs.len())
         .Tree => (s.snapshot.procs.len(), s.snapshot.procs.len())
     }
     let count_lbl = if shown_cnt == total_cnt { "$total_cnt" } else { "$shown_cnt of $total_cnt" }
@@ -592,8 +606,8 @@ pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>, full_height: bool) {
             draw_table_header_row(s, mut v, active_tid, table_w, t)
             match s.proc_tab {
                 .Tree => draw_virtual_tree_rows(s, mut v, list_h, t)
-                .Apps => draw_virtual_flat_rows(s, mut v, .Apps, apps_items.view_of(), s.apps_scroll, list_h, t)
-                .Pids => draw_virtual_flat_rows(s, mut v, .Pids, pids_items.view_of(), s.pids_scroll, list_h, t)
+                .Apps => draw_virtual_flat_rows(s, mut v, .Apps, s.snapshot.apps.view_of(), s.cached_apps_idx.view_of(), s.apps_scroll, list_h, t)
+                .Pids => draw_virtual_flat_rows(s, mut v, .Pids, s.snapshot.procs.view_of(), s.cached_pids_idx.view_of(), s.pids_scroll, list_h, t)
             }
         }
     }

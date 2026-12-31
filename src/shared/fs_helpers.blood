@@ -1,5 +1,142 @@
-/// Shared sysfs/procfs safe file-reading helpers.
+/// Shared sysfs/procfs safe file-reading helpers, including a reusable `FileScratch` buffer
+/// that reads small procfs/sysfs files in a single `read()` syscall without per-file 4 KiB allocations.
 namespace omatop
+
+pub struct FileScratch {
+    pub buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(16384)
+}
+
+priv fn is_ascii_ws(b: u8) -> bool {
+    b == 32 || b == 9 || b == 13 || b == 10
+}
+
+/// Read a small single-record procfs/sysfs file into `scratch.buf` using a single `read()` syscall
+/// when `< 3072` bytes (staying safely below Linux's 4096-byte `seq_file` page boundary) and looping
+/// to EOF only if the first read reaches or exceeds 3072 bytes so large files are never truncated.
+pub fn read_into_scratch_single(mut scratch: FileScratch, path: str) -> bool needs { std.sys.Fs } {
+    scratch.buf.clear()
+    let fd_res = try std.sys.Fs.open(path, .Read)
+    let .Ok(fd) = fd_res else { return false }
+    defer std.sys.Fs.close_quiet(move fd)
+    let first_res = try std.sys.Fs.read_some(fd, mut scratch.buf)
+    let .Ok(n) = first_res else {
+        scratch.buf.clear()
+        return false
+    }
+    if n >= 3072 {
+        loop {
+            if scratch.buf.cap() - scratch.buf.len() < 4096 {
+                scratch.buf.reserve(8192)
+            }
+            let more_res = try std.sys.Fs.read_some(fd, mut scratch.buf)
+            match more_res {
+                .Ok(m) => if m == 0 { break }
+                .Err(_) => break
+            }
+        }
+    }
+    true
+}
+
+/// Read a multi-page procfs file (e.g. `/proc/meminfo`, `/proc/stat`) reusing `scratch.buf` until EOF.
+pub fn read_file_scratch_full(mut scratch: FileScratch, path: str) -> Option<str> needs { std.sys.Fs } {
+    scratch.buf.clear()
+    let res = try std.sys.Fs.read_into(path, mut scratch.buf)
+    if res is .Err(_) {
+        scratch.buf.clear()
+        return .None
+    }
+    scratch_trimmed_str(scratch)
+}
+
+/// Trim ASCII whitespace bounds inside `scratch.buf` and convert the trimmed range to UTF-8 `str`.
+pub fn scratch_trimmed_str(scratch: FileScratch) -> Option<str> {
+    let n = scratch.buf.len()
+    let lo: u64 = 0
+    while lo < n && is_ascii_ws(scratch.buf.byte(lo)) { lo += 1 }
+    let hi = n
+    while hi > lo && is_ascii_ws(scratch.buf.byte(hi - 1)) { hi -= 1 }
+    if hi <= lo { return .Some("") }
+    let s_res: Option<str> = try scratch.buf.to_str_range(lo, hi)
+    s_res
+}
+
+/// Read a small procfs/sysfs file via `FileScratch` (1 `read()` syscall in the common case).
+pub fn read_file_scratch(mut scratch: FileScratch, path: str) -> Option<str> needs { std.sys.Fs } {
+    if !read_into_scratch_single(mut scratch, path) { return .None }
+    scratch_trimmed_str(scratch)
+}
+
+/// Zero-allocation `u64` sysfs/procfs reader using `FileScratch` (1 `read()` syscall, 0 heap allocs).
+pub fn read_u64_scratch(mut scratch: FileScratch, path: str) -> Option<u64> needs { std.sys.Fs } {
+    if !read_into_scratch_single(mut scratch, path) { return .None }
+    let n = scratch.buf.len()
+    let i: u64 = 0
+    while i < n && is_ascii_ws(scratch.buf.byte(i)) { i += 1 }
+    let start = i
+    let val: u64 = 0
+    while i < n {
+        let b = scratch.buf.byte(i)
+        if b < 48 || b > 57 { break }
+        val = val * 10 + (b - 48).to_u64()
+        i += 1
+    }
+    if i == start { return .None }
+    while i < n && is_ascii_ws(scratch.buf.byte(i)) { i += 1 }
+    if i != n { return .None }
+    .Some(val)
+}
+
+/// Zero-allocation `i64` sysfs/procfs reader using `FileScratch` (1 `read()` syscall, 0 heap allocs).
+pub fn read_i64_scratch(mut scratch: FileScratch, path: str) -> Option<i64> needs { std.sys.Fs } {
+    if !read_into_scratch_single(mut scratch, path) { return .None }
+    let n = scratch.buf.len()
+    let i: u64 = 0
+    while i < n && is_ascii_ws(scratch.buf.byte(i)) { i += 1 }
+    if i >= n { return .None }
+    let neg = false
+    if scratch.buf.byte(i) == 45 {
+        neg = true
+        i += 1
+    } else if scratch.buf.byte(i) == 43 {
+        i += 1
+    }
+    let start = i
+    let val: i64 = 0
+    while i < n {
+        let b = scratch.buf.byte(i)
+        if b < 48 || b > 57 { break }
+        val = val * 10 + (b - 48).to_i64()
+        i += 1
+    }
+    if i == start { return .None }
+    while i < n && is_ascii_ws(scratch.buf.byte(i)) { i += 1 }
+    if i != n { return .None }
+    .Some(if neg { -val } else { val })
+}
+
+/// Read `/proc/<pid>/cmdline` via `FileScratch`, replacing NUL separators in-place without a `Vec<u8>` copy.
+/// Returns `(cmdline, cmdline_empty)`.
+pub fn read_cmdline_scratch(mut scratch: FileScratch, path: str, comm: str) -> (str, bool) needs { std.sys.Fs } {
+    if !read_into_scratch_single(mut scratch, path) {
+        return ("[$comm]", true)
+    }
+    let n = scratch.buf.len()
+    if n == 0 {
+        return ("[$comm]", true)
+    }
+    for i in 0..n {
+        if scratch.buf.byte(i) == 0 {
+            scratch.buf.set(i, 32)
+        }
+    }
+    match scratch_trimmed_str(scratch) {
+        .Some(t) => {
+            if t.is_empty() { ("[$comm]", true) } else { (t, false) }
+        }
+        .None => ("[$comm]", true)
+    }
+}
 
 pub fn read_file_trimmed(path: str) -> Option<str> needs { std.sys.Fs } {
     let raw: Option<str> = try std.sys.Fs.read_text(path)

@@ -109,29 +109,31 @@ priv fn conn_comes_before(a: NetConnEntry, b: NetConnEntry, sort: ConnSort) -> b
     conn_default_before(a, b)
 }
 
-/// Sort live network connections in-place without cloning `NetConnEntry` structs.
-pub fn sort_net_conns(mut list: Vec<NetConnEntry>, sort: ConnSort) {
-    list.sort_by { a, b =>
-        if conn_comes_before(a, b, sort) {
+/// Build filtered and sorted indices into `raw` for the `Connections` table without cloning.
+pub fn build_conn_indices(
+    raw: [NetConnEntry],
+    outbound_only: bool,
+    filter: ProcKindFilter,
+    query: str,
+    sort: ConnSort,
+) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for idx in 0..raw.len() {
+        let c = raw[idx]
+        if outbound_only && !is_outbound_scope(c.scope) { continue }
+        if !conn_matches_filter(c, filter) { continue }
+        if !conn_matches_query(c, query) { continue }
+        out.push(idx)
+    }
+    out.sort_by { ia, ib =>
+        if conn_comes_before(raw[ia], raw[ib], sort) {
             .Less
-        } else if conn_comes_before(b, a, sort) {
+        } else if conn_comes_before(raw[ib], raw[ia], sort) {
             .Greater
         } else {
             .Equal
         }
     }
-}
-
-/// Filter and sort live network connections for the `Connections` table.
-pub fn filter_net_conns(raw: [NetConnEntry], s: Model) -> Vec<NetConnEntry> {
-    let out: Vec<NetConnEntry> = []
-    for c in raw {
-        if s.net_outbound_only && !is_outbound_scope(c.scope) { continue }
-        if !conn_matches_filter(c, s.proc_filter) { continue }
-        if !conn_matches_query(c, s.search_query) { continue }
-        out.push(c.clone())
-    }
-    sort_net_conns(mut out, s.conn_sort)
     out
 }
 
@@ -228,7 +230,7 @@ priv fn draw_conn_owner_cell(mut v: ui.View<Msg>, c: NetConnEntry, t: hero.theme
 pub fn draw_net_conns_table(
     s: Model,
     mut v: ui.View<Msg>,
-    conns: [NetConnEntry],
+    conn_indices: [u64],
     table_w: f32,
     list_h: f32,
     t: hero.theme.Theme,
@@ -268,7 +270,7 @@ pub fn draw_net_conns_table(
         v.spacer("h_act", .Fill, .Hug)
     }
 
-    let total = conns.len()
+    let total = conn_indices.len()
     if total == 0 {
         draw_empty_procs(s, mut v, t)
         return
@@ -282,7 +284,7 @@ pub fn draw_net_conns_table(
     v.stack("conn_vp", ui.Box { w: .Fill, h: .Fixed(list_h) }) { mut v =>
         v.list("conn_list", ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
             for i in at.first..at.end {
-                let c = conns[i]
+                let c = s.snapshot.net_conns[conn_indices[i]]
                 let selected = c.pid > 0 && s.selected_pid == c.pid
                 let base_st = row_surface_style(t, selected)
                 let st = if !is_outbound_scope(c.scope) && !selected {

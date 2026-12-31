@@ -939,6 +939,7 @@ pub fn should_attempt_proc_io(self_uid: Option<u64>, proc_uid: u64, kthread: boo
 
 pub fn collect_procs_snapshot(
     mut tr: ProcTracker,
+    mut scratch: FileScratch,
     total_jiffies: u64,
     core_count: u64,
     dt_sec: f64,
@@ -980,7 +981,7 @@ pub fn collect_procs_snapshot(
         let pid_opt = parse_u64_opt(entry.name)
         let .Some(pid) = pid_opt else { continue }
         let pdir = "/proc/$pid"
-        let stat_txt = read_file_trimmed("$pdir/stat") ?? continue
+        let stat_txt = read_file_scratch(mut scratch, "$pdir/stat") ?? continue
         let parsed = parse_proc_pid_stat(stat_txt)
         let .Some((comm, state, ppid, ticks, nice, threads, start_time)) = parsed else { continue }
 
@@ -1008,7 +1009,7 @@ pub fn collect_procs_snapshot(
         let kthread = false
         let ctxt_switches_s = 0.0
         let status_has_ctxt = false
-        if read_file_trimmed("$pdir/status") is .Some(st) {
+        if read_file_scratch(mut scratch, "$pdir/status") is .Some(st) {
             let info = parse_proc_status_text(st)
             res_mb = info.res_mb
             virt_mb = info.virt_mb
@@ -1042,30 +1043,10 @@ pub fn collect_procs_snapshot(
             cgroup_app = comm.clone()
             kind = .System
         } else {
-            cmdline = match try std.sys.Fs.read("$pdir/cmdline") {
-                .Ok(bytes) => {
-                    let clean: Vec<u8> = []
-                    for b in bytes { clean.push(if b == 0 { 32 } else { b }) }
-                    match try std.text.from_utf8(clean) {
-                        .Ok(s) => {
-                            let t = s.trim()
-                            if t.is_empty() {
-                                cmdline_empty = true
-                                "[$comm]"
-                            } else { t }
-                        }
-                        .Err(_) => {
-                            cmdline_empty = true
-                            "[$comm]"
-                        }
-                    }
-                }
-                .Err(_) => {
-                    cmdline_empty = true
-                    "[$comm]"
-                }
-            }
-            let cg_raw = read_file_trimmed("$pdir/cgroup") ?? ""
+            let (cmd_str, cmd_empty) = read_cmdline_scratch(mut scratch, "$pdir/cmdline", comm)
+            cmdline = move cmd_str
+            cmdline_empty = cmd_empty
+            let cg_raw = read_file_scratch(mut scratch, "$pdir/cgroup") ?? ""
             cgroup_app = if cg_raw.is_empty() { comm.clone() } else { parse_cgroup_app(cg_raw, comm) }
             kind = classify_proc(cg_raw, state, ProcClassifyFlags { uid, pid, ppid, kthread, cmdline_empty })
         }
@@ -1077,7 +1058,7 @@ pub fn collect_procs_snapshot(
         let disk_total_mb = 0.0
         let disk_syscalls: u64 = 0
         if should_attempt_proc_io(self_uid, uid, kthread) {
-            if read_file_trimmed("$pdir/io") is .Some(iot) {
+            if read_file_scratch(mut scratch, "$pdir/io") is .Some(iot) {
                 disk_readable = true
                 let (rb, wb, ops) = parse_proc_io_text(iot)
                 disk_total_mb = (rb + wb).to_f64() / 1048576.0

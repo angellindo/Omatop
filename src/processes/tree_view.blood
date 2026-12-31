@@ -130,14 +130,7 @@ priv fn tree_list_at(total: u64, raw_offset: f32, view_h: f32) -> (ui.ListAt, f3
 }
 
 pub fn draw_virtual_tree_rows(s: Model, mut v: ui.View<Msg>, list_h: f32, t: hero.theme.Theme) {
-    // Stable PID ascending order inside each parent keeps tree rails calm and unbroken
-    let rows = build_tree_view(
-        s.snapshot.procs.view_of(),
-        s.collapsed_tree,
-        s.search_query,
-        s.proc_filter,
-        ProcSort { key: .Pid, desc: false },
-    )
+    let rows = s.cached_tree_rows.view_of()
     let total = rows.len()
     if total == 0 {
         hero.empty_state(

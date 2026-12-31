@@ -38,6 +38,7 @@ pub struct TelemetryCollector {
     priv hwmon: HwmonTracker = HwmonTracker {}
     priv power: PowerTracker = PowerTracker {}
     priv procs: ProcTracker = ProcTracker {}
+    priv scratch: FileScratch = FileScratch {}
     priv hostname_cache: str = ""
     priv sys_info_loaded: bool = false
     priv sys_info_cache: SystemInfo = SystemInfo {}
@@ -81,7 +82,7 @@ pub fn TelemetryCollector.new() -> TelemetryCollector {
 /// Collect a complete live Linux snapshot across every hardware and process slice.
 pub fn TelemetryCollector.sample(mut tc: TelemetryCollector, scope: PollScope) -> SystemSnapshot needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let sample_start_ns = std.perf.now_ns()
-    let uptime_raw = read_file_trimmed("/proc/uptime")
+    let uptime_raw = read_file_scratch(mut tc.scratch, "/proc/uptime")
     let fallback_ms = sample_start_ns / 1000000
     let sampled_at_ms = match uptime_raw {
         .Some(up) => parse_uptime_ms(up) ?? fallback_ms
@@ -95,21 +96,21 @@ pub fn TelemetryCollector.sample(mut tc: TelemetryCollector, scope: PollScope) -
     tc.last_poll_ms = sampled_at_ms
 
     if tc.hostname_cache.is_empty() {
-        tc.hostname_cache = read_file_trimmed("/etc/hostname") ?? "omarchy"
+        tc.hostname_cache = read_file_scratch(mut tc.scratch, "/etc/hostname") ?? "omarchy"
     }
     if !tc.sys_info_loaded {
         tc.sys_info_cache = collect_system_info()
         tc.sys_info_loaded = true
     }
     if tc.self_pid == 0 {
-        if read_file_trimmed("/proc/self/stat") is .Some(self_stat) {
+        if read_file_scratch(mut tc.scratch, "/proc/self/stat") is .Some(self_stat) {
             if parse_self_pid_from_stat(self_stat) is .Some(pid) {
                 tc.self_pid = pid
             }
         }
     }
     if tc.self_uid.is_none() {
-        if read_file_trimmed("/proc/self/status") is .Some(self_st) {
+        if read_file_scratch(mut tc.scratch, "/proc/self/status") is .Some(self_st) {
             tc.self_uid = parse_proc_status_text(self_st).uid
         }
     }
@@ -117,8 +118,8 @@ pub fn TelemetryCollector.sample(mut tc: TelemetryCollector, scope: PollScope) -
     let uptime_secs: u64 = sampled_at_ms / 1000
 
     let (cpu, total_jiffies) = collect_cpu_snapshot(mut tc.cpu)
-    let mem = collect_memory_snapshot()
-    let (fans, temps, hwmon_powers) = collect_hwmon(mut tc.hwmon, scope.include_all_sensors)
+    let mem = collect_memory_snapshot(mut tc.scratch)
+    let (fans, temps, hwmon_powers) = collect_hwmon(mut tc.hwmon, mut tc.scratch, scope.include_all_sensors)
     let gpus = collect_gpus()
     let disks = collect_disks(mut tc.hw, dt_sec)
     let mounts = collect_mounts(tc.hw)
@@ -140,6 +141,7 @@ pub fn TelemetryCollector.sample(mut tc: TelemetryCollector, scope: PollScope) -
 
     let (procs, net_conns, ss_available) = collect_procs_snapshot(
         mut tc.procs,
+        mut tc.scratch,
         total_jiffies,
         cpu.core_count,
         dt_sec,

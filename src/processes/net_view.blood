@@ -4,18 +4,34 @@ namespace omatop
 
 priv fn net_row_stride() -> f32 { 36.0 }
 
-priv fn filter_net_procs(raw: [ProcEntry], s: Model) -> Vec<ProcEntry> {
-    let out: Vec<ProcEntry> = []
-    for p in raw {
-        if !proc_matches_filter(p, s.proc_filter) { continue }
-        if !proc_matches_query(p, s.search_query) { continue }
-        if s.net_active_only {
+/// Build filtered and sorted indices into `raw` for the `Network` Apps/PIDs table without cloning.
+pub fn build_net_indices(
+    raw: [ProcEntry],
+    filter: ProcKindFilter,
+    query: str,
+    active_only: bool,
+    sort: ProcSort,
+) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for idx in 0..raw.len() {
+        let p = raw[idx]
+        if !proc_matches_filter(p, filter) { continue }
+        if !proc_matches_query(p, query) { continue }
+        if active_only {
             let has_net = p.net_conns > 0 || (p.net_readable && p.net_rx_mbs + p.net_tx_mbs > 0.0005)
             if !has_net { continue }
         }
-        out.push(p.clone())
+        out.push(idx)
     }
-    sort_procs(mut out, s.net_sort)
+    out.sort_by { ia, ib =>
+        if proc_comes_before(raw[ia], raw[ib], sort) {
+            .Less
+        } else if proc_comes_before(raw[ib], raw[ia], sort) {
+            .Greater
+        } else {
+            .Equal
+        }
+    }
     out
 }
 
@@ -59,8 +75,8 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let is_conns_mode = s.net_tab_mode == .Connections
     let src = if s.net_tab_mode == .Apps { s.snapshot.apps.view_of() } else { s.snapshot.procs.view_of() }
-    let items = if is_conns_mode { [] } else { filter_net_procs(src, s) }
-    let conns = if is_conns_mode { filter_net_conns(s.snapshot.net_conns.view_of(), s) } else { [] }
+    let proc_indices = s.cached_net_idx.view_of()
+    let conn_indices = s.cached_conn_idx.view_of()
 
     let active_phys: Vec<NetInfo> = []
     let other_nets: Vec<NetInfo> = []
@@ -183,7 +199,7 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
             let table_w = std.f32.max(400.0, v.width() - 48.0)
             let tbl_title = if is_conns_mode { "Network connections" } else { "Per-process network usage" }
             let tbl_tip = if is_conns_mode { TipId.TabNetConns } else { TipId.TabNet }
-            let tbl_cnt = if is_conns_mode { "${conns.len()} of ${s.snapshot.net_conns.len()}" } else { "${items.len()} of ${src.len()}" }
+            let tbl_cnt = if is_conns_mode { "${conn_indices.len()} of ${s.snapshot.net_conns.len()}" } else { "${proc_indices.len()} of ${src.len()}" }
             let search_ph = if is_conns_mode { "Filter IP, provider, port..." } else { "Filter process or port..." }
             let out_icon: hero.theme.IconName = if s.net_outbound_only { .ArrowUpRight } else { .Globe }
             if wide_tb {
@@ -228,7 +244,7 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
             let head_st = ui.Style { bg: .Some(hero.ink(t.surface)), border: .Some(hero.ink(t.border)), border_w: 1.0 }
             v.col("net_frame", ui.Box { w: .Fill, style: v.style(frame_st) }) { mut v =>
                 if is_conns_mode {
-                    draw_net_conns_table(s, mut v, conns.view_of(), table_w, list_h, t)
+                    draw_net_conns_table(s, mut v, conn_indices, table_w, list_h, t)
                 } else {
                     let pref = get_table_pref(s.table_configs, .Network)
                     let (cols, tracks) = build_table_tracks(.Network, pref, 34.0)
@@ -258,7 +274,7 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
                         v.spacer("h_act", .Fill, .Hug)
                     }
 
-                    draw_virtual_net_rows(s, mut v, items.view_of(), cols.view_of(), tracks.view_of(), list_h, max_rx, max_tx, t)
+                    draw_virtual_net_rows(s, mut v, src, proc_indices, cols.view_of(), tracks.view_of(), list_h, max_rx, max_tx, t)
                 }
             }
 
@@ -276,7 +292,8 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
 priv fn draw_virtual_net_rows(
     s: Model,
     mut v: ui.View<Msg>,
-    items: [ProcEntry],
+    src: [ProcEntry],
+    indices: [u64],
     cols: [str],
     tracks: [ui.GridTrack],
     list_h: f32,
@@ -284,7 +301,7 @@ priv fn draw_virtual_net_rows(
     max_tx: f64,
     t: hero.theme.Theme,
 ) {
-    let total = items.len()
+    let total = indices.len()
     if total == 0 {
         draw_empty_procs(s, mut v, t)
         return
@@ -299,7 +316,7 @@ priv fn draw_virtual_net_rows(
     v.stack("net_vp", ui.Box { w: .Fill, h: .Fixed(list_h) }) { mut v =>
         v.list("net_list", ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
             for i in at.first..at.end {
-                let p = items[i]
+                let p = src[indices[i]]
                 let selected = s.selected_pid == p.pid
                 let st = row_surface_style(t, selected)
                 let inspect_msg: Msg = if s.net_tab_mode == .Apps {

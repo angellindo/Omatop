@@ -183,6 +183,7 @@ priv fn drain_host_work(
             s.snapshot.services = collect_services()
             s.snapshot.startup_apps = collect_startup_apps(s.snapshot.procs.view_of())
             s.services_loaded = true
+            rebuild_services_projection(mut s)
             changed = true
         }
     }

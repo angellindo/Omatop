@@ -170,6 +170,14 @@ pub struct Model {
 
     pub snapshot: SystemSnapshot
     pub summary_temps: Vec<TempSensor> = []
+    pub cached_apps_idx: Vec<u64> = []
+    pub cached_pids_idx: Vec<u64> = []
+    pub cached_tree_rows: Vec<TreeRow> = []
+    pub cached_disk_idx: Vec<u64> = []
+    pub cached_net_idx: Vec<u64> = []
+    pub cached_conn_idx: Vec<u64> = []
+    pub cached_svc_idx: Vec<u64> = []
+    pub cached_startup_idx: Vec<u64> = []
     pub cpu_history: Vec<TimedCpuSample>
     pub cpu_chart_data: hero.ChartData
     pub cpu_chart_state: hero.ChartState
@@ -658,6 +666,86 @@ priv fn build_sorted_summary_temps(temps: [TempSensor]) -> Vec<TempSensor> {
     summary
 }
 
+pub fn rebuild_proc_projections(mut s: Model) {
+    match s.proc_tab {
+        .Apps => {
+            s.cached_apps_idx = build_proc_indices(
+                s.snapshot.apps.view_of(),
+                s.proc_filter,
+                s.search_query,
+                s.proc_sort,
+            )
+        }
+        .Pids => {
+            s.cached_pids_idx = build_proc_indices(
+                s.snapshot.procs.view_of(),
+                s.proc_filter,
+                s.search_query,
+                s.proc_sort,
+            )
+        }
+        .Tree => {
+            s.cached_tree_rows = build_tree_view(
+                s.snapshot.procs.view_of(),
+                s.collapsed_tree,
+                s.search_query,
+                s.proc_filter,
+                ProcSort { key: .Pid, desc: false },
+            )
+        }
+    }
+}
+
+pub fn rebuild_disk_projection(mut s: Model) {
+    let src = if s.disk_tab_mode == .Apps {
+        s.snapshot.apps.view_of()
+    } else {
+        s.snapshot.procs.view_of()
+    }
+    s.cached_disk_idx = build_disk_indices(src, s.proc_filter, s.search_query, s.disk_active_only, s.disk_sort)
+}
+
+pub fn rebuild_net_projection(mut s: Model) {
+    if s.net_tab_mode == .Connections {
+        s.cached_conn_idx = build_conn_indices(
+            s.snapshot.net_conns.view_of(),
+            s.net_outbound_only,
+            s.proc_filter,
+            s.search_query,
+            s.conn_sort,
+        )
+    } else {
+        let src = if s.net_tab_mode == .Apps {
+            s.snapshot.apps.view_of()
+        } else {
+            s.snapshot.procs.view_of()
+        }
+        s.cached_net_idx = build_net_indices(src, s.proc_filter, s.search_query, s.net_active_only, s.net_sort)
+    }
+}
+
+pub fn rebuild_services_projection(mut s: Model) {
+    if s.services_tab_mode == .Services {
+        s.cached_svc_idx = build_service_indices(
+            s.snapshot.services.view_of(),
+            s.service_scope_filter,
+            s.services_search,
+        )
+    } else {
+        s.cached_startup_idx = build_startup_indices(
+            s.snapshot.startup_apps.view_of(),
+            s.services_search,
+        )
+    }
+}
+
+pub fn rebuild_table_projections(mut s: Model) {
+    rebuild_proc_projections(mut s)
+    if s.main_view == .Disk { rebuild_disk_projection(mut s) }
+    if s.main_view == .Network { rebuild_net_projection(mut s) }
+    if s.main_view == .Services { rebuild_services_projection(mut s) }
+}
+
 pub fn apply_snapshot(mut s: Model, move snap: SystemSnapshot) {
     let ts_ms = snap.sampled_at_ms
     if reading_value(snap.cpu.usage) is .Some(u) {
@@ -726,6 +814,7 @@ pub fn apply_snapshot(mut s: Model, move snap: SystemSnapshot) {
     }
     s.summary_temps = build_sorted_summary_temps(snap.temps.view_of())
     s.snapshot = move snap
+    rebuild_table_projections(mut s)
     if s.selected_pid > 0 { update_proc_spark(mut s, s.selected_pid) }
 }
 
@@ -759,7 +848,7 @@ pub fn Model.from_snapshot(move snap: SystemSnapshot, move resolved: ThemeResolu
     let initial_collapsed: Set<u64> = Set.new()
     let _ = initial_collapsed.insert(2)
     let summary_temps = build_sorted_summary_temps(snap.temps.view_of())
-    Model {
+    let m = Model {
         theme: resolved.theme
         theme_choice: .OmarchySync
         theme_label: resolved.label
@@ -787,6 +876,8 @@ pub fn Model.from_snapshot(move snap: SystemSnapshot, move resolved: ThemeResolu
         selected_pid: 0
         host_mode
     }
+    rebuild_table_projections(mut m)
+    m
 }
 
 pub fn Model.new_demo() -> Model {
@@ -968,32 +1059,42 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             if s.main_view == .Summary && prev_view != .Summary {
                 rebuild_summary_charts(mut s)
+            } else if s.main_view == .Processes && prev_view != .Processes {
+                rebuild_proc_projections(mut s)
             } else if s.main_view == .Disk && prev_view != .Disk {
                 s.disk_rw_chart_data = build_rw_chart_data(s.disk_rw_history.view_of(), s.refresh_ms, "Read", s.theme.accent, "Write", s.theme.warning)
+                rebuild_disk_projection(mut s)
             } else if s.main_view == .Network && prev_view != .Network {
                 s.net_rw_chart_data = build_rw_chart_data(s.net_rw_history.view_of(), s.refresh_ms, "Download (RX)", s.theme.success, "Upload (TX)", s.theme.accent)
+                rebuild_net_projection(mut s)
                 if s.host_mode { s.needs_poll = true }
             }
             if s.main_view == .Services {
                 s.services_scroll = 0.0
                 s.services_tick_counter = 0
+                rebuild_services_projection(mut s)
                 if s.host_mode {
                     s.needs_services_poll = true
                 }
             }
             if nav.from_key { cmds.focus(nav.target) }
         }
-        .JumpToProcesses => s.main_view = .Processes
+        .JumpToProcesses => {
+            s.main_view = .Processes
+            rebuild_proc_projections(mut s)
+        }
         .JumpToDisk => {
             s.main_view = .Disk
             s.disk_scroll = 0.0
             s.disk_rw_chart_data = build_rw_chart_data(s.disk_rw_history.view_of(), s.refresh_ms, "Read", s.theme.accent, "Write", s.theme.warning)
+            rebuild_disk_projection(mut s)
         }
         .JumpToNetwork => {
             let prev_view = s.main_view
             s.main_view = .Network
             s.net_scroll = 0.0
             s.net_rw_chart_data = build_rw_chart_data(s.net_rw_history.view_of(), s.refresh_ms, "Download (RX)", s.theme.success, "Upload (TX)", s.theme.accent)
+            rebuild_net_projection(mut s)
             if prev_view != .Network && s.host_mode {
                 s.needs_poll = true
             }
@@ -1002,6 +1103,7 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.main_view = .Services
             s.services_scroll = 0.0
             s.services_tick_counter = 0
+            rebuild_services_projection(mut s)
             if s.host_mode {
                 s.needs_services_poll = true
             }
@@ -1009,20 +1111,24 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetServicesMode { nav } => {
             s.services_tab_mode = if nav.index == 1 { .Startup } else { .Services }
             s.services_scroll = 0.0
+            rebuild_services_projection(mut s)
             if nav.from_key { cmds.focus(nav.target) }
         }
         .SetServiceScopeFilter { filter } => {
             s.service_scope_filter = filter
             s.services_scroll = 0.0
+            rebuild_services_projection(mut s)
         }
         .SearchServices { query } => {
             s.services_search = query.clone()
             s.services_scroll = 0.0
+            rebuild_services_projection(mut s)
         }
         .ClearServicesFilters => {
             s.service_scope_filter = .All
             s.services_search = ""
             s.services_scroll = 0.0
+            rebuild_services_projection(mut s)
         }
         .ScrollServices { offset } => s.services_scroll = offset
         .InspectService { unit, scope } => {
@@ -1098,6 +1204,7 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                         .Start => ("Started: $unit", .Success)
                     }
                     push_toast_timed(mut s, title, "systemctl --user ${service_action_verb(action)} $unit", tone, mut cmds)
+                    rebuild_services_projection(mut s)
                 }
             }
             close_overlay(mut s, mut cmds)
@@ -1236,53 +1343,64 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.apps_scroll = 0.0
             s.tree_scroll = 0.0
             s.pids_scroll = 0.0
+            rebuild_proc_projections(mut s)
             if nav.from_key { cmds.focus(nav.target) }
         }
         .ToggleTreeTab => {
             s.main_view = .Processes
             s.proc_tab = if s.proc_tab == .Tree { .Apps } else { .Tree }
             s.tree_scroll = 0.0
+            rebuild_proc_projections(mut s)
         }
         .SortProcs { key } => {
             s.proc_sort = toggle_sort(s.proc_sort, key)
             s.apps_scroll = 0.0
             s.pids_scroll = 0.0
+            rebuild_proc_projections(mut s)
         }
         .SetDiskMode { nav } => {
             s.disk_tab_mode = if nav.index == 1 { .Pids } else { .Apps }
             s.disk_scroll = 0.0
+            rebuild_disk_projection(mut s)
             if nav.from_key { cmds.focus(nav.target) }
         }
         .ToggleDiskActiveOnly => {
             s.disk_active_only = !s.disk_active_only
             s.disk_scroll = 0.0
+            rebuild_disk_projection(mut s)
         }
         .SortDiskProcs { key } => {
             s.disk_sort = toggle_sort(s.disk_sort, key)
             s.disk_scroll = 0.0
+            rebuild_disk_projection(mut s)
         }
         .ScrollDiskProcs { offset } => s.disk_scroll = offset
         .DiskChartEvent { event } => s.disk_rw_chart_state.apply(event)
         .SetNetMode { nav } => {
             s.net_tab_mode = match nav.index { 1 => .Pids, 2 => .Connections, _ => .Apps }
             s.net_scroll = 0.0
+            rebuild_net_projection(mut s)
             if nav.from_key { cmds.focus(nav.target) }
         }
         .ToggleNetActiveOnly => {
             s.net_active_only = !s.net_active_only
             s.net_scroll = 0.0
+            rebuild_net_projection(mut s)
         }
         .ToggleNetOutboundOnly => {
             s.net_outbound_only = !s.net_outbound_only
             s.net_scroll = 0.0
+            rebuild_net_projection(mut s)
         }
         .SortNetProcs { key } => {
             s.net_sort = toggle_sort(s.net_sort, key)
             s.net_scroll = 0.0
+            rebuild_net_projection(mut s)
         }
         .SortNetConns { key } => {
             s.conn_sort = toggle_conn_sort(s.conn_sort, key)
             s.net_scroll = 0.0
+            rebuild_net_projection(mut s)
         }
         .ScrollNetProcs { offset } => s.net_scroll = offset
         .NetChartEvent { event } => s.net_rw_chart_state.apply(event)
@@ -1303,6 +1421,7 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.pids_scroll = 0.0
             s.disk_scroll = 0.0
             s.net_scroll = 0.0
+            rebuild_table_projections(mut s)
             if s.overlay == .OriginFilterMenu {
                 close_overlay(mut s, mut cmds)
             }
@@ -1320,6 +1439,7 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.pids_scroll = 0.0
             s.disk_scroll = 0.0
             s.net_scroll = 0.0
+            rebuild_table_projections(mut s)
         }
         .ScrollApps { offset } => s.apps_scroll = offset
         .ScrollTree { offset } => s.tree_scroll = offset
@@ -1331,10 +1451,12 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.pids_scroll = 0.0
             s.disk_scroll = 0.0
             s.net_scroll = 0.0
+            rebuild_table_projections(mut s)
         }
         .ToggleTreeNode { pid } => {
             if s.collapsed_tree.contains(pid) { let _ = s.collapsed_tree.remove(pid) }
             else { let _ = s.collapsed_tree.insert(pid) }
+            rebuild_proc_projections(mut s)
         }
         .InspectPid { pid } => {
             s.selected_pid = pid
@@ -1409,6 +1531,7 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     }
                 }
                 if matched {
+                    rebuild_table_projections(mut s)
                     push_toast_timed(mut s, "Priority updated: $name", "PID $pid -> ${nice_description(ni)}", .Success, mut cmds)
                 } else {
                     push_toast_timed(mut s, "PID recycled — action aborted", "PID $pid no longer matches start_time $start_time.", .Danger, mut cmds)
@@ -1461,6 +1584,7 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                             push_toast_timed(mut s, if s.confirm_kind == .Force { "Force killed: $name" } else { "Closed: $name" }, "PID $pid", .Accent, mut cmds)
                         }
                     }
+                    rebuild_table_projections(mut s)
                 }
             }
             close_overlay(mut s, mut cmds)

@@ -42,10 +42,11 @@ pub fn find_service(services: [ServiceEntry], unit: str, scope: ServiceScope) ->
     .None
 }
 
-priv fn filter_services(services: [ServiceEntry], filter: ServiceScopeFilter, query: str) -> Vec<ServiceEntry> {
+pub fn build_service_indices(services: [ServiceEntry], filter: ServiceScopeFilter, query: str) -> Vec<u64> {
     let q = query.trim().lower()
-    let out: Vec<ServiceEntry> = []
-    for svc in services {
+    let out: Vec<u64> = []
+    for idx in 0..services.len() {
+        let svc = services[idx]
         let scope_ok = match filter {
             .All => true
             .User => svc.scope == .User
@@ -61,15 +62,16 @@ priv fn filter_services(services: [ServiceEntry], filter: ServiceScopeFilter, qu
                 || service_scope_label(svc.scope).lower().contains(q)
             if !hit { continue }
         }
-        out.push(svc.clone())
+        out.push(idx)
     }
     out
 }
 
-priv fn filter_startup_apps(entries: [StartupEntry], query: str) -> Vec<StartupEntry> {
+pub fn build_startup_indices(entries: [StartupEntry], query: str) -> Vec<u64> {
     let q = query.trim().lower()
-    let out: Vec<StartupEntry> = []
-    for a in entries {
+    let out: Vec<u64> = []
+    for idx in 0..entries.len() {
+        let a = entries[idx]
         if !q.is_empty() {
             let status_s = if a.running { "running" } else { "configured" }
             let hit = a.name.lower().contains(q)
@@ -78,7 +80,7 @@ priv fn filter_startup_apps(entries: [StartupEntry], query: str) -> Vec<StartupE
                 || status_s.contains(q)
             if !hit { continue }
         }
-        out.push(a.clone())
+        out.push(idx)
     }
     out
 }
@@ -172,12 +174,12 @@ priv fn draw_scope_filter_bar(s: Model, mut v: ui.View<Msg>, failed_cnt: u64, t:
 priv fn draw_virtual_services_rows(
     s: Model,
     mut v: ui.View<Msg>,
-    items: [ServiceEntry],
+    indices: [u64],
     tracks: [ui.GridTrack],
     list_h: f32,
     t: hero.theme.Theme,
 ) {
-    let total = items.len()
+    let total = indices.len()
     if total == 0 {
         draw_services_empty(s, mut v, t)
         return
@@ -190,7 +192,7 @@ priv fn draw_virtual_services_rows(
     v.stack("svc_vp", ui.Box { w: .Fill, h: .Fixed(list_h) }) { mut v =>
         v.list("svc_list", ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
             for i in at.first..at.end {
-                let svc = items[i]
+                let svc = s.snapshot.services[indices[i]]
                 let selected = s.selected_service_unit == svc.unit && s.selected_service_scope == svc.scope
                 let st = row_surface_style(t, selected)
                 let inspect_msg: Msg = .InspectService { unit: svc.unit.clone(), scope: svc.scope }
@@ -233,12 +235,12 @@ priv fn draw_virtual_services_rows(
 priv fn draw_virtual_startup_rows(
     s: Model,
     mut v: ui.View<Msg>,
-    items: [StartupEntry],
+    indices: [u64],
     tracks: [ui.GridTrack],
     list_h: f32,
     t: hero.theme.Theme,
 ) {
-    let total = items.len()
+    let total = indices.len()
     if total == 0 {
         draw_services_empty(s, mut v, t)
         return
@@ -251,7 +253,7 @@ priv fn draw_virtual_startup_rows(
     v.stack("start_vp", ui.Box { w: .Fill, h: .Fixed(list_h) }) { mut v =>
         v.list("start_list", ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
             for i in at.first..at.end {
-                let entry = items[i]
+                let entry = s.snapshot.startup_apps[indices[i]]
                 let st = row_surface_style(t, false)
                 let src_tone: hero.core.Color = if entry.source.starts_with("Hyprland") {
                     .Accent
@@ -319,16 +321,8 @@ pub fn draw_services_tab_view(s: Model, mut v: ui.View<Msg>) {
         if app.running { running_cnt += 1 }
     }
 
-    let svc_items = if is_svc_mode {
-        filter_services(s.snapshot.services.view_of(), s.service_scope_filter, s.services_search)
-    } else {
-        []
-    }
-    let start_items = if !is_svc_mode {
-        filter_startup_apps(s.snapshot.startup_apps.view_of(), s.services_search)
-    } else {
-        []
-    }
+    let svc_indices = s.cached_svc_idx.view_of()
+    let start_indices = s.cached_startup_idx.view_of()
 
     let wide_tb = v.width() >= 960.0
     let wide_hero = v.width() >= 720.0
@@ -340,7 +334,7 @@ pub fn draw_services_tab_view(s: Model, mut v: ui.View<Msg>) {
     let chrome_h: f32 = if !wide_hero { 370.0 } else if !wide_tb { 318.0 } else { 278.0 }
     let list_h = std.f32.max(220.0, v.height() - chrome_h)
 
-    let total_shown = if is_svc_mode { svc_items.len() } else { start_items.len() }
+    let total_shown = if is_svc_mode { svc_indices.len() } else { start_indices.len() }
     let total_all = if is_svc_mode { s.snapshot.services.len() } else { s.snapshot.startup_apps.len() }
     let search_ph = if is_svc_mode { "Filter unit or description..." } else { "Filter startup app or command..." }
 
@@ -425,7 +419,7 @@ pub fn draw_services_tab_view(s: Model, mut v: ui.View<Msg>) {
                         tip_text_label(s, mut v, "h_state", "State", .SvcState, t, false)
                         hero.text(mut v, "h_desc", "Description", t, hero.Text { size: t.font_xs, face: ui.FACE_MEDIUM, muted: true })
                     }
-                    draw_virtual_services_rows(s, mut v, svc_items.view_of(), svc_tracks, list_h, t)
+                    draw_virtual_services_rows(s, mut v, svc_indices, svc_tracks, list_h, t)
                 } else {
                     let start_tracks: [ui.GridTrack; 4] = [
                         ui.GridTrack.Fr { n: 1.1 },
@@ -439,7 +433,7 @@ pub fn draw_services_tab_view(s: Model, mut v: ui.View<Msg>) {
                         hero.text(mut v, "h_cmd", "Command", t, hero.Text { size: t.font_xs, face: ui.FACE_MEDIUM, muted: true })
                         tip_text_label(s, mut v, "h_stat", "Status", .SvcState, t, false)
                     }
-                    draw_virtual_startup_rows(s, mut v, start_items.view_of(), start_tracks, list_h, t)
+                    draw_virtual_startup_rows(s, mut v, start_indices, start_tracks, list_h, t)
                 }
             }
 

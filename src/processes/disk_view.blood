@@ -3,18 +3,34 @@ namespace omatop
 
 priv fn disk_row_stride() -> f32 { 36.0 }
 
-priv fn filter_disk_procs(raw: [ProcEntry], s: Model) -> Vec<ProcEntry> {
-    let out: Vec<ProcEntry> = []
-    for p in raw {
-        if !proc_matches_filter(p, s.proc_filter) { continue }
-        if !proc_matches_query(p, s.search_query) { continue }
+/// Build filtered and sorted indices into `raw` for the `Disk` tab without cloning `ProcEntry` structs.
+pub fn build_disk_indices(
+    raw: [ProcEntry],
+    filter: ProcKindFilter,
+    query: str,
+    active_only: bool,
+    sort: ProcSort,
+) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for idx in 0..raw.len() {
+        let p = raw[idx]
+        if !proc_matches_filter(p, filter) { continue }
+        if !proc_matches_query(p, query) { continue }
         // Activity defined strictly by physical disk bytes (never syscalls on pipes/sockets/TTYs)
-        if s.disk_active_only {
+        if active_only {
             if !p.disk_readable || p.disk_read_mbs + p.disk_write_mbs <= 0.0005 { continue }
         }
-        out.push(p.clone())
+        out.push(idx)
     }
-    sort_procs(mut out, s.disk_sort)
+    out.sort_by { ia, ib =>
+        if proc_comes_before(raw[ia], raw[ib], sort) {
+            .Less
+        } else if proc_comes_before(raw[ib], raw[ia], sort) {
+            .Greater
+        } else {
+            .Equal
+        }
+    }
     out
 }
 
@@ -142,7 +158,7 @@ priv fn draw_disk_hero_chart(s: Model, mut v: ui.View<Msg>, t: hero.theme.Theme)
 pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let src = if s.disk_tab_mode == .Apps { s.snapshot.apps.view_of() } else { s.snapshot.procs.view_of() }
-    let items = filter_disk_procs(src, s)
+    let indices = s.cached_disk_idx.view_of()
 
     let total_r = 0.0
     let total_w = 0.0
@@ -225,7 +241,7 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
             if wide_tb {
                 v.row("dt_tb", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     tip_text_label(s, mut v, "dt_t", "Per-process disk usage", .TabDisk, t, true)
-                    hero.text(mut v, "dt_cnt", "${items.len()} of ${src.len()}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                    hero.text(mut v, "dt_cnt", "${indices.len()} of ${src.len()}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                     hero.tabs(mut v, "dt_mode", mode_items, mode_idx, t, hero.Tabs { size: .Sm }) { nav => .SetDiskMode { nav } }
                     hero.toggle_button(mut v, "dt_act", "Active only", s.disk_active_only, t, hero.Button { size: .Sm }, .ToggleDiskActiveOnly)
                     hero.hover_target(mut v, s.active_tip == .Some(.DiskActiveOnly)) { e => .HoverTip { tip: .DiskActiveOnly, event: e } }
@@ -238,7 +254,7 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
                 v.col("dt_tb_sm", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
                     v.row("r1", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                         tip_text_label(s, mut v, "dt_t", "Disk by process", .TabDisk, t, true)
-                        hero.text(mut v, "dt_cnt", "${items.len()} of ${src.len()}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
+                        hero.text(mut v, "dt_cnt", "${indices.len()} of ${src.len()}", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                         v.spacer("sp", .Fill, .Hug)
                         draw_origin_selector_trigger(s, mut v, t)
                         draw_columns_selector_trigger(s, mut v, .Disk, t)
@@ -282,7 +298,7 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
                     v.spacer("h_act", .Fill, .Hug)
                 }
 
-                draw_virtual_disk_rows(s, mut v, items.view_of(), cols.view_of(), tracks.view_of(), list_h, max_r, max_w, t)
+                draw_virtual_disk_rows(s, mut v, src, indices, cols.view_of(), tracks.view_of(), list_h, max_r, max_w, t)
             }
 
             hero.text(
@@ -299,7 +315,8 @@ pub fn draw_disk_tab_view(s: Model, mut v: ui.View<Msg>) {
 priv fn draw_virtual_disk_rows(
     s: Model,
     mut v: ui.View<Msg>,
-    items: [ProcEntry],
+    src: [ProcEntry],
+    indices: [u64],
     cols: [str],
     tracks: [ui.GridTrack],
     list_h: f32,
@@ -307,7 +324,7 @@ priv fn draw_virtual_disk_rows(
     max_w: f64,
     t: hero.theme.Theme,
 ) {
-    let total = items.len()
+    let total = indices.len()
     if total == 0 {
         draw_empty_procs(s, mut v, t)
         return
@@ -322,7 +339,7 @@ priv fn draw_virtual_disk_rows(
     v.stack("disk_vp", ui.Box { w: .Fill, h: .Fixed(list_h) }) { mut v =>
         v.list("disk_list", ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(list_st) }, at) { mut v =>
             for i in at.first..at.end {
-                let p = items[i]
+                let p = src[indices[i]]
                 let selected = s.selected_pid == p.pid
                 let st = row_surface_style(t, selected)
                 let count_tag = if s.disk_tab_mode == .Apps && p.proc_count > 1 { " (${p.proc_count})" } else { "" }

@@ -22,6 +22,49 @@ impl ui.App<Msg> for Model {
     }
 }
 
+@target(os = "linux", os = "macos")
+priv extern service StartupEnvSys {
+    fn setenv(name: std.ffi.CStr, value: std.ffi.CStr, overwrite: i32) -> i32 = "setenv"
+}
+
+/// Prefer the active integrated GPU before Vulkan/wgpu initializes so hybrid laptops
+/// never wake a suspended discrete GPU when opening OmaTop. Respects all user overrides.
+priv fn apply_igpu_first_env_hints() needs { std.sys.Env, std.sys.Fs, StartupEnvSys } {
+    if std.sys.Env.var_non_empty("WGPU_POWER_PREFERENCE").is_none() {
+        let _ = StartupEnvSys.setenv(c"WGPU_POWER_PREFERENCE", c"low", 0)
+    }
+    if std.sys.Env.var_non_empty("DRI_PRIME").is_none() {
+        let _ = StartupEnvSys.setenv(c"DRI_PRIME", c"0", 0)
+    }
+    let need_vk_sel = std.sys.Env.var_non_empty("MESA_VK_DEVICE_SELECT").is_none()
+    let need_vk_icd = std.sys.Env.var_non_empty("VK_DRIVER_FILES").is_none()
+        && std.sys.Env.var_non_empty("VK_ICD_FILENAMES").is_none()
+    if need_vk_sel || need_vk_icd {
+        let cards = probe_drm_cards()
+        if need_vk_sel {
+            if select_preferred_igpu_pci(cards.view_of()) is .Some(pci_sel) {
+                provide { std.mem.Arena } {
+                    let c_val = try std.ffi.CStr.from_str(pci_sel)
+                    if c_val is .Ok(cv) {
+                        let _ = StartupEnvSys.setenv(c"MESA_VK_DEVICE_SELECT", cv, 0)
+                    }
+                }
+            }
+        }
+        if need_vk_icd {
+            let icds = list_vulkan_icd_files()
+            if select_igpu_vk_icd_files(cards.view_of(), icds.view_of()) is .Some(driver_files) {
+                provide { std.mem.Arena } {
+                    let c_val = try std.ffi.CStr.from_str(driver_files)
+                    if c_val is .Ok(cv) {
+                        let _ = StartupEnvSys.setenv(c"VK_DRIVER_FILES", cv, 0)
+                    }
+                }
+            }
+        }
+    }
+}
+
 priv fn copy_to_wayland_clipboard(text: str) -> ControlResult needs { std.sys.Process } {
     let cmd = std.sys.command("wl-copy")
     cmd.args = ["--", text.clone()]
@@ -92,7 +135,10 @@ priv fn drain_host_work(mut s: Model, mut collector: TelemetryCollector) -> bool
 
     if s.needs_poll {
         s.needs_poll = false
-        let snap = collector.sample()
+        let force_upower = s.needs_upower_refresh
+        s.needs_upower_refresh = false
+        let scope = compute_poll_scope(s.main_view, s.overlay, force_upower)
+        let snap = collector.sample(scope)
         apply_snapshot(mut s, move snap)
         // Re-check Omarchy theme file on each poll if in Auto mode
         if s.theme_choice == .OmarchySync {
@@ -133,7 +179,8 @@ priv fn sync_window_cursor(mut r: ui.app.Runner<ui.app.Main, Msg>, t: hero.theme
 /// Launch the native OmaTop desktop window on Linux/Omarchy.
 /// Pass `--demo` to preview all sensors, fans, battery telemetry, and process views with sample data.
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost } {
+    provide { std.sys.Host, ui.WindowHost, StartupEnvSys } {
+        apply_igpu_first_env_hints()
         let args = std.os.args()
         let demo = for a in args {
             if a == "--demo" { break true }
@@ -143,7 +190,7 @@ pub fn main() -> u8 {
             Model.new_demo()
         } else {
             let cfg = load_app_config()
-            let first_snap = collector.sample()
+            let first_snap = collector.sample(PollScope { include_net_sockets: false, force_upower_refresh: false })
             let resolved = load_theme(cfg.theme)
             let m = Model.from_snapshot(move first_snap, move resolved, true)
             apply_loaded_config(mut m, move cfg)

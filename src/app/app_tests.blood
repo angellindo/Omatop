@@ -728,3 +728,56 @@ test "HU-3.3 native UI harness renders Services tab, Startup Apps, ServiceDrawer
     assert(h_tiled.find("root/shell/topbar_wrap/topbar/tb_center/main_nav").is_some())
     assert(h_tiled.find("root/shell/services_full/services_tab_scroll/svc_tbl_card").is_some())
 }
+
+test "HU-4.1 lazy polling scope skips ss off Network/ProcDrawer and triggers immediate refresh on entry" {
+    assert(!compute_poll_scope(.Summary, .None, false).include_net_sockets)
+    assert(!compute_poll_scope(.Processes, .None, false).include_net_sockets)
+    assert(!compute_poll_scope(.Disk, .None, false).include_net_sockets)
+    assert(!compute_poll_scope(.Services, .None, false).include_net_sockets)
+    assert(compute_poll_scope(.Network, .None, false).include_net_sockets)
+    assert(compute_poll_scope(.Summary, .ProcDrawer, false).include_net_sockets)
+    assert(compute_poll_scope(.Processes, .ProcDrawer, false).include_net_sockets)
+
+    let bat_scope = compute_poll_scope(.Summary, .BatteryDrawer, true)
+    assert(!bat_scope.include_net_sockets)
+    assert(bat_scope.force_upower_refresh)
+
+    let cmds = ui.Cmds.new<Msg>()
+    let host_m = Model.from_snapshot(sample_demo_snapshot(), resolve_builtin_theme(.TokyoNight), true)
+    assert(!host_m.needs_poll)
+    assert(!host_m.needs_upower_refresh)
+
+    // Switching to Processes or Disk does NOT force an out-of-band poll
+    update_model(mut host_m, .JumpToProcesses, mut cmds)
+    assert(!host_m.needs_poll)
+    update_model(mut host_m, .JumpToDisk, mut cmds)
+    assert(!host_m.needs_poll)
+
+    // Switching to Network triggers immediate poll so ss sockets appear right away
+    update_model(mut host_m, .JumpToNetwork, mut cmds)
+    assert(host_m.main_view == .Network)
+    assert(host_m.needs_poll)
+    host_m.needs_poll = false
+
+    // Selecting Network via Topbar tabs from Summary also triggers immediate poll
+    update_model(mut host_m, .SelectMainView { nav: hero.Navigation { index: 0, target: ui.Id.none(), from_key: false }, is_split: false }, mut cmds)
+    assert(host_m.main_view == .Summary)
+    assert(!host_m.needs_poll)
+    update_model(mut host_m, .SelectMainView { nav: hero.Navigation { index: 3, target: ui.Id.none(), from_key: false }, is_split: false }, mut cmds)
+    assert(host_m.main_view == .Network)
+    assert(host_m.needs_poll)
+    host_m.needs_poll = false
+
+    // Opening ProcDrawer from Summary triggers immediate poll for fresh sockets
+    update_model(mut host_m, .SelectMainView { nav: hero.Navigation { index: 0, target: ui.Id.none(), from_key: false }, is_split: false }, mut cmds)
+    update_model(mut host_m, .InspectPid { pid: 4120 }, mut cmds)
+    assert(host_m.overlay == .ProcDrawer)
+    assert(host_m.needs_poll)
+    host_m.needs_poll = false
+
+    // Opening BatteryDrawer triggers immediate upower refresh once
+    update_model(mut host_m, .OpenOverlay { kind: .BatteryDrawer, owner: ui.Id.none() }, mut cmds)
+    assert(host_m.overlay == .BatteryDrawer)
+    assert(host_m.needs_upower_refresh)
+    assert(host_m.needs_poll)
+}

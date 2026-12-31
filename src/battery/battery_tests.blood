@@ -75,3 +75,16 @@ test "top energy consumers ranking estimates proportional watts and falls back t
     let empty_only: Vec<ProcEntry> = [pair[2].clone(), pair[3].clone()]
     assert(rank_top_energy_consumers(empty_only.view_of(), .Some(10.0), 5).is_empty())
 }
+
+test "HU-4.1 upower cache policy refreshes on startup, every 8 ticks, or when forced" {
+    assert(should_refresh_upower(0, false))
+    assert(!should_refresh_upower(1, false))
+    assert(!should_refresh_upower(2, false))
+    assert(!should_refresh_upower(7, false))
+    assert(should_refresh_upower(8, false))
+    assert(!should_refresh_upower(9, false))
+    assert(should_refresh_upower(16, false))
+    // Forced refresh (e.g. opening BatteryDrawer) always refreshes immediately
+    assert(should_refresh_upower(3, true))
+    assert(should_refresh_upower(7, true))
+}

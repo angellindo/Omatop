@@ -68,6 +68,168 @@ pub struct HardwareTracker {
     pub df_polls: u64 = 0
 }
 
+pub struct DrmCardProbe {
+    pub card_id: str
+    pub vendor: str
+    pub device: str
+    pub boot_vga: bool = false
+    pub runtime_status: str = "active"
+}
+
+/// Normalize a Linux sysfs PCI hex ID (`"0x8086"` -> `"8086"`) for `MESA_VK_DEVICE_SELECT`.
+pub fn normalize_pci_hex(raw: str) -> str {
+    let t = raw.trim().lower()
+    if t.starts_with("0x") && t.len() > 2 {
+        t[2..t.len()].clone()
+    } else {
+        t
+    }
+}
+
+priv fn card_pci_select(c: DrmCardProbe) -> Option<str> {
+    let v = normalize_pci_hex(c.vendor)
+    let d = normalize_pci_hex(c.device)
+    if v.is_empty() || d.is_empty() { return .None }
+    .Some("$v:$d!")
+}
+
+/// Pure iGPU-first selector for hybrid dual-GPU Linux laptops.
+/// Returns `.Some("<vendor>:<device>!")` for `MESA_VK_DEVICE_SELECT` only when >= 2 DRM cards exist
+/// and an active integrated/boot GPU can be identified unambiguously so Vulkan never wakes a suspended dGPU.
+pub fn select_preferred_igpu_pci(cards: [DrmCardProbe]) -> Option<str> {
+    if cards.len() < 2 { return .None }
+
+    let has_suspended = false
+    let has_nvidia = false
+    for c in cards {
+        if c.runtime_status == "suspended" { has_suspended = true }
+        if normalize_pci_hex(c.vendor) == "10de" { has_nvidia = true }
+    }
+
+    // 1. Active boot_vga Intel (8086) or AMD (1002) iGPU
+    for c in cards {
+        if c.runtime_status == "suspended" || !c.boot_vga { continue }
+        let v = normalize_pci_hex(c.vendor)
+        if v == "8086" || v == "1002" {
+            if card_pci_select(c) is .Some(sel) { return .Some(sel) }
+        }
+    }
+    // 2. Any active boot_vga card
+    for c in cards {
+        if c.runtime_status == "suspended" || !c.boot_vga { continue }
+        if card_pci_select(c) is .Some(sel) { return .Some(sel) }
+    }
+    // 3. Active Intel GPU (always integrated on hybrid Intel+AMD / Intel+NVIDIA laptops)
+    for c in cards {
+        if c.runtime_status == "suspended" { continue }
+        if normalize_pci_hex(c.vendor) == "8086" {
+            if card_pci_select(c) is .Some(sel) { return .Some(sel) }
+        }
+    }
+    // 4. Active AMD iGPU paired with an NVIDIA or suspended dGPU
+    if has_nvidia || has_suspended {
+        for c in cards {
+            if c.runtime_status == "suspended" { continue }
+            if normalize_pci_hex(c.vendor) == "1002" {
+                if card_pci_select(c) is .Some(sel) { return .Some(sel) }
+            }
+        }
+    }
+    // 5. Fallback: if at least one dGPU is suspended, pick the first active GPU
+    if has_suspended {
+        for c in cards {
+            if c.runtime_status == "suspended" { continue }
+            if card_pci_select(c) is .Some(sel) { return .Some(sel) }
+        }
+    }
+    .None
+}
+
+/// Pure helper: when a hybrid laptop has an active iGPU and a different-vendor dGPU
+/// (e.g. Intel iGPU + AMD/NVIDIA dGPU, or AMD iGPU + NVIDIA dGPU), build a colon-separated
+/// `VK_DRIVER_FILES` list restricted to the iGPU vendor's ICD JSONs so the Vulkan loader
+/// never loads the discrete GPU's ICD or wakes a suspended dGPU during device enumeration.
+pub fn select_igpu_vk_icd_files(cards: [DrmCardProbe], icd_files: [str]) -> Option<str> {
+    let sel = match select_preferred_igpu_pci(cards) {
+        .Some(s) => s
+        .None => return .None
+    }
+    let colon = try sel.find(":")
+    let .Ok(cp) = colon else { return .None }
+    let igpu_vendor = sel[0..cp].clone()
+    if igpu_vendor != "8086" && igpu_vendor != "1002" { return .None }
+
+    // Only filter ICDs by vendor when a different-vendor dGPU is present.
+    let has_other_vendor = for c in cards {
+        let v = normalize_pci_hex(c.vendor)
+        if !v.is_empty() && v != igpu_vendor { break true }
+    } else { false }
+    if !has_other_vendor { return .None }
+
+    let matched: Vec<str> = []
+    for path in icd_files {
+        let low = path.lower()
+        if !low.ends_with(".json") { continue }
+        let keep = if igpu_vendor == "8086" {
+            low.contains("intel")
+        } else {
+            low.contains("radeon") || low.contains("amd")
+        }
+        if keep { matched.push(path.clone()) }
+    }
+    if matched.is_empty() { return .None }
+
+    let joined = matched[0].clone()
+    for i in 1..matched.len() {
+        joined = "$joined:${matched[i]}"
+    }
+    .Some(move joined)
+}
+
+/// List available system Vulkan ICD manifest paths under `/usr/share/vulkan/icd.d`.
+pub fn list_vulkan_icd_files() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let entries = match try std.sys.Fs.list("/usr/share/vulkan/icd.d") {
+        .Ok(e) => e
+        .Err(_) => return out
+    }
+    for entry in entries {
+        if entry.name.ends_with(".json") {
+            out.push("/usr/share/vulkan/icd.d/${entry.name}")
+        }
+    }
+    out
+}
+
+/// Strictly passive DRM card discovery run before Vulkan initialization.
+/// Reads only PCI cache + power/runtime_status files so suspended discrete GPUs never wake.
+pub fn probe_drm_cards() -> Vec<DrmCardProbe> needs { std.sys.Fs } {
+    let out: Vec<DrmCardProbe> = []
+    let entries = match try std.sys.Fs.list("/sys/class/drm") {
+        .Ok(e) => e
+        .Err(_) => return out
+    }
+    for entry in entries {
+        let name = entry.name
+        if !name.starts_with("card") || name.contains("-") { continue }
+        let dev = "/sys/class/drm/$name/device"
+        let dev_exists = std.sys.Fs.exists(dev) ?? false
+        if !dev_exists { continue }
+        let rt_status = read_file_trimmed("$dev/power/runtime_status") ?? "active"
+        let vendor = read_file_trimmed("$dev/vendor") ?? ""
+        let device = read_file_trimmed("$dev/device") ?? ""
+        let boot_vga = (read_file_trimmed("$dev/boot_vga") ?? "0") == "1"
+        out.push(DrmCardProbe {
+            card_id: name.clone()
+            vendor
+            device
+            boot_vga
+            runtime_status: rt_status
+        })
+    }
+    out
+}
+
 /// Laptop-safe GPU discovery: never wakes suspended discrete GPUs.
 pub fn collect_gpus() -> Vec<GpuInfo> needs { std.sys.Fs } {
     let out: Vec<GpuInfo> = []

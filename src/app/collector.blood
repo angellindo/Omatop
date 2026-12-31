@@ -54,12 +54,27 @@ pub fn parse_self_pid_from_stat(stat_text: str) -> Option<u64> {
     }
 }
 
+@derive(Copy, Eq, Show)
+pub struct PollScope {
+    pub include_net_sockets: bool = false
+    pub force_upower_refresh: bool = false
+}
+
+/// Pure lazy-polling scope: runs `ss` only while viewing `Network` or inspecting `ProcDrawer`,
+/// and forces an immediate `upower -d` refresh only when explicitly requested (opening `BatteryDrawer`).
+pub fn compute_poll_scope(main_view: MainView, overlay: OverlayKind, force_upower: bool) -> PollScope {
+    PollScope {
+        include_net_sockets: main_view == .Network || overlay == .ProcDrawer
+        force_upower_refresh: force_upower
+    }
+}
+
 pub fn TelemetryCollector.new() -> TelemetryCollector {
     TelemetryCollector {}
 }
 
 /// Collect a complete live Linux snapshot across every hardware and process slice.
-pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn TelemetryCollector.sample(mut tc: TelemetryCollector, scope: PollScope) -> SystemSnapshot needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let sample_start_ns = std.perf.now_ns()
     let uptime_raw = read_file_trimmed("/proc/uptime")
     let fallback_ms = sample_start_ns / 1000000
@@ -98,7 +113,7 @@ pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot n
     let disks = collect_disks(mut tc.hw, dt_sec)
     let mounts = collect_mounts(tc.hw)
     let nets = collect_nets(mut tc.hw, dt_sec)
-    let power = collect_power_snapshot(mut tc.power, dt_sec, hwmon_powers.view_of())
+    let power = collect_power_snapshot(mut tc.power, dt_sec, hwmon_powers.view_of(), scope.force_upower_refresh)
 
     for t in temps {
         let low = t.name
@@ -113,7 +128,13 @@ pub fn TelemetryCollector.sample(mut tc: TelemetryCollector) -> SystemSnapshot n
         }
     }
 
-    let (procs, net_conns, ss_available) = collect_procs_snapshot(mut tc.procs, total_jiffies, cpu.core_count, dt_sec)
+    let (procs, net_conns, ss_available) = collect_procs_snapshot(
+        mut tc.procs,
+        total_jiffies,
+        cpu.core_count,
+        dt_sec,
+        scope.include_net_sockets,
+    )
     sort_procs_by_usage(mut procs)
     let apps = group_processes_by_app(procs.view_of())
     sort_procs_by_usage(mut apps)

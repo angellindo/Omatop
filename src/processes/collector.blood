@@ -889,6 +889,7 @@ pub fn collect_procs_snapshot(
     total_jiffies: u64,
     core_count: u64,
     dt_sec: f64,
+    include_net_sockets: bool,
 ) -> (Vec<ProcEntry>, Vec<NetConnEntry>, bool) needs { std.sys.Fs, std.sys.Process } {
     load_uid_map(mut tr)
     load_hosts_map(mut tr)
@@ -897,12 +898,20 @@ pub fn collect_procs_snapshot(
         .Ok(e) => e
         .Err(_) => return (out, [], false)
     }
-    let (raw_sockets, ss_available) = collect_proc_sockets()
-    let (net_by_pid, next_sock_rx, next_sock_tx) = aggregate_sockets_by_pid(
-        raw_sockets.view_of(),
-        tr.prev_sock_rx,
-        tr.prev_sock_tx,
-    )
+    let (raw_sockets, ss_available): (Vec<ParsedSocket>, bool) = if include_net_sockets {
+        collect_proc_sockets()
+    } else {
+        ([], true)
+    }
+    let (net_by_pid, next_sock_rx, next_sock_tx): (Map<u64, PidNetAgg>, Map<str, u64>, Map<str, u64>) = if include_net_sockets {
+        aggregate_sockets_by_pid(
+            raw_sockets.view_of(),
+            tr.prev_sock_rx,
+            tr.prev_sock_tx,
+        )
+    } else {
+        (Map.new(), Map.new(), Map.new())
+    }
     let djiffies = if total_jiffies > tr.prev_total_jiffies { total_jiffies - tr.prev_total_jiffies } else { 0 }
 
     let next_ticks: Map<u64, u64> = Map.new()
@@ -1030,7 +1039,8 @@ pub fn collect_procs_snapshot(
             0.0
         }
 
-        // Per-process Network telemetry (monotonic session total + per-socket rate deltas)
+        // Per-process Network telemetry (monotonic session total + per-socket rate deltas).
+        // Skipped completely when `include_net_sockets == false` so `ss` never forks off Network/ProcDrawer.
         let net_readable = false
         let net_rx_mbs = 0.0
         let net_tx_mbs = 0.0
@@ -1039,31 +1049,33 @@ pub fn collect_procs_snapshot(
         let net_listen_conns: u64 = 0
         let net_proto = ""
         let net_sockets: Vec<ProcSocket> = []
-        let prev_cum: u64 = if same_proc { tr.cum_net_bytes.lookup(pid) ?? 0 } else { 0 }
-        let agg_opt: Option<PidNetAgg> = try net_by_pid.get(pid)
-        if agg_opt is .Some(agg) {
-            net_conns = agg.active_conns
-            net_listen_conns = agg.listen_conns
-            net_proto = agg.proto_hint.clone()
-            net_sockets = agg.sockets.clone()
-            if agg.has_bytes {
-                net_readable = true
-                let new_cum = prev_cum + agg.init_bytes + agg.delta_rx_b + agg.delta_tx_b
-                let _ = next_cum_net.insert(pid, new_cum)
-                net_total_mb = new_cum.to_f64() / 1048576.0
-                if dt_sec > 0.05 {
-                    net_rx_mbs = agg.delta_rx_b.to_f64() / (1048576.0 * dt_sec)
-                    net_tx_mbs = agg.delta_tx_b.to_f64() / (1048576.0 * dt_sec)
+        if include_net_sockets {
+            let prev_cum: u64 = if same_proc { tr.cum_net_bytes.lookup(pid) ?? 0 } else { 0 }
+            let agg_opt: Option<PidNetAgg> = try net_by_pid.get(pid)
+            if agg_opt is .Some(agg) {
+                net_conns = agg.active_conns
+                net_listen_conns = agg.listen_conns
+                net_proto = agg.proto_hint.clone()
+                net_sockets = agg.sockets.clone()
+                if agg.has_bytes {
+                    net_readable = true
+                    let new_cum = prev_cum + agg.init_bytes + agg.delta_rx_b + agg.delta_tx_b
+                    let _ = next_cum_net.insert(pid, new_cum)
+                    net_total_mb = new_cum.to_f64() / 1048576.0
+                    if dt_sec > 0.05 {
+                        net_rx_mbs = agg.delta_rx_b.to_f64() / (1048576.0 * dt_sec)
+                        net_tx_mbs = agg.delta_tx_b.to_f64() / (1048576.0 * dt_sec)
+                    }
+                } else if prev_cum > 0 {
+                    net_readable = true
+                    let _ = next_cum_net.insert(pid, prev_cum)
+                    net_total_mb = prev_cum.to_f64() / 1048576.0
                 }
             } else if prev_cum > 0 {
                 net_readable = true
                 let _ = next_cum_net.insert(pid, prev_cum)
                 net_total_mb = prev_cum.to_f64() / 1048576.0
             }
-        } else if prev_cum > 0 {
-            net_readable = true
-            let _ = next_cum_net.insert(pid, prev_cum)
-            net_total_mb = prev_cum.to_f64() / 1048576.0
         }
 
         out.push(ProcEntry {
@@ -1078,14 +1090,18 @@ pub fn collect_procs_snapshot(
         })
     }
 
-    let conns = build_net_conn_entries(
-        raw_sockets.view_of(),
-        out.view_of(),
-        tr.prev_sock_rx,
-        tr.prev_sock_tx,
-        tr.hosts_cache,
-        dt_sec,
-    )
+    let conns: Vec<NetConnEntry> = if include_net_sockets {
+        build_net_conn_entries(
+            raw_sockets.view_of(),
+            out.view_of(),
+            tr.prev_sock_rx,
+            tr.prev_sock_tx,
+            tr.hosts_cache,
+            dt_sec,
+        )
+    } else {
+        []
+    }
 
     tr.prev_ticks = move next_ticks
     tr.prev_start_time = move next_start

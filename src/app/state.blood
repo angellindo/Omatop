@@ -256,6 +256,7 @@ pub struct Model {
     pub notice_seq: u64 = 0
 
     pub needs_poll: bool = false
+    pub needs_upower_refresh: bool = false
     pub needs_theme_reload: bool = false
     pub pending_effects: Vec<PendingHostEffect> = []
     pub host_mode: bool = false
@@ -832,7 +833,15 @@ priv fn enqueue_save_config(mut s: Model) {
 priv fn open_overlay(mut s: Model, kind: OverlayKind, owner: ui.Id, mut cmds: ui.Cmds<Msg>) {
     s.overlay = kind
     s.active_tip = .None
-    if kind == .ProcDrawer && s.selected_pid > 0 { update_proc_spark(mut s, s.selected_pid) }
+    if kind == .ProcDrawer {
+        if s.selected_pid > 0 { update_proc_spark(mut s, s.selected_pid) }
+        if s.host_mode && s.main_view != .Network {
+            s.needs_poll = true
+        }
+    } else if kind == .BatteryDrawer && s.host_mode {
+        s.needs_upower_refresh = true
+        s.needs_poll = true
+    }
     let root = ui.key("root")
     let target = match kind {
         .BatteryDrawer => root.child("bat_drawer").child("place").child("panel").child("title").child("close").child("action")
@@ -910,10 +919,14 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .SelectMainView { nav, is_split } => {
+            let prev_view = s.main_view
             s.main_view = if is_split {
                 match nav.index { 1 => .Disk, 2 => .Network, 3 => .Services, _ => .Summary }
             } else {
                 match nav.index { 1 => .Processes, 2 => .Disk, 3 => .Network, 4 => .Services, _ => .Summary }
+            }
+            if s.main_view == .Network && prev_view != .Network && s.host_mode {
+                s.needs_poll = true
             }
             if s.main_view == .Services {
                 s.services_scroll = 0.0
@@ -929,8 +942,12 @@ pub fn update_model(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.disk_scroll = 0.0
         }
         .JumpToNetwork => {
+            let prev_view = s.main_view
             s.main_view = .Network
             s.net_scroll = 0.0
+            if prev_view != .Network && s.host_mode {
+                s.needs_poll = true
+            }
         }
         .JumpToServices => {
             s.main_view = .Services

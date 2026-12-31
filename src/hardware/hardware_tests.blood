@@ -72,3 +72,75 @@ T3-Code.AppImage fuse.T3-Code.AppImage 261120 261120 0 100% /tmp/.mount_T3-CodAN
     assert(mounts[2].mountpoint == "/run/media/angel/My Backup Drive")
     assert(mounts[2].fs_type == "ext4")
 }
+
+test "HU-4.2 select_preferred_igpu_pci selects active iGPU on hybrid laptops and stays hands-off on single GPU" {
+    assert(normalize_pci_hex("0x8086") == "8086")
+    assert(normalize_pci_hex("  0X10DE\n") == "10de")
+    assert(normalize_pci_hex("591b") == "591b")
+    assert(normalize_pci_hex("") == "")
+
+    // Single GPU host -> never forces MESA_VK_DEVICE_SELECT
+    let single: Vec<DrmCardProbe> = [
+        DrmCardProbe { card_id: "card0", vendor: "0x1002", device: "0x15bf", boot_vga: true, runtime_status: "active" }
+    ]
+    assert(select_preferred_igpu_pci(single.view_of()).is_none())
+
+    // Hybrid Intel iGPU (boot_vga=1, active) + AMD dGPU (suspended)
+    let intel_amd: Vec<DrmCardProbe> = [
+        DrmCardProbe { card_id: "card0", vendor: "0x1002", device: "0x67ef", boot_vga: false, runtime_status: "suspended" },
+        DrmCardProbe { card_id: "card1", vendor: "0x8086", device: "0x591b", boot_vga: true, runtime_status: "active" }
+    ]
+    assert(select_preferred_igpu_pci(intel_amd.view_of()) == .Some("8086:591b!"))
+
+    // Hybrid AMD iGPU (boot_vga=1, active) + NVIDIA dGPU (suspended)
+    let amd_nv_susp: Vec<DrmCardProbe> = [
+        DrmCardProbe { card_id: "card0", vendor: "0x10de", device: "0x28a0", boot_vga: false, runtime_status: "suspended" },
+        DrmCardProbe { card_id: "card1", vendor: "0x1002", device: "0x15bf", boot_vga: true, runtime_status: "active" }
+    ]
+    assert(select_preferred_igpu_pci(amd_nv_susp.view_of()) == .Some("1002:15bf!"))
+
+    // Hybrid AMD iGPU (no boot_vga) + NVIDIA dGPU (both active)
+    let amd_nv_active: Vec<DrmCardProbe> = [
+        DrmCardProbe { card_id: "card0", vendor: "0x10de", device: "0x28a0", boot_vga: false, runtime_status: "active" },
+        DrmCardProbe { card_id: "card1", vendor: "0x1002", device: "0x15bf", boot_vga: false, runtime_status: "active" }
+    ]
+    assert(select_preferred_igpu_pci(amd_nv_active.view_of()) == .Some("1002:15bf!"))
+
+    // Hybrid Intel iGPU (no boot_vga) + NVIDIA dGPU (both active)
+    let intel_nv_active: Vec<DrmCardProbe> = [
+        DrmCardProbe { card_id: "card0", vendor: "0x10de", device: "0x25a0", boot_vga: false, runtime_status: "active" },
+        DrmCardProbe { card_id: "card1", vendor: "0x8086", device: "0xa7a0", boot_vga: false, runtime_status: "active" }
+    ]
+    assert(select_preferred_igpu_pci(intel_nv_active.view_of()) == .Some("8086:a7a0!"))
+
+    // Ambiguous dual active NVIDIA desktop cards with no boot_vga -> hands-off (.None)
+    let dual_nv: Vec<DrmCardProbe> = [
+        DrmCardProbe { card_id: "card0", vendor: "0x10de", device: "0x2684", boot_vga: false, runtime_status: "active" },
+        DrmCardProbe { card_id: "card1", vendor: "0x10de", device: "0x2684", boot_vga: false, runtime_status: "active" }
+    ]
+    assert(select_preferred_igpu_pci(dual_nv.view_of()).is_none())
+
+    // VK_DRIVER_FILES filtering skips dGPU ICDs on cross-vendor hybrid laptops
+    let icds: Vec<str> = [
+        "/usr/share/vulkan/icd.d/intel_icd.json",
+        "/usr/share/vulkan/icd.d/intel_hasvk_icd.json",
+        "/usr/share/vulkan/icd.d/radeon_icd.json",
+        "/usr/share/vulkan/icd.d/nvidia_icd.json"
+    ]
+    assert(
+        select_igpu_vk_icd_files(intel_amd.view_of(), icds.view_of())
+            == .Some("/usr/share/vulkan/icd.d/intel_icd.json:/usr/share/vulkan/icd.d/intel_hasvk_icd.json")
+    )
+    assert(
+        select_igpu_vk_icd_files(amd_nv_susp.view_of(), icds.view_of())
+            == .Some("/usr/share/vulkan/icd.d/radeon_icd.json")
+    )
+    // Same-vendor dual AMD GPUs do NOT filter VK_DRIVER_FILES (rely on MESA_VK_DEVICE_SELECT instead)
+    let dual_amd: Vec<DrmCardProbe> = [
+        DrmCardProbe { card_id: "card0", vendor: "0x1002", device: "0x744c", boot_vga: false, runtime_status: "suspended" },
+        DrmCardProbe { card_id: "card1", vendor: "0x1002", device: "0x15bf", boot_vga: true, runtime_status: "active" }
+    ]
+    assert(select_preferred_igpu_pci(dual_amd.view_of()) == .Some("1002:15bf!"))
+    assert(select_igpu_vk_icd_files(dual_amd.view_of(), icds.view_of()).is_none())
+    assert(select_igpu_vk_icd_files(single.view_of(), icds.view_of()).is_none())
+}

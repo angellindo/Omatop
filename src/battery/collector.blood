@@ -51,6 +51,14 @@ pub struct PowerSnapshot {
 
 pub struct PowerTracker {
     pub prev_rapl_uj: Map<str, u64> = Map.new()
+    pub upower_cache: Vec<PowerSourceInfo> = []
+    pub upower_polls: u64 = 0
+}
+
+/// Pure cache policy for `upower -d`: runs on startup (poll 0), every 8 polls (~16s at 2s refresh),
+/// or immediately when `force_refresh` is set (e.g. opening the Battery & Power drawer).
+pub fn should_refresh_upower(upower_polls: u64, force_refresh: bool) -> bool {
+    force_refresh || upower_polls == 0 || (upower_polls % 8) == 0
 }
 
 priv fn push_upower_device(
@@ -113,6 +121,7 @@ pub fn collect_power_snapshot(
     mut tr: PowerTracker,
     dt_sec: f64,
     hwmon_powers: [PowerDomain],
+    force_upower_refresh: bool,
 ) -> PowerSnapshot needs { std.sys.Fs, std.sys.Process } {
     let snap = PowerSnapshot {}
     snap.platform_profile = read_file_trimmed("/sys/firmware/acpi/platform_profile")
@@ -299,19 +308,22 @@ pub fn collect_power_snapshot(
         snap.domains.push(hp.clone())
     }
 
-    let cmd = std.sys.command("upower")
-    cmd.args = ["-d"]
-    cmd.timeout_ns = 1500000000
-    let up_res: Option<std.sys.Output> = try std.sys.Process.run(cmd)
-    if up_res is .Some(out) {
-        let up_devs = parse_upower_devices(out.stdout)
-        for d in up_devs {
-            let exists = for s in snap.sources {
-                if s.name == d.name { break true }
-            } else { false }
-            if !exists {
-                snap.sources.push(d.clone())
-            }
+    if should_refresh_upower(tr.upower_polls, force_upower_refresh) {
+        let cmd = std.sys.command("upower")
+        cmd.args = ["-d"]
+        cmd.timeout_ns = 1500000000
+        let up_res: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+        if up_res is .Some(out) {
+            tr.upower_cache = parse_upower_devices(out.stdout)
+        }
+    }
+    tr.upower_polls += 1
+    for d in tr.upower_cache {
+        let exists = for s in snap.sources {
+            if s.name == d.name { break true }
+        } else { false }
+        if !exists {
+            snap.sources.push(d.clone())
         }
     }
 

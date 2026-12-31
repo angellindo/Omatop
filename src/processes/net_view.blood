@@ -225,6 +225,7 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
                     draw_origin_selector_trigger(s, mut v, t)
                     draw_columns_selector_trigger(s, mut v, active_tid, t)
                     hero.search_field(mut v, "nt_search", search_ph, s.search_query, t, hero.Input { width: .Fixed(176.0), size: .Sm }) { move q => .SearchProc { query: move q } }
+                    bind_search_shortcuts(s, mut v, "nt_search")
                 }
             } else {
                 v.col("nt_tb_sm", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
@@ -235,6 +236,7 @@ pub fn draw_network_tab_view(s: Model, mut v: ui.View<Msg>) {
                         draw_origin_selector_trigger(s, mut v, t)
                         draw_columns_selector_trigger(s, mut v, active_tid, t)
                         hero.search_field(mut v, "nt_search", "Filter...", s.search_query, t, hero.Input { width: .Fixed(148.0), size: .Sm }) { move q => .SearchProc { query: move q } }
+                        bind_search_shortcuts(s, mut v, "nt_search")
                     }
                     v.row("r2", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                         hero.tabs(mut v, "nt_mode", mode_items, mode_idx, t, hero.Tabs { size: .Sm }) { nav => .SetNetMode { nav } }

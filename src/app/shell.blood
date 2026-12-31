@@ -220,6 +220,28 @@ priv fn draw_statusbar(s: Model, mut v: ui.View<Msg>) {
 
         v.spacer("sb_gap", .Fill, .Hug)
         draw_self_monitor_status(s, mut v)
+        let kbd_open = s.overlay == .ShortcutsModal
+        let kbd_owner = v.scope_id().child("shortcuts_btn")
+        let kbd_st = ui.Style {
+            font: ui.Font { size_pt: t.font_xs, face: ui.FACE_TABULAR_MONO, explicit_face: true }
+            color: .Some(hero.ink(if kbd_open { t.accent } else { t.muted }))
+            hover_color: .Some(hero.ink(if kbd_open { t.accent } else { t.foreground }))
+            pressed_color: .Some(hero.ink(t.foreground))
+            bg: .Some(if kbd_open { hero.ink(rgba_with_alpha(t.accent, 0.14)) } else { ui.Color.clear() })
+            hover_bg: .Some(hero.ink(if kbd_open { rgba_with_alpha(t.accent, 0.18) } else { t.fill_hover }))
+            pressed_bg: .Some(hero.ink(t.segment))
+            radius: 4.0
+            pad: ui.Insets { left: 6.0, right: 6.0, top: 0.0, bottom: 0.0 }
+            text_trim: .Cap
+        }
+        v.button_box(
+            "shortcuts_btn",
+            "? Shortcuts",
+            .Hug,
+            .Fixed(22.0),
+            v.style(kbd_st),
+            .OpenOverlay { kind: .ShortcutsModal, owner: kbd_owner },
+        )
     }
 }
 
@@ -283,6 +305,7 @@ priv fn draw_overlay_stack(s: Model, mut v: ui.View<Msg>) {
         .PriorityModal => draw_priority_modal(s, mut v)
         .ConfirmDialog => draw_confirm_dialog(s, mut v)
         .Settings => draw_settings_modal(s, mut v)
+        .ShortcutsModal => draw_shortcuts_modal(s, mut v)
         .RowMenu => draw_row_action_menu(s, mut v)
         .OriginFilterMenu => draw_origin_filter_popover(s, mut v)
         .ColumnsMenu => draw_columns_popover(s, mut v)

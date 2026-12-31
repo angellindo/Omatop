@@ -993,3 +993,109 @@ test "HU-4.1 lazy polling scope skips ss off Network/ProcDrawer and triggers imm
     assert(should_attempt_proc_io(.Some(0), 0, true))
     assert(should_attempt_proc_io(.Some(0), 1000, false))
 }
+
+test "keyboard shortcut state transitions: jumps, refresh, clear filters, and shortcuts modal" {
+    let cmds = ui.Cmds.new<Msg>()
+    let host_m = Model.from_snapshot(sample_demo_snapshot(), resolve_builtin_theme(.TokyoNight), true)
+
+    // Direct jump to Network -> Connections and back to Summary
+    host_m.net_tab_mode = .Apps
+    update_model(mut host_m, .JumpToConnections, mut cmds)
+    assert(host_m.main_view == .Network && host_m.net_tab_mode == .Connections)
+    assert(host_m.needs_poll)
+    host_m.needs_poll = false
+
+    // Direct jump to Services -> Startup Apps triggers lazy services poll
+    update_model(mut host_m, .JumpToStartupApps, mut cmds)
+    assert(host_m.main_view == .Services && host_m.services_tab_mode == .Startup)
+    assert(host_m.needs_services_poll)
+    host_m.needs_services_poll = false
+
+    // RefreshNow polls telemetry + services when on Services
+    update_model(mut host_m, .RefreshNow, mut cmds)
+    assert(host_m.needs_poll && host_m.needs_services_poll)
+    host_m.needs_poll = false
+    host_m.needs_services_poll = false
+
+    // ClearActiveFilters clears services search/scope filter on Services tab
+    update_model(mut host_m, .SearchServices { query: "hypr" }, mut cmds)
+    update_model(mut host_m, .SetServiceScopeFilter { filter: .User }, mut cmds)
+    assert(host_m.services_search == "hypr" && host_m.service_scope_filter == .User)
+    update_model(mut host_m, .ClearActiveFilters, mut cmds)
+    assert(host_m.services_search.is_empty() && host_m.service_scope_filter == .All)
+
+    // JumpToSummary returns to Summary cleanly
+    update_model(mut host_m, .JumpToSummary, mut cmds)
+    assert(host_m.main_view == .Summary)
+
+    // ClearActiveFilters clears process search/origin filter off Services tab
+    update_model(mut host_m, .SearchProc { query: "zen" }, mut cmds)
+    update_model(mut host_m, .SetProcFilter { filter: .Apps }, mut cmds)
+    update_model(mut host_m, .ClearActiveFilters, mut cmds)
+    assert(host_m.search_query.is_empty() && host_m.proc_filter == .All)
+
+    // Open and close ShortcutsModal
+    update_model(mut host_m, .OpenOverlay { kind: .ShortcutsModal, owner: ui.Id.none() }, mut cmds)
+    assert(host_m.overlay == .ShortcutsModal)
+    update_model(mut host_m, .CloseOverlay, mut cmds)
+    assert(host_m.overlay == .None)
+}
+
+test "native harness: keyboard shortcuts dispatch views, drawers, search jump, and shortcuts modal" {
+    let h = hero.scene.Harness.open<Model, Msg>(Model.new_demo(), 1080.0, 760.0, true)
+    h.redraw()
+    assert(h.model.main_view == .Summary)
+
+    // '2'..'5' and '1' switch all 5 top-level views
+    h.key(.Char(50))
+    assert(h.model.main_view == .Processes)
+    h.key(.Char(51))
+    assert(h.model.main_view == .Disk)
+    h.key(.Char(52))
+    assert(h.model.main_view == .Network)
+    h.key(.Char(53))
+    assert(h.model.main_view == .Services)
+    h.key(.Char(49))
+    assert(h.model.main_view == .Summary)
+
+    // 'c' -> Network Connections, 'u' -> Startup Apps, 'h' -> 10m History, 't' -> Tree view
+    h.key(.Char(99))
+    assert(h.model.main_view == .Network && h.model.net_tab_mode == .Connections)
+    h.key(.Char(117))
+    assert(h.model.main_view == .Services && h.model.services_tab_mode == .Startup)
+    h.key(.Char(104))
+    assert(h.model.history_mode)
+    h.key(.Char(116))
+    assert(h.model.main_view == .Processes && h.model.proc_tab == .Tree)
+
+    // 's' -> SensorsDrawer, Esc closes it; 'i' -> SystemInfoDrawer; '?' -> ShortcutsModal
+    h.key(.Char(115))
+    h.redraw()
+    assert(h.model.overlay == .SensorsDrawer)
+    h.key(.Escape)
+    h.redraw()
+    assert(h.model.overlay == .None)
+
+    h.key(.Char(105))
+    h.redraw()
+    assert(h.model.overlay == .SystemInfoDrawer)
+    h.key(.Escape)
+    h.redraw()
+    assert(h.model.overlay == .None)
+
+    h.key(.Char(63))
+    h.redraw()
+    assert(h.model.overlay == .ShortcutsModal)
+    assert(h.find("root/shortcuts_modal").is_some())
+    h.key(.Escape)
+    h.redraw()
+    assert(h.model.overlay == .None)
+
+    // Narrow Summary '/' jumps to Processes and focuses proc_search
+    h.key(.Char(49))
+    h.redraw()
+    assert(h.model.main_view == .Summary)
+    h.key(.Char(47))
+    h.redraw()
+    assert(h.model.main_view == .Processes)
+}

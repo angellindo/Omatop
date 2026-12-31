@@ -153,3 +153,71 @@ pub fn draw_settings_modal(s: Model, mut v: ui.View<Msg>) {
         }
     }
 }
+
+priv fn draw_shortcut_row(mut v: ui.View<Msg>, key: str, chord: str, label: str, t: hero.theme.Theme) {
+    v.row(key, ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+        hero.text(mut v, "lbl", label, t, hero.Text { size: t.font_sm })
+        v.spacer("sp", .Fill, .Hug)
+        hero.kbd(mut v, "k", chord, t)
+    }
+}
+
+priv fn draw_shortcut_group(
+    mut v: ui.View<Msg>,
+    key: str,
+    title: str,
+    t: hero.theme.Theme,
+    body: (mut ui.View<Msg>) -> (),
+) {
+    v.col(key, ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+        hero.text(mut v, "hd", title, t, hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD, muted: true })
+        v.col("box", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(inset_style(t)) }, body)
+    }
+}
+
+/// Keyboard Shortcuts reference modal (`?`).
+pub fn draw_shortcuts_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let mw = std.f32.min(520.0, std.f32.max(320.0, v.width() - 32.0))
+
+    hero.modal(
+        mut v,
+        "shortcuts_modal",
+        "Keyboard Shortcuts",
+        t,
+        hero.Panel { width: mw, header_icon: .Some(.Keyboard) },
+        .CloseOverlay,
+    ) { mut v =>
+        draw_shortcut_group(mut v, "grp_views", "Views", t) { mut v =>
+            draw_shortcut_row(mut v, "k1", "1", "Summary", t)
+            draw_shortcut_row(mut v, "k2", "2", "Processes", t)
+            draw_shortcut_row(mut v, "k3", "3", "Disk & Storage", t)
+            draw_shortcut_row(mut v, "k4", "4", "Network & Connections", t)
+            draw_shortcut_row(mut v, "k5", "5", "Services & Startup", t)
+        }
+
+        draw_shortcut_group(mut v, "grp_jumps", "Quick Jumps & Actions", t) { mut v =>
+            draw_shortcut_row(mut v, "ks", "/  or  Ctrl+F", "Search current view (or jump to Processes)", t)
+            draw_shortcut_row(mut v, "kt", "t", "Toggle Processes Tree view", t)
+            draw_shortcut_row(mut v, "kc", "c", "Jump to Network Connections", t)
+            draw_shortcut_row(mut v, "ku", "u", "Jump to Startup Apps", t)
+            draw_shortcut_row(mut v, "kh", "h", "Toggle CPU 10m History", t)
+            draw_shortcut_row(mut v, "kr", "r", "Refresh telemetry now", t)
+            draw_shortcut_row(mut v, "ke", "Esc", "Close panel or clear active filters", t)
+        }
+
+        draw_shortcut_group(mut v, "grp_panels", "Drawers & Settings", t) { mut v =>
+            draw_shortcut_row(mut v, "kb", "b", "Battery & Power", t)
+            draw_shortcut_row(mut v, "kn", "s", "Fans & Temperatures (All Sensors)", t)
+            draw_shortcut_row(mut v, "ki", "i", "System Info", t)
+            draw_shortcut_row(mut v, "kg", ",", "Settings", t)
+            draw_shortcut_row(mut v, "kq", "?", "Keyboard Shortcuts", t)
+        }
+
+        hero.card_footer(mut v) { mut v =>
+            hero.text(mut v, "hint", "Single-key shortcuts pause automatically while typing in search fields.", t, hero.Text { size: t.font_xs, muted: true })
+            v.spacer("sp", .Fill, .Hug)
+            hero.button(mut v, "done", "Done", t, hero.Button {}, .CloseOverlay)
+        }
+    }
+}

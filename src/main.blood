@@ -9,11 +9,40 @@ impl ui.App<Msg> for Model {
         if s.overlay == .None {
             let root = ui.key("root")
             let none_mods = ui.Mods {}
-            v.key(.Char(98), none_mods, .OpenOverlay { kind: .BatteryDrawer, owner: root }) // 'b' -> Battery drawer
-            v.key(.Char(104), none_mods, .SetHistoryMode { enabled: !s.history_mode }) // 'h' -> History 10m
+            let shift_mods = ui.Mods { shift: true }
+            let ctrl_mods = ui.Mods { ctrl: true }
+            // Top-level views ('1'..'5')
+            v.key(.Char(49), none_mods, .JumpToSummary) // '1' -> Summary
+            v.key(.Char(50), none_mods, .JumpToProcesses) // '2' -> Processes
+            v.key(.Char(51), none_mods, .JumpToDisk) // '3' -> Disk
+            v.key(.Char(52), none_mods, .JumpToNetwork) // '4' -> Network
+            v.key(.Char(53), none_mods, .JumpToServices) // '5' -> Services
+            // Quick jumps & view actions
             v.key(.Char(116), none_mods, .ToggleTreeTab) // 't' -> Tree view toggle
+            v.key(.Char(99), none_mods, .JumpToConnections) // 'c' -> Network Connections
+            v.key(.Char(117), none_mods, .JumpToStartupApps) // 'u' -> Startup Apps
+            v.key(.Char(104), none_mods, .SetHistoryMode { enabled: !s.history_mode }) // 'h' -> History 10m
+            v.key(.Char(114), none_mods, .RefreshNow) // 'r' -> Refresh now
+            v.key(.Escape, none_mods, .ClearActiveFilters) // 'Esc' -> Clear active search/filters
+            // Drawers & modals
+            v.key(.Char(98), none_mods, .OpenOverlay { kind: .BatteryDrawer, owner: root }) // 'b' -> Battery & Power
+            v.key(.Char(115), none_mods, .OpenOverlay { kind: .SensorsDrawer, owner: root }) // 's' -> All Sensors
+            v.key(.Char(105), none_mods, .OpenOverlay { kind: .SystemInfoDrawer, owner: root }) // 'i' -> System Info
             v.key(.Char(44), none_mods, .OpenOverlay { kind: .Settings, owner: root }) // ',' -> Settings
-            v.key(.Char(47), none_mods, .JumpToProcesses) // '/' -> Jump to Processes
+            v.key(.Char(63), none_mods, .OpenOverlay { kind: .ShortcutsModal, owner: root }) // '?' -> Shortcuts
+            v.key(.Char(63), shift_mods, .OpenOverlay { kind: .ShortcutsModal, owner: root }) // Shift+'?' -> Shortcuts
+            // Narrow Summary fallback for '/' & Ctrl+F: jump to Processes and focus its search bar
+            if v.width() < 1400.0 && s.main_view == .Summary {
+                let table_w = std.f32.max(320.0, v.width() - 48.0)
+                let proc_card = root.child("shell").child("procs_full").child("proc_card")
+                let search_edit = if table_w >= 830.0 {
+                    proc_card.child("proc_toolbar").child("proc_search").child("edit")
+                } else {
+                    proc_card.child("proc_toolbar_sm").child("top").child("proc_search").child("edit")
+                }
+                v.key(.Char(47), none_mods, .JumpToProcessesSearch { target: search_edit }) // '/' -> Jump & search
+                v.key(.Char(102), ctrl_mods, .JumpToProcessesSearch { target: search_edit }) // Ctrl+F -> Jump & search
+            }
         }
     }
 

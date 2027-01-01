@@ -75,12 +75,25 @@ blood build omatop.main -o omatop
 ./omatop                     # Live system telemetry (`./omatop --demo` for sample fixture)
 ```
 
-### 4. Omarchy / Hyprland Integration
+### 4. Install & Uninstall (Omarchy / Hyprland)
+
+**Install locally** (adds `omatop` to your `PATH` and app launcher):
 ```sh
 install -Dm755 omatop ~/.local/bin/omatop
 install -Dm644 packaging/omatop.desktop ~/.local/share/applications/omatop.desktop
+update-desktop-database ~/.local/share/applications 2>/dev/null || true
 ```
-Copy the floating window rule from [packaging/hyprland.lua](packaging/hyprland.lua) (Omarchy 4.0) or [packaging/hyprland.conf](packaging/hyprland.conf) (Omarchy 3.x).
+Optionally copy the floating window rule from [packaging/hyprland.lua](packaging/hyprland.lua) (Omarchy 4.0) or [packaging/hyprland.conf](packaging/hyprland.conf) (Omarchy 3.x).
+
+**Uninstall:**
+```sh
+rm -f ~/.local/bin/omatop ~/.local/share/applications/omatop.desktop
+update-desktop-database ~/.local/share/applications 2>/dev/null || true
+```
+To also remove saved settings (theme, refresh interval, and custom table columns):
+```sh
+rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/omatop"
+```
 
 ## Architecture & Documentation
 

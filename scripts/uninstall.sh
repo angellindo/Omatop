@@ -5,9 +5,12 @@ PURGE=0
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/uninstall.sh [options]
+Usage:
+  curl -fsSL https://raw.githubusercontent.com/angellindo/Omatop/main/scripts/uninstall.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/angellindo/Omatop/main/scripts/uninstall.sh | bash -s -- --purge
+  ./scripts/uninstall.sh [options]
 
-Remove OmaTop (~/.local/bin/omatop, desktop launcher, and Omarchy 4.0 bar icon).
+Remove OmaTop (~/.local/bin/omatop, bundled libs, desktop launcher, and Omarchy 4.0 bar icon).
 
 Options:
   --purge          Also delete saved settings (~/.config/omatop)
@@ -45,8 +48,9 @@ if [[ -e "$PLUGIN_DEST" || -L "$PLUGIN_DEST" ]]; then
   fi
 fi
 
-echo "Removing binary and desktop launcher..."
+echo "Removing binary, bundled libs, and desktop launcher..."
 rm -f "$HOME/.local/bin/omatop" "$HOME/.local/share/applications/omatop.desktop"
+rm -rf "$HOME/.local/lib/omatop"
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 fi

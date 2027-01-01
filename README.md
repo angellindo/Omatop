@@ -47,7 +47,35 @@ Single-key shortcuts automatically pause while typing in any search field. Press
 | `?` | Open **Keyboard Shortcuts** cheatsheet |
 | `Esc` | Close active drawer/modal, or clear active search & filters |
 
-## Requirements & Building on Arch / Omarchy
+## Install & Uninstall (One-Click Copy)
+
+Install OmaTop (binary, app launcher entry, and the zero-polling Omarchy 4.0 bar icon) without cloning the repo — downloads the latest release tarball when available, or builds from source automatically if Blood is installed:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/angellindo/Omatop/main/scripts/install.sh | bash
+```
+
+Install with the Omarchy 4.0 icon tucked inside the collapsible tray drawer:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/angellindo/Omatop/main/scripts/install.sh | bash -s -- --tray
+```
+
+*(Pass `--no-bar-icon` to skip the bar icon, or `--from-source` to force a source build. Optionally copy the floating window rule from [packaging/hyprland.lua](packaging/hyprland.lua) for Omarchy 4.0 or [packaging/hyprland.conf](packaging/hyprland.conf) for Omarchy 3.x.)*
+
+**Uninstall** (removes binary, launcher, and bar/tray icon; keeps saved settings):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/angellindo/Omatop/main/scripts/uninstall.sh | bash
+```
+
+**Uninstall and remove saved settings (`~/.config/omatop`):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/angellindo/Omatop/main/scripts/uninstall.sh | bash -s -- --purge
+```
+
+## Building from Source on Arch / Omarchy
 
 ### 1. Install Blood (`0.0.25`)
 ```sh
@@ -75,31 +103,7 @@ blood build omatop.main -o omatop
 ./omatop                     # Live system telemetry (`./omatop --demo` for sample fixture)
 ```
 
-### 4. Install & Uninstall (Omarchy / Hyprland)
-
-Each block below is a single copy-and-run `bash` command.
-
-**Install** (binary + app launcher + zero-polling Omarchy 4.0 bar icon next to the tray):
-```bash
-./scripts/install.sh
-```
-
-**Install with icon tucked inside the collapsible tray drawer:**
-```bash
-./scripts/install.sh --tray
-```
-
-*(Pass `--no-bar-icon` to skip the bar icon. Optionally copy the floating window rule from [packaging/hyprland.lua](packaging/hyprland.lua) for Omarchy 4.0 or [packaging/hyprland.conf](packaging/hyprland.conf) for Omarchy 3.x.)*
-
-**Uninstall** (removes binary, launcher, and bar/tray icon; keeps saved settings):
-```bash
-./scripts/uninstall.sh
-```
-
-**Uninstall and remove saved settings (`~/.config/omatop`):**
-```bash
-./scripts/uninstall.sh --purge
-```
+From a local checkout, install or uninstall directly with `./scripts/install.sh` and `./scripts/uninstall.sh`.
 
 ## Architecture & Documentation
 

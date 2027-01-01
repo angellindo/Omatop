@@ -85,8 +85,20 @@ update-desktop-database ~/.local/share/applications 2>/dev/null || true
 ```
 Optionally copy the floating window rule from [packaging/hyprland.lua](packaging/hyprland.lua) (Omarchy 4.0) or [packaging/hyprland.conf](packaging/hyprland.conf) (Omarchy 3.x).
 
+**Optional — Omarchy 4.0 Bar / Tray Icon (0% CPU & zero polling when closed):**
+Runs inside `omarchy-shell` with no timers or background processes; closing OmaTop exits the app completely:
+```sh
+cp -r packaging/omarchy-plugin/omatop.launcher ~/.config/omarchy/plugins/omatop.launcher
+omarchy plugin enable omatop.launcher
+omarchy bar put omatop.launcher --after omarchy.tray
+# Optional: tuck inside the collapsible tray drawer instead:
+# omarchy bar move omatop.launcher --section tray
+```
+
 **Uninstall:**
 ```sh
+omarchy plugin disable omatop.launcher 2>/dev/null || true
+rm -rf ~/.config/omarchy/plugins/omatop.launcher
 rm -f ~/.local/bin/omatop ~/.local/share/applications/omatop.desktop
 update-desktop-database ~/.local/share/applications 2>/dev/null || true
 ```

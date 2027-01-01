@@ -77,18 +77,28 @@ blood build omatop.main -o omatop
 
 ### 4. Install & Uninstall (Omarchy / Hyprland)
 
-**Install (one command)** — installs `~/.local/bin/omatop`, the app launcher entry, and the zero-polling Omarchy 4.0 bar icon (0% CPU & zero polling when OmaTop is closed):
-```sh
-./scripts/install.sh                 # Binary + launcher + Omarchy 4.0 bar icon (next to tray)
-./scripts/install.sh --tray          # Same, tucked inside the collapsible tray drawer
-./scripts/install.sh --no-bar-icon   # Binary + launcher only
-```
-Optionally copy the floating window rule from [packaging/hyprland.lua](packaging/hyprland.lua) (Omarchy 4.0) or [packaging/hyprland.conf](packaging/hyprland.conf) (Omarchy 3.x).
+Each block below is a single copy-and-run `bash` command.
 
-**Uninstall (one command):**
-```sh
-./scripts/uninstall.sh               # Removes binary, launcher, and bar/tray icon
-./scripts/uninstall.sh --purge       # Also removes saved settings (~/.config/omatop)
+**Install** (binary + app launcher + zero-polling Omarchy 4.0 bar icon next to the tray):
+```bash
+./scripts/install.sh
+```
+
+**Install with icon tucked inside the collapsible tray drawer:**
+```bash
+./scripts/install.sh --tray
+```
+
+*(Pass `--no-bar-icon` to skip the bar icon. Optionally copy the floating window rule from [packaging/hyprland.lua](packaging/hyprland.lua) for Omarchy 4.0 or [packaging/hyprland.conf](packaging/hyprland.conf) for Omarchy 3.x.)*
+
+**Uninstall** (removes binary, launcher, and bar/tray icon; keeps saved settings):
+```bash
+./scripts/uninstall.sh
+```
+
+**Uninstall and remove saved settings (`~/.config/omatop`):**
+```bash
+./scripts/uninstall.sh --purge
 ```
 
 ## Architecture & Documentation

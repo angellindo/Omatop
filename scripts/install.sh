@@ -91,6 +91,7 @@ if [[ -n "$SCRIPT_SRC" && -f "$SCRIPT_SRC" ]]; then
 fi
 
 PKG_ROOT=""
+LIB_BIN_PATH=""
 LIB_WGPU_PATH=""
 
 install_from_release() {
@@ -145,6 +146,9 @@ install_from_release() {
     fi
   fi
 
+  if [[ -f "$PKG_ROOT/lib/omatop-bin" ]]; then
+    LIB_BIN_PATH="$PKG_ROOT/lib/omatop-bin"
+  fi
   if [[ -f "$PKG_ROOT/lib/libwgpu_native.so" ]]; then
     LIB_WGPU_PATH="$PKG_ROOT/lib/libwgpu_native.so"
   elif [[ -f "$PKG_ROOT/libwgpu_native.so" ]]; then
@@ -219,11 +223,17 @@ else
 fi
 
 BIN_DEST="$HOME/.local/bin/omatop"
+LIB_BIN_DEST="$HOME/.local/lib/omatop/omatop-bin"
 LIB_DEST="$HOME/.local/lib/omatop/libwgpu_native.so"
 DESKTOP_DEST="$HOME/.local/share/applications/omatop.desktop"
 
 echo "Installing binary -> $BIN_DEST"
 install -Dm755 "$BIN_PATH" "$BIN_DEST"
+
+if [[ -n "$LIB_BIN_PATH" && -f "$LIB_BIN_PATH" ]]; then
+  echo "Installing runtime executable -> $LIB_BIN_DEST"
+  install -Dm755 "$LIB_BIN_PATH" "$LIB_BIN_DEST"
+fi
 
 if [[ -n "$LIB_WGPU_PATH" && -f "$LIB_WGPU_PATH" ]]; then
   echo "Installing bundled wgpu-native -> $LIB_DEST"

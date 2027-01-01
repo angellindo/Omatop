@@ -33,7 +33,7 @@ Do not preload reference files. Open only the file matching your current task:
 
 | When working on... | Read |
 | :--- | :--- |
-| Repo map, vertical slices, tabs/overlays, data sources, prototypes | `docs/references/architecture.md` |
+| Repo map, vertical slices, tabs/overlays, data sources | `docs/references/architecture.md` |
 | Toolchain setup, build/test/demo commands, API lookup, packaging | `docs/references/commands-and-testing.md` |
 | Adding metrics, sensors, overlays, OS effects, table columns, services | `docs/references/change-recipes.md` |
 | Blood `0.0.25` ownership, error handling, and stdlib gotchas | `docs/references/blood-0.0.25-gotchas.md` |

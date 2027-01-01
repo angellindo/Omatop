@@ -388,6 +388,7 @@ pub fn draw_services_tab_view(s: Model, mut v: ui.View<Msg>) {
                     }
                     v.spacer("sp", .Fill, .Hug)
                     hero.search_field(mut v, "svc_search", search_ph, s.services_search, t, hero.Input { width: .Fixed(200.0), size: .Sm }) { move q => .SearchServices { query: move q } }
+                    bind_search_shortcuts(s, mut v, "svc_search")
                 }
             } else {
                 v.col("st_tb_sm", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
@@ -396,6 +397,7 @@ pub fn draw_services_tab_view(s: Model, mut v: ui.View<Msg>) {
                         hero.text(mut v, "st_cnt", "$total_shown of $total_all", t, hero.Text { size: t.font_xs, face: ui.FACE_TABULAR_MONO, muted: true })
                         v.spacer("sp", .Fill, .Hug)
                         hero.search_field(mut v, "svc_search", "Filter...", s.services_search, t, hero.Input { width: .Fixed(156.0), size: .Sm }) { move q => .SearchServices { query: move q } }
+                        bind_search_shortcuts(s, mut v, "svc_search")
                     }
                     if is_svc_mode {
                         v.row("r2", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>

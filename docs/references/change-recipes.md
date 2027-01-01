@@ -23,6 +23,3 @@
 1. Add the `ColSpec` entry in `table_col_specs()` inside `src/shared/table_config.blood` (setting `default_visible`, `compact_visible`, width bounds, and flex).
 2. Wire cell rendering and sorting in the owning table view (`table_view.blood`, `disk_view.blood`, `net_view.blood`, `net_conns_view.blood`), keeping unreadable (`—`) rows sorted last in both ascending and descending order.
 3. Ensure `src/shared/config_tests.blood` verifies round-trip TOML persistence and legacy config defaults.
-
-## 5. Update UI Prototypes
-- Keep the segmented interactive HTML prototypes under `docs/phase-2/`, `docs/phase-3/`, and `docs/phase-4/` aligned when making material visual or flow changes (do not rely on the legacy v1 `docs/design-prototype.html`).

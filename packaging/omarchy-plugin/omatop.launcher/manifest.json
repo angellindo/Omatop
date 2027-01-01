@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "omatop.launcher",
+  "name": "OmaTop",
+  "version": "1.0.0",
+  "author": "OmaTop",
+  "description": "Zero-polling Omarchy bar/tray launcher for OmaTop system monitor",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "OmaTop",
+    "description": "Open, focus, or close OmaTop with zero background polling when closed",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

@@ -745,3 +745,11 @@ pub fn draw_columns_popover(s: Model, mut v: ui.View<Msg>) {
         .CloseOverlay,
     )
 }
+
+/// Bind `/` and `Ctrl+F` within the active view to focus its search input directly.
+pub fn bind_search_shortcuts(s: Model, mut v: ui.View<Msg>, field_key: str) {
+    if s.overlay != .None { return }
+    let target = v.scope_id().child(field_key).child("edit")
+    v.key(.Char(47), ui.Mods {}, .FocusSearch { target })
+    v.key(.Char(102), ui.Mods { ctrl: true }, .FocusSearch { target })
+}

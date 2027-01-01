@@ -577,6 +577,7 @@ pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>, full_height: bool) {
                     t,
                     hero.Input { width: .Fixed(190.0), size: .Sm },
                 ) { move q => .SearchProc { query: move q } }
+                bind_search_shortcuts(s, mut v, "proc_search")
             }
         } else {
             v.col("proc_toolbar_sm", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
@@ -594,6 +595,7 @@ pub fn draw_processes_card(s: Model, mut v: ui.View<Msg>, full_height: bool) {
                         t,
                         hero.Input { width: .Fixed(152.0), size: .Sm },
                     ) { move q => .SearchProc { query: move q } }
+                    bind_search_shortcuts(s, mut v, "proc_search")
                 }
                 v.row("bot", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     hero.tabs(mut v, "proc_tabs", tab_items, tab_idx, t, hero.Tabs { size: .Sm }) { nav => .SelectProcTab { nav } }
